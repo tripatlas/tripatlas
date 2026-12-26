@@ -8,6 +8,7 @@ import {
   applyOp,
   authorOp,
   createMergeState,
+  hashCanonicalValue,
   listConflicts,
   planRegisterPath,
   projectPlan,
@@ -320,6 +321,7 @@ describe('共享计划同步 API', () => {
     expect(snapshotRes.status).toBe(200);
     expect(snapshotRes.body['plan_id']).toBe(planId);
     expect(snapshotRes.body['library_id']).toBe(libraryId);
+    expect(snapshotRes.body['state_hash']).toBe(hashCanonicalValue(snapshotRes.body['snapshot']));
     expect(Object.keys(snapshotRes.body['snapshot']['plans'] as Record<string, unknown>)).toEqual([planId]);
 
     const first = await harness

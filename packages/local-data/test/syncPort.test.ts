@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { sha256Hex } from '@tripatlas/core/contract';
 import type { SyncChangeEvent, SyncPort } from '@tripatlas/core';
-import { SYNC_MERGE_RULES_VERSION, SYNC_PROTOCOL_VERSION, applyOp, authorOp, createMergeState, exportSnapshot, type SyncOp } from '@tripatlas/sync';
+import { SYNC_MERGE_RULES_VERSION, SYNC_PROTOCOL_VERSION, applyOp, authorOp, createMergeState, exportSnapshot, hashCanonicalValue, type SyncOp } from '@tripatlas/sync';
 
 import {
   createDefaultBoundCommands,
@@ -56,6 +56,7 @@ function snapshotBody(
   epoch = 1,
   librarySeq = 0,
 ): { status: number; json: unknown } {
+  const snapshot = exportSnapshot(createMergeState({ libraryId }));
   return {
     status: 200,
     json: {
@@ -65,7 +66,8 @@ function snapshotBody(
       purge_watermark: 0,
       protocol_version: SYNC_PROTOCOL_VERSION,
       merge_rules_version: SYNC_MERGE_RULES_VERSION,
-      snapshot: exportSnapshot(createMergeState({ libraryId })),
+      state_hash: hashCanonicalValue(snapshot),
+      snapshot,
     },
   };
 }
@@ -825,12 +827,13 @@ describe('SyncPort 登录/设备/解绑/订阅', () => {
     await h.port.signIn({ email: 'a@b.c', password: 'p' });
     await h.bindBound('plan-1');
     // 本地领先：plan-1 不在快照中。
+    const snapshot = { libraryId: 'lib-1', protocolVersion: SYNC_PROTOCOL_VERSION, mergeRulesVersion: SYNC_MERGE_RULES_VERSION, knowledge: { frontier: {}, sparse: [] }, maxLamport: 0, plans: {}, purgedPlanIds: [] };
     h.transport.onGet('/api/sync/v1/snapshot', () => ({
       status: 200,
       json: {
         library_id: 'lib-1', epoch: 1, library_seq: 4, purge_watermark: 0,
         protocol_version: SYNC_PROTOCOL_VERSION, merge_rules_version: SYNC_MERGE_RULES_VERSION,
-        snapshot: { libraryId: 'lib-1', protocolVersion: SYNC_PROTOCOL_VERSION, mergeRulesVersion: SYNC_MERGE_RULES_VERSION, knowledge: { frontier: {}, sparse: [] }, maxLamport: 0, plans: {}, purgedPlanIds: [] },
+        state_hash: hashCanonicalValue(snapshot), snapshot,
       },
     }));
     h.transport.onGet('/api/sync/v1/pull', () => ({ status: 409, json: { code: 'CURSOR_AHEAD' } }));

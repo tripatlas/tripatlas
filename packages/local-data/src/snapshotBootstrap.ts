@@ -7,6 +7,7 @@
  */
 import {
   createMergeState,
+  hashCanonicalValue,
   isOriginKnown,
   normalizeCausalContext,
   originKey,
@@ -45,6 +46,8 @@ export interface SyncSnapshotWrapper {
   protocol_version: number;
   merge_rules_version: number;
   snapshot_id?: string;
+  /** 对 `snapshot` 规范化后的内容摘要（`sha256:<hex>`），水合前强制校验。 */
+  state_hash: string;
   snapshot: MergeSnapshot;
 }
 
@@ -286,6 +289,9 @@ export function assertSnapshotShape(wrapper: unknown): asserts wrapper is SyncSn
   if (!isNonEmptyString(wrapper['library_id'])) {
     throw new SyncCoordinatorError('SNAPSHOT_INVALID', '同步快照响应缺少有效的库 ID');
   }
+  if (!isNonEmptyString(wrapper['state_hash'])) {
+    throw new SyncCoordinatorError('SNAPSHOT_INVALID', '同步快照响应缺少有效的 state_hash');
+  }
   const snapshot = wrapper['snapshot'];
   if (!isPlainRecord(snapshot)) {
     throw new SyncCoordinatorError('SNAPSHOT_INVALID', '同步快照响应缺少快照主体');
@@ -354,6 +360,16 @@ export function assertSnapshotShape(wrapper: unknown): asserts wrapper is SyncSn
         ) {
           throw new SyncCoordinatorError('SNAPSHOT_INVALID', `快照计划 ${planId} 的寄存器 ${register} 候选字段不完整`);
         }
+        const actualValueHash = hashCanonicalValue(candidate['value']);
+        if (candidate['valueHash'] !== actualValueHash) {
+          throw new SyncCoordinatorError('SNAPSHOT_HASH_MISMATCH', '快照候选值哈希与内容不一致', {
+            planId,
+            register,
+            opId: candidate['opId'],
+            expected: candidate['valueHash'],
+            actual: actualValueHash,
+          });
+        }
       }
     }
   }
@@ -367,6 +383,13 @@ export function assertSnapshotShape(wrapper: unknown): asserts wrapper is SyncSn
       throw new SyncCoordinatorError('SNAPSHOT_INVALID', '快照已清除计划列表含无效、重复或仍存活的计划 ID');
     }
     seenPurged.add(planId);
+  }
+  const actualStateHash = hashCanonicalValue(snapshot);
+  if (wrapper['state_hash'] !== actualStateHash) {
+    throw new SyncCoordinatorError('SNAPSHOT_HASH_MISMATCH', '同步快照摘要校验失败', {
+      expected: wrapper['state_hash'],
+      actual: actualStateHash,
+    });
   }
 }
 

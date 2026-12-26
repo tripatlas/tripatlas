@@ -24,6 +24,7 @@ import {
   applyOp,
   authorOp,
   authorResolution,
+  hashCanonicalValue,
   isOriginKnown,
   listConflicts,
   projectPlan,
@@ -490,6 +491,7 @@ export interface BootstrapSharedCopyInput {
   epoch: number;
   librarySeq: number;
   snapshot: Record<string, unknown>;
+  stateHash?: string;
   now: string;
   replicaId: string;
   accountLinks?: Readonly<Record<string, string | null | undefined>>;
@@ -504,6 +506,7 @@ function sharedWrapper(input: BootstrapSharedCopyInput): SyncSnapshotWrapper {
     purge_watermark: 0,
     protocol_version: snapshot?.protocolVersion,
     merge_rules_version: snapshot?.mergeRulesVersion,
+    state_hash: input.stateHash ?? hashCanonicalValue(snapshot),
     snapshot,
   } as SyncSnapshotWrapper;
   assertSnapshotShape(wrapper);
@@ -986,7 +989,9 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
           typeof body['epoch'] !== 'number' ||
           typeof body['library_seq'] !== 'number' ||
           !body['snapshot'] ||
-          typeof body['snapshot'] !== 'object'
+          typeof body['snapshot'] !== 'object' ||
+          typeof body['state_hash'] !== 'string' ||
+          body['state_hash'].length === 0
         ) {
           return {
             ...result,
@@ -1007,6 +1012,7 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
           epoch: Number(body['epoch']),
           librarySeq: Number(body['library_seq']),
           snapshot: body['snapshot'] as Record<string, unknown>,
+          stateHash: body['state_hash'],
           now,
           replicaId: copy?.library_id === plan.libraryId ? copy.replica_id : deps.generateReplicaId(),
           accountLinks: { ...parseAccountLinks(body['account_links']), ...plan.accountLinks },

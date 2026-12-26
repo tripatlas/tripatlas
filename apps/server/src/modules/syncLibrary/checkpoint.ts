@@ -7,6 +7,7 @@
  */
 import {
   exportSnapshot,
+  hashCanonicalValue,
   listConflicts,
   type MergeState,
   type MergeSnapshot,
@@ -52,6 +53,8 @@ export interface SyncSnapshotPayload {
   replica_ids?: string[];
   conflicts?: unknown[];
   purge_tombstones?: PurgeTombstoneEntry[];
+  /** 对 `snapshot` 规范化后的内容摘要（`sha256:<hex>`），用于客户端校验快照完整性。 */
+  state_hash: string;
   snapshot: MergeSnapshot;
 }
 
@@ -125,6 +128,7 @@ export async function buildSnapshotPayload(
       candidates: conflict.candidates,
     })),
     purge_tombstones: await readPurgeTombstones(executor, input.library.id),
+    state_hash: hashCanonicalValue(snapshot),
     snapshot,
   };
   if (input.snapshotId !== undefined) payload.snapshot_id = input.snapshotId;
@@ -154,6 +158,13 @@ export async function findLatestSnapshot(
     return null;
   }
   if (!payload || typeof payload !== 'object' || !payload.snapshot) return null;
+  if (typeof payload.state_hash !== 'string' || payload.state_hash.length === 0) {
+    try {
+      payload.state_hash = hashCanonicalValue(payload.snapshot);
+    } catch {
+      return null;
+    }
+  }
   return {
     id: String(row['id']),
     libraryId: String(row['library_id']),

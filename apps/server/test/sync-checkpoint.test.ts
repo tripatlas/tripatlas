@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   authorOp,
+  hashCanonicalValue,
   SYNC_MERGE_RULES_VERSION,
   SYNC_PROTOCOL_VERSION,
   type SyncOp,
@@ -144,6 +145,7 @@ describe('同步检查点与日志压缩', () => {
       expect(Array.isArray(payload.conflicts)).toBe(true);
       expect(Array.isArray(payload.purge_tombstones)).toBe(true);
       expect(Array.isArray(payload.replica_ids)).toBe(true);
+      expect(payload.state_hash).toBe(hashCanonicalValue(payload.snapshot));
       expect((payload.snapshot as { plans?: Record<string, unknown> }).plans?.[ctx.planId]).toBeTruthy();
 
       const remainingOps = await harness.db.query<{ total: number | string }>(
@@ -165,6 +167,7 @@ describe('同步检查点与日志压缩', () => {
         .set('Authorization', `Bearer ${ctx.deviceToken}`);
       expect(snapshot.status).toBe(200);
       expect(snapshot.body.snapshot_id).toBe(payload.snapshot_id);
+      expect(snapshot.body.state_hash).toBe(payload.state_hash);
       expect(Number(snapshot.body.library_seq)).toBe(checkpointSeq);
       expect(Number(snapshot.body.compacted_until)).toBe(checkpointSeq);
 

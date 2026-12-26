@@ -10,6 +10,7 @@ import {
   applyOp,
   createMergeState,
   exportSnapshot,
+  hashCanonicalValue,
   SYNC_MERGE_RULES_VERSION,
   SYNC_PROTOCOL_VERSION,
   type MergeSnapshot,
@@ -115,6 +116,7 @@ function wrapperFor(snapshot: MergeSnapshot, opts: { librarySeq?: number } = {})
     protocol_version: SYNC_PROTOCOL_VERSION,
     merge_rules_version: SYNC_MERGE_RULES_VERSION,
     snapshot_id: 'snap-1',
+    state_hash: hashCanonicalValue(snapshot),
     snapshot,
   };
 }
@@ -612,6 +614,39 @@ describe('远端落地与快照校验守卫', () => {
       advancePullCursor(driver, { passGeneration: GEN, now: NOW, epoch: EPOCH, nextCursor: 3 }),
     ).resolves.toBe(3);
     expect(await countRows(driver, 'SELECT COUNT(*) AS total FROM sync_cursor WHERE epoch = ? AND library_seq = 3', [EPOCH])).toBe(1);
+  });
+
+  it('assertSnapshotShape 拒绝快照摘要、候选内容哈希或候选 valueHash 不匹配', () => {
+    const { snapshot } = buildSnapshot(['plan-b']);
+    const valid = wrapperFor(snapshot);
+    function expectHashMismatch(value: unknown): void {
+      let code: string | undefined;
+      try {
+        assertSnapshotShape(value);
+      } catch (error) {
+        code = (error as { code?: string }).code;
+      }
+      expect(code).toBe('SNAPSHOT_HASH_MISMATCH');
+    }
+
+    expectHashMismatch({ ...valid, state_hash: 'sha256:wrong' });
+
+    const tamperedValue = JSON.parse(JSON.stringify(valid)) as {
+      snapshot: { plans: Record<string, { registers: Record<string, Array<Record<string, unknown>>> }> };
+    };
+    tamperedValue.snapshot.plans['plan-b']!.registers['plan/title']![0]!['value'] = '被篡改标题';
+    expectHashMismatch(tamperedValue);
+
+    const wrongValueHash = JSON.parse(JSON.stringify(valid)) as {
+      snapshot: { plans: Record<string, { registers: Record<string, Array<Record<string, unknown>>> }> };
+    };
+    wrongValueHash.snapshot.plans['plan-b']!.registers['plan/title']![0]!['valueHash'] = 'sha256:wrong';
+    expectHashMismatch(wrongValueHash);
+
+    expectSnapshotInvalid({ ...valid, state_hash: '' });
+    const missingHash = JSON.parse(JSON.stringify(valid)) as Record<string, unknown>;
+    delete missingHash['state_hash'];
+    expectSnapshotInvalid(missingHash);
   });
 
   it('assertSnapshotShape 接受合法包装层并拒绝畸形字段与候选', () => {

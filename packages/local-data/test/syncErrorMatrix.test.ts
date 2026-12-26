@@ -8,6 +8,7 @@ import {
   authorOp,
   createMergeState,
   exportSnapshot,
+  hashCanonicalValue,
   SYNC_MERGE_RULES_VERSION,
   SYNC_PROTOCOL_VERSION,
 } from '@tripatlas/sync';
@@ -234,6 +235,7 @@ describe('错误码 → 状态/恢复路径矩阵', () => {
       status: 409,
       json: { error: { code: 'CURSOR_AHEAD', message: '拉取游标超前于服务端计划库', details: {} } },
     }));
+    const cursorAheadSnapshot = exportSnapshot(createMergeState({ libraryId: LIBRARY_ID }));
     h.transport.onGet('/api/sync/v1/snapshot', () => ({
       status: 200,
       json: {
@@ -244,7 +246,8 @@ describe('错误码 → 状态/恢复路径矩阵', () => {
         protocol_version: SYNC_PROTOCOL_VERSION,
         merge_rules_version: SYNC_MERGE_RULES_VERSION,
         snapshot_id: 's1',
-        snapshot: exportSnapshot(createMergeState({ libraryId: LIBRARY_ID })),
+        state_hash: hashCanonicalValue(cursorAheadSnapshot),
+        snapshot: cursorAheadSnapshot,
       },
     }));
 
@@ -280,6 +283,7 @@ describe('错误码 → 状态/恢复路径矩阵', () => {
         },
       },
     }));
+    const snapshotRequiredSnapshot = exportSnapshot(createMergeState({ libraryId: LIBRARY_ID }));
     h.transport.onGet('/api/sync/v1/snapshot', () => ({
       status: 200,
       json: {
@@ -291,7 +295,8 @@ describe('错误码 → 状态/恢复路径矩阵', () => {
         merge_rules_version: SYNC_MERGE_RULES_VERSION,
         snapshot_id: 'snap-1',
         compacted_until: 4,
-        snapshot: exportSnapshot(createMergeState({ libraryId: LIBRARY_ID })),
+        state_hash: hashCanonicalValue(snapshotRequiredSnapshot),
+        snapshot: snapshotRequiredSnapshot,
       },
     }));
 

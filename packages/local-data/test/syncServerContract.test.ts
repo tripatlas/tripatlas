@@ -29,6 +29,7 @@ import {
   authorOp,
   createMergeState,
   exportSnapshot,
+  hashCanonicalValue,
   SYNC_MERGE_RULES_VERSION,
   SYNC_PROTOCOL_VERSION,
   type SyncOp,
@@ -141,6 +142,7 @@ function realSnapshotBody(
   epoch = EPOCH,
   librarySeq = 0,
 ): Record<string, unknown> {
+  const snapshot = exportSnapshot(createMergeState({ libraryId }));
   return {
     library_id: libraryId,
     epoch,
@@ -148,7 +150,8 @@ function realSnapshotBody(
     purge_watermark: 0,
     protocol_version: SYNC_PROTOCOL_VERSION,
     merge_rules_version: SYNC_MERGE_RULES_VERSION,
-    snapshot: exportSnapshot(createMergeState({ libraryId })),
+    state_hash: hashCanonicalValue(snapshot),
+    snapshot,
   };
 }
 

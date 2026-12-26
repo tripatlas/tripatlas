@@ -10,6 +10,7 @@ import { z } from 'zod';
 import {
   applyOp,
   exportSnapshot,
+  hashCanonicalValue,
   parseRegisterPath,
   projectPlan,
   SyncKernelError,
@@ -269,6 +270,7 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
       library_id: membership.library.id,
       epoch: membership.library.epoch,
       library_seq: membership.library.library_seq,
+      state_hash: hashCanonicalValue(snapshot),
       snapshot,
       account_links: await loadPlanAccountLinks(db, planId),
     });

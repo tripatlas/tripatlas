@@ -9,6 +9,7 @@ import {
   authorOp,
   createMergeState,
   exportSnapshot,
+  hashCanonicalValue,
   SYNC_MERGE_RULES_VERSION,
   SYNC_PROTOCOL_VERSION,
   type MergeState,
@@ -143,7 +144,14 @@ function remoteTitleOp(seeded: SeededPlan, planId: string, title: string, replic
 function snapshotResponse(planId: string, libraryId: string, epoch: number, seq: number, plan: SeededPlan) {
   return {
     status: 200,
-    json: { plan_id: planId, library_id: libraryId, epoch, library_seq: seq, snapshot: plan.snapshot },
+    json: {
+      plan_id: planId,
+      library_id: libraryId,
+      epoch,
+      library_seq: seq,
+      state_hash: hashCanonicalValue(plan.snapshot),
+      snapshot: plan.snapshot,
+    },
   };
 }
 
@@ -229,6 +237,45 @@ describe('共享计划本地副本同步', () => {
     expect(copyA?.epoch).toBe(1);
     const appliedOps = await driver.query<Row>('SELECT op_id FROM sync_shared_applied_ops WHERE plan_id = ?', ['plan-a']);
     expect(appliedOps.map((item) => item['op_id'])).toContain(updateOp.opId);
+  });
+
+  it('共享快照 state_hash 与内容不一致或缺失时阻塞同步且不写副本', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-hash', 'lib-hash', '哈希校验');
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/shared/plans', () => ({
+      status: 200,
+      json: {
+        plans: [
+          {
+            plan_id: 'plan-hash',
+            library_id: 'lib-hash',
+            epoch: 1,
+            library_seq: plan.ops.length,
+            role: 'owner',
+            member_id: 'part-plan-hash',
+          },
+        ],
+      },
+    }));
+    let stateHash = 'sha256:wrong';
+    transport.onGet('/api/sync/v1/shared/plans/plan-hash/snapshot', () => {
+      const response = snapshotResponse('plan-hash', 'lib-hash', 1, plan.ops.length, plan);
+      (response.json as Row)['state_hash'] = stateHash;
+      return response;
+    });
+
+    const mismatch = await runSharedSyncPass(deps(driver, transport));
+    expect(mismatch.outcome).toBe('backoff');
+    expect(mismatch.failure).not.toBeNull();
+    expect(await listSharedCopies(driver)).toEqual([]);
+    expect(await driver.query<Row>("SELECT id FROM plans WHERE id = 'plan-hash'")).toEqual([]);
+
+    stateHash = '';
+    const missing = await runSharedSyncPass(deps(driver, transport));
+    expect(missing.outcome).toBe('blocked');
+    expect(missing.failure).toEqual({ code: 'SERVER_ERROR', retryAfterAt: null });
+    expect(await listSharedCopies(driver)).toEqual([]);
   });
 
   it('离线业务写入进入共享发件箱并推送成功；拒绝可重试保留、永久拒绝隔离', async () => {
