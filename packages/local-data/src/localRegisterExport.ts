@@ -190,7 +190,10 @@ async function collectPlan(executor: SqliteExecutor, plan: Row, out: RegisterCol
     const archiveKind = text(version['archive_kind']);
     const archiveName = text(version['archive_name']);
     const archiveTrigger = text(version['archive_trigger']);
+    const derivedFromVersionId = text(version['derived_from_version_id']);
     out.add(`itineraryVersion/${seg}/content`, {
+      kind: version['kind'] === 'snapshot' ? 'snapshot' : 'version',
+      ...(derivedFromVersionId ? { derivedFromVersionId } : {}),
       title: String(version['title'] ?? ''),
       dayCount: intOrNull(version['day_count']) ?? 0,
       data: parseJsonColumn<unknown>(version['data_json'], {}, 'itinerary_versions.data_json'),

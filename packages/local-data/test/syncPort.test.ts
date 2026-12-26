@@ -210,6 +210,38 @@ describe('localRegisterExport', () => {
     expect(first.blobRefs).toHaveLength(1);
   });
 
+  it('导出保留行程快照的 kind 与 derivedFromVersionId', async () => {
+    const h = await createHarness();
+    await seedPlan(h.driver, 'plan-snap');
+    await h.driver.execute(
+      `INSERT INTO itinerary_versions (id, plan_id, kind, version_no, display_order, data_json, phases_json,
+         fingerprint, contract_version, renderer_version, source, import_level, title, day_count, deleted_at, created_at)
+       VALUES ('ver-base', 'plan-snap', 'version', 1, 1, '{}', '[]', ?, '2.0', '1.5', 'manual', 'L0', '基线', 1, NULL, ?)`,
+      [`sha256:${sha256Hex('ver-base')}`, NOW],
+    );
+    await h.driver.execute(
+      `INSERT INTO itinerary_versions (id, plan_id, kind, version_no, display_order, data_json, phases_json,
+         fingerprint, contract_version, renderer_version, source, import_level, title, day_count, deleted_at, created_at,
+         derived_from_version_id, archive_kind, archive_name, archive_trigger)
+       VALUES ('snap-1', 'plan-snap', 'snapshot', NULL, 0, '{}', '[]', ?, '2.0', '1.5', 'manual', 'L0', '快照', 1, NULL, ?,
+         'ver-base', 'named', '存档', 'draft_apply')`,
+      [`sha256:${sha256Hex('snap-1')}`, NOW],
+    );
+
+    const exported = await exportLocalRegisters(h.driver);
+    const base = exported.localPlans['plan-snap']?.['itineraryVersion/ver-base/content'] as Record<string, unknown>;
+    const snapshot = exported.localPlans['plan-snap']?.['itineraryVersion/snap-1/content'] as Record<string, unknown>;
+    expect(base['kind']).toBe('version');
+    expect(base).not.toHaveProperty('derivedFromVersionId');
+    expect(snapshot).toMatchObject({
+      kind: 'snapshot',
+      derivedFromVersionId: 'ver-base',
+      archiveKind: 'named',
+      archiveName: '存档',
+      archiveTrigger: 'draft_apply',
+    });
+  });
+
   it('owner 缺失与多 owner 返回明确错误码', async () => {
     const h = await createHarness();
     // 无 owner。
