@@ -143,12 +143,9 @@ describe('默认管理员配置校验', () => {
     expect(() => loadConfig({ ...baseEnv(), DEFAULT_PASSWORD: ADMIN_PASSWORD })).toThrow(ConfigError);
   });
 
-  it('口令短于 12 位 / 邮箱非法 → 启动失败', () => {
+  it('口令短于 8 位 / 邮箱非法 → 启动失败', () => {
     expect(() =>
       loadConfig({ ...baseEnv(), DEFAULT_ADMIN: ADMIN_EMAIL, DEFAULT_PASSWORD: 'short' }),
-    ).toThrow(ConfigError);
-    expect(() =>
-      loadConfig({ ...baseEnv(), DEFAULT_ADMIN: ADMIN_EMAIL, DEFAULT_PASSWORD: '12345678901' }),
     ).toThrow(ConfigError);
     expect(() =>
       loadConfig({ ...baseEnv(), DEFAULT_ADMIN: 'not-an-email', DEFAULT_PASSWORD: ADMIN_PASSWORD }),
@@ -165,13 +162,13 @@ describe('默认管理员配置校验', () => {
     expect(config.defaultAdminPassword).toBe(ADMIN_PASSWORD);
   });
 
-  it('口令恰好 12 位 → 允许配置', () => {
+  it('口令恰好 8 位 → 允许配置', () => {
     const config = loadConfig({
       ...baseEnv(),
       DEFAULT_ADMIN: ADMIN_EMAIL,
-      DEFAULT_PASSWORD: '123456789012',
+      DEFAULT_PASSWORD: '12345678',
     });
-    expect(config.defaultAdminPassword).toBe('123456789012');
+    expect(config.defaultAdminPassword).toBe('12345678');
   });
 
   it('启动告警明确环境变量为唯一真相源并提示引导后移除', () => {

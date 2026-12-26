@@ -68,7 +68,7 @@ test('resolveStartupConfig 按 CLI > 进程环境 > .env > 默认值解析', (t)
       'DATA_DIR=./data',
       'BACKUP_DIR=./backups',
       'DEFAULT_ADMIN=admin@example.com',
-      'DEFAULT_PASSWORD=password1234',
+      'DEFAULT_PASSWORD=password1',
       'LOG_LEVEL=debug',
       'LOG_FORMAT=pretty',
       '',
@@ -109,7 +109,7 @@ test('CLI 路径与配置覆盖会传给服务端，且默认值保持一致', (
       '--admin-email',
       'Boss@Example.com',
     ]),
-    { repoRoot, processEnv: { DATA_DIR: './ignored', DEFAULT_PASSWORD: 'password5678' } },
+    { repoRoot, processEnv: { DATA_DIR: './ignored', DEFAULT_PASSWORD: 'password2' } },
   );
   assert.equal(config.dataDir, path.join(serverDir, 'alt-data'));
   assert.equal(config.backupDir, path.join(serverDir, 'alt-backups'));
@@ -154,14 +154,6 @@ test('resolveStartupConfig 提前拒绝非法配置与显式缺失的 env 文件
         processEnv: { DEFAULT_ADMIN: 'admin@example.com', DEFAULT_PASSWORD: 'short' },
       }),
     /长度不足/,
-  );
-  assert.throws(
-    () =>
-      resolveStartupConfig(parseStartArgs([]), {
-        repoRoot,
-        processEnv: { DEFAULT_ADMIN: 'admin@example.com', DEFAULT_PASSWORD: '12345678901' },
-      }),
-    /需至少 12 位/,
   );
   assert.throws(
     () => resolveStartupConfig(parseStartArgs(['--log-level', 'verbose']), { repoRoot, processEnv: {} }),

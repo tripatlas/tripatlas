@@ -12,7 +12,7 @@ import { parseArgs, parseEnv } from 'node:util';
 
 export const DEFAULT_ENV_FILE = 'apps/server/.env';
 
-const MIN_ADMIN_PASSWORD_LENGTH = 12;
+const MIN_ADMIN_PASSWORD_LENGTH = 8;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const START_HELP = `TripAtlas 本地一键启动
