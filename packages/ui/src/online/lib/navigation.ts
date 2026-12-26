@@ -10,6 +10,7 @@
 import type { NavigateFunction } from 'react-router-dom';
 import { getHostPort } from '../host.js';
 import {
+  consumeReturnIntentDeferred,
   deleteReturnIntent,
   findRouteEntryByPathPrefix,
   getCurrentRouteEntry,
@@ -160,6 +161,18 @@ export function readPendingReturnIntent(
     return { targetKey: key, intent, fromStore: false };
   }
   return null;
+}
+
+/**
+ * 读取并消费当前路由 key 对应的一次性返回意图：来自 intent store 的条目在消费后延迟删除，
+ * 避免长期会话中 store 条目持续累积；来自 route state 的意图由页面清理 route state。
+ */
+export function consumePendingReturnIntent(
+  location: OriginLocation,
+): { targetKey: string; intent: Omit<ReturnIntent, 'targetKey'>; fromStore: boolean } | null {
+  const pending = readPendingReturnIntent(location);
+  if (pending?.fromStore) consumeReturnIntentDeferred(pending.targetKey);
+  return pending;
 }
 
 /** 读取并清理当前路由的一次性意图（保留 itineraryNotice 等页面自有提示）。 */

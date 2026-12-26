@@ -19,6 +19,7 @@ import {
   buildReturnState,
   clearStoredIntentForLocation,
   completeTo,
+  consumePendingReturnIntent,
   getRouteStackSnapshot,
   navigateBackSafe,
   navigateReplaceKeepingReturn,
@@ -45,6 +46,7 @@ import {
   peekReturnIntent,
   resetPlanUiStoreForTests,
   resetRouteStack,
+  setReturnIntent,
   syncRouteStackEntry,
 } from '../src/online/lib/planUiStore.js';
 import {
@@ -334,6 +336,44 @@ describe('共享导航纯决策与条目栈', () => {
     expect(getPlanUiState('local-owner', 'p1')).toEqual({});
     expect(getTemplateFormState('local-owner')).toEqual({});
     expect(getPlatformAiFormState('local-owner')).toEqual({});
+  });
+
+  it('consumePendingReturnIntent 消费 store 意图后延迟删除，route state 意图不写入 store', async () => {
+    resetPlanUiStoreForTests();
+    const location = { pathname: '/plans/p1/itinerary', key: 'target-1' };
+    setReturnIntent({ targetKey: 'target-1', reopenArchives: true, reopenAi: 'config' });
+    const first = consumePendingReturnIntent(location);
+    expect(first).toMatchObject({
+      targetKey: 'target-1',
+      fromStore: true,
+      intent: { reopenArchives: true, reopenAi: 'config' },
+    });
+    // StrictMode 双跑或同一宏任务内重复读取仍能拿到同一份意图。
+    expect(consumePendingReturnIntent(location)).toMatchObject({ fromStore: true });
+    expect(peekReturnIntent('target-1')).toMatchObject({ reopenAi: 'config' });
+    await Promise.resolve();
+    expect(peekReturnIntent('target-1')).toBeNull();
+
+    const fromState = consumePendingReturnIntent({
+      pathname: '/plans/p1/itinerary',
+      key: 'target-2',
+      state: { reopenAi: 'mcp' },
+    });
+    expect(fromState).toMatchObject({ fromStore: false, intent: { reopenAi: 'mcp' } });
+    expect(peekReturnIntent('target-2')).toBeNull();
+  });
+
+  it('消费后同一路由 key 新写入的意图不会被延迟删除误删', async () => {
+    resetPlanUiStoreForTests();
+    const location = { pathname: '/plans/p1/itinerary', key: 'same-key' };
+    setReturnIntent({ targetKey: 'same-key', reopenAi: 'config' });
+    expect(consumePendingReturnIntent(location)?.intent.reopenAi).toBe('config');
+    setReturnIntent({ targetKey: 'same-key', reopenAi: 'drawer' });
+    await Promise.resolve();
+    expect(peekReturnIntent('same-key')).toMatchObject({ reopenAi: 'drawer' });
+    expect(consumePendingReturnIntent(location)?.intent.reopenAi).toBe('drawer');
+    await Promise.resolve();
+    expect(peekReturnIntent('same-key')).toBeNull();
   });
 });
 

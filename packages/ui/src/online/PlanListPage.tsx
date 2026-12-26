@@ -27,10 +27,8 @@ import { MEMBER_ROLE_LABELS } from './lib/capabilities.js';
 import { daysBetween } from './lib/date.js';
 import { money, yuan } from './lib/format.js';
 import {
-  locationEntryKey,
-  readPendingReturnIntent,
+  consumePendingReturnIntent,
 } from './lib/navigation.js';
-import { deleteReturnIntent } from './lib/planUiStore.js';
 import {
   ensurePlanWorkspaceData,
   prefetchPlanWorkspaceData,
@@ -120,15 +118,11 @@ export function PlanListPage(): JSX.Element {
   useEffect(() => {
     if (appliedUndoKeyRef.current === location.key) return;
     const state = location.state as { undoPlanId?: string } | null;
-    const pending = readPendingReturnIntent(location);
+    const pending = consumePendingReturnIntent(location);
     const undoPlanId = pending?.intent.undoPlanId ?? state?.undoPlanId;
     if (!undoPlanId) return;
     appliedUndoKeyRef.current = location.key;
     setUndoId(undoPlanId);
-    if (pending) {
-      const key = locationEntryKey(location);
-      queueMicrotask(() => deleteReturnIntent(key));
-    }
     if (state?.undoPlanId) {
       navigate(location.pathname, { replace: true, state: null });
     }

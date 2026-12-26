@@ -39,15 +39,13 @@ import { useBeforeUnloadGuard } from '../hooks/useBeforeUnloadGuard.js';
 import { useSessionUserId } from '../session.js';
 import {
   completeTo,
-  locationEntryKey,
+  consumePendingReturnIntent,
   navigateBackSafe,
-  readPendingReturnIntent,
   sanitizeReturnTo,
 } from '../lib/navigation.js';
 import { bypassNextNavigationOnce } from '../lib/navigationGuard.js';
 import { classifyPlanAccessError } from '../lib/planAccess.js';
 import {
-  deleteReturnIntent,
   pushPlanNotice,
   registerDirtyFlusher,
 } from '../lib/planUiStore.js';
@@ -248,7 +246,7 @@ export function DraftWorkspacePage({
   // 从存档预览 / AI 配置任务返回：消费一次性意图并清理 route state（StrictMode 只消费一次）。
   useEffect(() => {
     if (appliedIntentKeyRef.current === location.key) return;
-    const pending = readPendingReturnIntent(location);
+    const pending = consumePendingReturnIntent(location);
     const stateRecord =
       location.state && typeof location.state === 'object'
         ? (location.state as { reopenArchives?: unknown; archivesShowAuto?: unknown })
@@ -270,10 +268,6 @@ export function DraftWorkspacePage({
       setAiOpen(true);
       applied = true;
       keysToClear.push('reopenAi');
-    }
-    if (pending) {
-      const key = locationEntryKey(location);
-      queueMicrotask(() => deleteReturnIntent(key));
     }
     if (!applied && keysToClear.length === 0) return;
     appliedIntentKeyRef.current = location.key;

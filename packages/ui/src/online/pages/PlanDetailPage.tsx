@@ -60,7 +60,7 @@ import {
   completePlanDeletion,
   navigateBackToTarget,
   navigateWithReturn,
-  readPendingReturnIntent,
+  consumePendingReturnIntent,
   routeStateHasIntent,
 } from '../lib/navigation.js';
 import { bypassNextNavigationOnce } from '../lib/navigationGuard.js';
@@ -344,7 +344,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
   useEffect(() => {
     if (!planId) return;
     if (appliedIntentKeyRef.current === location.key) return;
-    const pending = readPendingReturnIntent(location);
+    const pending = consumePendingReturnIntent(location);
     const stateRecord =
       location.state && typeof location.state === 'object'
         ? (location.state as { itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null } })

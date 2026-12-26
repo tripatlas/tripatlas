@@ -312,7 +312,8 @@ export function consumeReturnIntentDeferred(targetKey: string | null | undefined
   const intent = peekReturnIntent(targetKey);
   if (intent && targetKey) {
     queueMicrotask(() => {
-      if (internal.intents[targetKey]?.targetKey === intent.targetKey) deleteReturnIntent(targetKey);
+      // 仅删除仍是同一份对象的条目：消费后若立刻为同一路由 key 写入了新意图，不能误删。
+      if (internal.intents[targetKey] === intent) deleteReturnIntent(targetKey);
     });
   }
   return intent;

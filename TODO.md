@@ -36,7 +36,6 @@
 - [ ] `[P3]` 分享隔离测试改用真实公开端点/生产 DTO 构造器与渲染 DOM 行为断言，替换本地自造 DTO 对比与源码字面量断言：`apps/web/test/share-isolation.test.tsx`、`domain/share-isolation-audit.test.ts`、`render-runtime-verification.test.tsx`。
 - [ ] `[P3]` 清理过期 mock 与未用导出（保留现行管理员一次性重置密码 `reset_token` 契约）：`apps/web/test/render-runtime-verification.test.tsx`、`apps/web/src/services/http/admin.ts`、`onlineApi.ts`、`packages/ui/src/online/lib/workspaceContext.ts`。
 - [ ] `[P3]` 拆分超大页面/全局样式并压缩 `fakeServer` 与服务端重复规则：`onlineApi.ts`、`global.css`、`inlineEdit.ts`、`PlanDetailPage.tsx`、`DraftWorkspacePage.tsx`、`AiDrawer.tsx`、`TeamTab.tsx`、`fakeServer.ts` 等。
-- [ ] `[P3]` 一次性返回意图消费后删除 store 条目，避免长期会话累积：`packages/ui/src/online/pages/PlanDetailPage.tsx`、`lib/navigation.ts`、`lib/planUiStore.ts`。
 - [ ] `[P3]` 恢复备份在选定文件并预检后增加二次确认，失败保证原数据不变：`packages/ui/src/online/pages/SettingsPage.tsx`。
 
 ### 渲染器、分享与导出
