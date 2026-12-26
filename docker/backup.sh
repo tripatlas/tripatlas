@@ -13,6 +13,8 @@
 #   node apps/server/dist/instance/recover-cli.js --backup <备份目录> --apply
 # ============================================================================
 set -eu
+# 显式收紧备份目录/文件权限（目录 0700、文件 0600），不依赖默认 umask。
+umask 077
 
 BACKUP_DIR="${BACKUP_DIR:-/app/backups}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-7}"

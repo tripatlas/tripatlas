@@ -9,10 +9,14 @@
  *
  * 备份先写入临时目录并经 `verifyServerBackup` 校验（缺失、大小/哈希、SQLite 完整性）
  * 后才原子改名为正式目录；校验失败会清理临时目录并抛错。
+ *
+ * 备份目录显式收紧为 0700、备份文件为 0600（不依赖进程 umask）；PostgreSQL 口令经
+ * `PGPASSWORD` 环境变量传给 `pg_dump`，不出现在命令行参数中。
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -41,6 +45,10 @@ export const SERVER_BACKUP_MANIFEST = 'manifest.json';
 
 const SQLITE_BACKUP_DB = 'database.db';
 const POSTGRES_BACKUP_DUMP = 'database.dump';
+/** 备份目录权限：仅所有者可读写/进入。 */
+const BACKUP_DIR_MODE = 0o700;
+/** 备份文件权限：仅所有者可读写。 */
+const BACKUP_FILE_MODE = 0o600;
 
 /** 备份错误码。 */
 export type ServerBackupErrorCode = 'BACKUP_FAILED' | 'BACKUP_INVALID' | 'BACKUP_VERIFY_FAILED';
@@ -215,14 +223,72 @@ export function runPostgresTool(
   return result.stdout ?? '';
 }
 
+/** 显式收紧目录权限（不依赖进程 umask）。 */
+function secureBackupDir(path: string): void {
+  chmodSync(path, BACKUP_DIR_MODE);
+}
+
+/** 递归收紧备份目录树：目录 0700、普通文件 0600。 */
+function secureBackupTree(root: string): void {
+  secureBackupDir(root);
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const abs = join(root, entry.name);
+    if (entry.isDirectory()) secureBackupTree(abs);
+    else if (entry.isFile()) chmodSync(abs, BACKUP_FILE_MODE);
+  }
+}
+
 /** 用 pg_dump 生成自定义格式备份文件。 */
 function dumpPostgresDatabase(databaseUrl: string, targetFile: string, env: NodeJS.ProcessEnv): void {
+  const { connectionUrl, env: toolEnv } = postgresToolConnection(databaseUrl, env);
   runPostgresTool(
     env.PG_DUMP_PATH || 'pg_dump',
-    ['--format=custom', '--file', targetFile, databaseUrl],
+    ['--format=custom', '--file', targetFile, connectionUrl],
     'BACKUP_FAILED',
-    env,
+    toolEnv,
   );
+}
+
+/**
+ * 把 PostgreSQL 连接串中的口令移到 `PGPASSWORD` 环境变量并返回去口令的连接串，
+ * 避免含口令的 DATABASE_URL 出现在 pg_dump 命令行参数中。
+ */
+function postgresToolConnection(
+  databaseUrl: string,
+  env: NodeJS.ProcessEnv,
+): { connectionUrl: string; env: NodeJS.ProcessEnv } {
+  let url: URL;
+  try {
+    url = new URL(databaseUrl);
+  } catch (error) {
+    throw new ServerBackupError('BACKUP_FAILED', 'PostgreSQL DATABASE_URL 不是合法的连接 URI', error);
+  }
+  let password: string | undefined;
+  try {
+    if (url.password.length > 0) password = decodeURIComponent(url.password);
+    // 手工解析查询串：URLSearchParams 会把 `+` 当成空格，而 libpq 只做百分号解码
+    const query = url.search.startsWith('?') ? url.search.slice(1) : url.search;
+    const keptParams: string[] = [];
+    for (const part of query.split('&')) {
+      if (!part) continue;
+      const separator = part.indexOf('=');
+      const rawKey = separator >= 0 ? part.slice(0, separator) : part;
+      const rawValue = separator >= 0 ? part.slice(separator + 1) : '';
+      if (decodeURIComponent(rawKey).toLowerCase() === 'password') {
+        const value = decodeURIComponent(rawValue);
+        if (value.length > 0) password = value;
+        continue;
+      }
+      keptParams.push(part);
+    }
+    url.search = keptParams.length > 0 ? `?${keptParams.join('&')}` : '';
+  } catch (error) {
+    throw new ServerBackupError('BACKUP_FAILED', 'PostgreSQL DATABASE_URL 中的口令编码非法', error);
+  }
+  url.password = '';
+  const toolEnv: NodeJS.ProcessEnv = { ...env };
+  if (password !== undefined && password.length > 0) toolEnv.PGPASSWORD = password;
+  return { connectionUrl: url.toString(), env: toolEnv };
 }
 
 /** 用 VACUUM INTO 生成 SQLite 一致性副本。 */
@@ -484,14 +550,16 @@ export async function createServerBackup(options: CreateServerBackupOptions): Pr
   const env = options.env ?? process.env;
   const driver = driverFromUrl(options.databaseUrl);
   const backupRoot = resolve(options.backupDir);
-  mkdirSync(backupRoot, { recursive: true });
+  mkdirSync(backupRoot, { recursive: true, mode: BACKUP_DIR_MODE });
+  secureBackupDir(backupRoot);
 
   const now = options.now ?? new Date();
   const stamp = utcStamp(now);
   const backupName = allocateBackupName(backupRoot, stamp);
   const finalDir = join(backupRoot, backupName);
   const tempDir = join(backupRoot, `.tmp-${backupName}-${process.pid}-${Date.now()}`);
-  mkdirSync(tempDir, { recursive: true });
+  mkdirSync(tempDir, { recursive: true, mode: BACKUP_DIR_MODE });
+  secureBackupDir(tempDir);
 
   try {
     // 1. 数据库一致性副本（先做数据库快照，再收集文件，保证数据库引用的 blob 已在磁盘上）
@@ -550,7 +618,12 @@ export async function createServerBackup(options: CreateServerBackupOptions): Pr
       directories: { uploads: uploadsExists, secrets: secretsExists },
       files,
     };
-    writeFileSync(join(tempDir, SERVER_BACKUP_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    writeFileSync(join(tempDir, SERVER_BACKUP_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: BACKUP_FILE_MODE,
+    });
+    // 复制来的上传文件/密钥与数据库副本按备份目录树统一收紧为 0600
+    secureBackupTree(tempDir);
 
     // 3. 校验后才发布为正式备份目录
     const verified = await verifyServerBackup(tempDir, { env });
