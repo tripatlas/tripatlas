@@ -8,7 +8,6 @@
 
 ### 记账与费用规则
 
-- [ ] `[P2]` 分摊校验：比例逐项为正且有限、`participants` 与 `shares`/`ratios` 键一致或拒绝多余键、创建与更新共用净化逻辑：`packages/core/src/money/index.ts`、`packages/core/src/split/index.ts`、`packages/core/src/expenses/rules.ts`、`expenseService.ts`。
 - [ ] `[P2]` 行程外账单 `phase_id` 统一为空并两端共用投影：`packages/core/src/phase/index.ts`、`expenseService.ts`、`packages/ui/src/online/lib/expenseShares.ts`，补 out_of_trip 测试。
 - [ ] `[P2]` 账单删除/恢复同步更新计划 `revision`/`updated_at` 或明确事务语义并测试：`packages/core/src/services/expenseService.ts`。
 

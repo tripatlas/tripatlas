@@ -100,7 +100,7 @@ describe('expenses rules', () => {
     expect(
       computeExpenseShares(
         { amount: 100, split_mode: 'by_amount', shares: { a: 70, b: 20, c: 10 } },
-        ['a', 'b'],
+        ['a', 'b', 'c'],
         members,
         members,
       ),
@@ -205,5 +205,89 @@ describe('expenses rules', () => {
       computeExpenseShares({ amount: 100, amount_cny: 100.5, split_mode: 'equal' }, members, members, members),
     );
     expect(invalidCny.code).toBe('VALIDATION');
+  });
+
+  it('拒绝分摊成员超出参与者、非正比例与非负整数份额', () => {
+    const members = ['a', 'b', 'c'];
+    const extraShare = catchRuleError(() =>
+      computeExpenseShares(
+        { amount: 100, split_mode: 'by_amount', shares: { a: 70, b: 20, c: 10 } },
+        ['a', 'b'],
+        members,
+        members,
+      ),
+    );
+    expect(extraShare.code).toBe('VALIDATION');
+    expect(extraShare.details).toEqual({ fields: { shares: '分摊成员必须在参与者中' } });
+
+    const extraRatio = catchRuleError(() =>
+      computeExpenseShares(
+        { amount: 100, split_mode: 'by_ratio', ratios: { a: 1, b: 1, c: 1 } },
+        ['a', 'b'],
+        members,
+        members,
+      ),
+    );
+    expect(extraRatio.details).toEqual({ fields: { ratios: '分摊成员必须在参与者中' } });
+
+    const extraRatioFallback = catchRuleError(() =>
+      computeExpenseShares(
+        { amount: 100, split_mode: 'by_ratio', shares: { a: 1, b: 1, c: 1 } },
+        ['a', 'b'],
+        members,
+        members,
+      ),
+    );
+    expect(extraRatioFallback.details).toEqual({ fields: { ratios: '分摊成员必须在参与者中' } });
+
+    for (const badValue of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const badShare = catchRuleError(() =>
+        computeExpenseShares(
+          { amount: 100, split_mode: 'by_amount', shares: { a: 100, b: badValue } },
+          ['a', 'b'],
+          members,
+          members,
+        ),
+      );
+      expect(badShare.code).toBe('VALIDATION');
+      expect(badShare.details).toEqual({ fields: { shares: '份额必须是非负整数（分）' } });
+    }
+
+    for (const badRatio of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const badRatios = catchRuleError(() =>
+        computeExpenseShares(
+          { amount: 100, split_mode: 'by_ratio', ratios: { a: 1, b: badRatio } },
+          ['a', 'b'],
+          members,
+          members,
+        ),
+      );
+      expect(badRatios.code).toBe('VALIDATION');
+      expect(badRatios.details).toEqual({ fields: { ratios: '比例必须是正数' } });
+
+      const badFallback = catchRuleError(() =>
+        computeExpenseShares(
+          { amount: 100, split_mode: 'by_ratio', shares: { a: 1, b: badRatio } },
+          ['a', 'b'],
+          members,
+          members,
+        ),
+      );
+      expect(badFallback.details).toEqual({ fields: { ratios: '比例必须是正数' } });
+    }
+  });
+
+  it('净化补丁拒绝负数或小数份额与非法比例', () => {
+    const negativeShare = catchRuleError(() => sanitizeExpensePatch({ shares: { a: -1 } }));
+    expect(negativeShare.code).toBe('VALIDATION');
+    expect(negativeShare.details).toEqual({ fields: { shares: '份额必须是非负整数（分）' } });
+    expect(catchRuleError(() => sanitizeExpensePatch({ shares: { a: 1.5 } })).details).toEqual({
+      fields: { shares: '份额必须是非负整数（分）' },
+    });
+    for (const badRatio of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const bad = catchRuleError(() => sanitizeExpensePatch({ ratios: { a: badRatio } }));
+      expect(bad.code).toBe('VALIDATION');
+      expect(bad.details).toEqual({ fields: { ratios: '比例必须是正数' } });
+    }
   });
 });

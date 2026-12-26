@@ -12,6 +12,7 @@ import {
   SplitSumMismatchError,
   type Share,
 } from '../split/index.js';
+import { decimalFraction, roundHalfUp } from '../money/decimal.js';
 
 /** 记账规则错误码；`VALIDATION` 的详情固定带 `{ fields: { [字段]: 说明 } }`。 */
 export type ExpenseRuleErrorCode = 'VALIDATION' | 'SPLIT_NO_PARTICIPANTS' | 'SPLIT_SUM_MISMATCH';
@@ -123,48 +124,25 @@ export function sanitizeExpensePatch(patch: Record<string, unknown>): Record<str
   }
   const shares = patch['shares'];
   if (shares !== undefined) {
-    if (!isNumberRecord(shares)) ruleFail('shares', '份额必须是成员 id 到金额的映射');
+    if (
+      !isNumberRecord(shares) ||
+      Object.values(shares as Record<string, number>).some((value) => !Number.isSafeInteger(value) || value < 0)
+    ) {
+      ruleFail('shares', '份额必须是非负整数（分）');
+    }
     clean['shares'] = shares;
   }
   const ratios = patch['ratios'];
   if (ratios !== undefined) {
-    if (!isNumberRecord(ratios) || Object.values(ratios as Record<string, number>).some((value) => value <= 0)) {
+    if (
+      !isNumberRecord(ratios) ||
+      Object.values(ratios as Record<string, number>).some((value) => !Number.isFinite(value) || value <= 0)
+    ) {
       ruleFail('ratios', '比例必须是正数');
     }
     clean['ratios'] = ratios;
   }
   return clean;
-}
-
-interface DecimalFraction {
-  numerator: bigint;
-  denominator: bigint;
-}
-
-/** 把 JS 数字的最短十进制表示（含指数形式）拆成精确分数，避免二进制浮点舍入误差。 */
-function decimalFraction(value: number): DecimalFraction {
-  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(value));
-  if (!match) {
-    throw new ExpenseRuleError('VALIDATION', { fields: { fx_rate: '汇率必须为正数' } }, '汇率必须为正数');
-  }
-  const whole = match[1] ?? '0';
-  const fraction = match[2] ?? '';
-  const exponent = Number(match[3] ?? '0');
-  const numerator = BigInt(`${whole}${fraction}`);
-  const scale = fraction.length - exponent;
-  if (scale <= 0) {
-    return { numerator: numerator * 10n ** BigInt(-scale), denominator: 1n };
-  }
-  return { numerator, denominator: 10n ** BigInt(scale) };
-}
-
-/** 对精确分数按 Math.round 语义取整：四舍五入，恰好一半时向正无穷方向取整。 */
-function roundHalfUp(numerator: bigint, denominator: bigint): bigint {
-  const scaled = numerator * 2n + denominator;
-  const divisor = denominator * 2n;
-  let quotient = scaled / divisor;
-  if (scaled < 0n && scaled % divisor !== 0n) quotient -= 1n;
-  return quotient;
 }
 
 /** 按快照汇率计算人民币金额，并保证不超出安全整数范围。 */
@@ -182,6 +160,9 @@ export function computeExpenseAmountCny(amount: number, fxRate: number | null): 
       throw new ExpenseRuleError('VALIDATION', { fields: { fx_rate: '汇率必须为正数' } }, '汇率必须为正数');
     }
     const rate = decimalFraction(fxRate);
+    if (!rate) {
+      throw new ExpenseRuleError('VALIDATION', { fields: { fx_rate: '汇率必须为正数' } }, '汇率必须为正数');
+    }
     rounded = roundHalfUp(BigInt(amount) * rate.numerator, rate.denominator);
   }
   const value = Number(rounded);
@@ -240,6 +221,56 @@ export function computeExpenseShares(
     );
   }
   const memberOrder = order.length > 0 ? [...order] : [...memberIds];
+
+  const participantSet = new Set(participants);
+  const assertKeysInParticipants = (record: Record<string, number> | undefined, field: 'shares' | 'ratios'): void => {
+    if (record === undefined) return;
+    for (const memberId of Object.keys(record)) {
+      if (!participantSet.has(memberId)) {
+        throw new ExpenseRuleError(
+          'VALIDATION',
+          { fields: { [field]: '分摊成员必须在参与者中' } },
+          '分摊成员必须在参与者中',
+        );
+      }
+    }
+  };
+  const assertShareValues = (record: Record<string, number> | undefined): void => {
+    if (record === undefined) return;
+    for (const value of Object.values(record)) {
+      if (!Number.isSafeInteger(value) || value < 0) {
+        throw new ExpenseRuleError(
+          'VALIDATION',
+          { fields: { shares: '份额必须是非负整数（分）' } },
+          '份额必须是非负整数（分）',
+        );
+      }
+    }
+  };
+  const assertRatioValues = (record: Record<string, number> | undefined, field: 'shares' | 'ratios'): void => {
+    if (record === undefined) return;
+    for (const value of Object.values(record)) {
+      if (!Number.isFinite(value) || value <= 0) {
+        throw new ExpenseRuleError('VALIDATION', { fields: { [field]: '比例必须是正数' } }, '比例必须是正数');
+      }
+    }
+  };
+  if (input.split_mode === 'by_amount') {
+    assertKeysInParticipants(input.shares, 'shares');
+    assertShareValues(input.shares);
+    assertKeysInParticipants(input.ratios, 'ratios');
+    assertRatioValues(input.ratios, 'ratios');
+  } else if (input.split_mode === 'by_ratio') {
+    if (input.ratios !== undefined) {
+      assertKeysInParticipants(input.ratios, 'ratios');
+      assertRatioValues(input.ratios, 'ratios');
+      assertKeysInParticipants(input.shares, 'shares');
+      assertShareValues(input.shares);
+    } else {
+      assertKeysInParticipants(input.shares, 'ratios');
+      assertRatioValues(input.shares, 'ratios');
+    }
+  }
   let shares: Record<string, number>;
   try {
     switch (input.split_mode) {

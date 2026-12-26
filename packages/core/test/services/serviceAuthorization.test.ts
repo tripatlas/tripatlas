@@ -430,3 +430,71 @@ describe('core 服务账单更新清空可空字段', () => {
     expect(cny.shares).toEqual({ 'm-owner': 5000, 'm-part': 5000 });
   });
 });
+
+describe('core 服务账单分摊校验（创建与更新共用）', () => {
+  const baseExpense: ExpenseInput = {
+    occurred_on: '2026-05-01',
+    category: '餐饮',
+    payment_method: '微信',
+    payer_id: 'm-owner',
+    amount: 10000,
+    unit_basis: 'per_group',
+    split_mode: 'equal',
+    participants: ['m-owner', 'm-part'],
+  };
+
+  it('创建时拒绝参与者外的分摊键、负份额与非正比例', async () => {
+    const { bind, expenses } = await setup();
+    bind('m-owner');
+    await expect(
+      expenses.create('p1', {
+        ...baseExpense,
+        split_mode: 'by_amount',
+        shares: { 'm-owner': 5000, 'm-part': 5000, 'm-admin': 0 },
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION', message: '分摊成员必须在参与者中' });
+    await expect(
+      expenses.create('p1', {
+        ...baseExpense,
+        split_mode: 'by_amount',
+        shares: { 'm-owner': 11000, 'm-part': -1000 },
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION', message: '份额必须是非负整数（分）' });
+    await expect(
+      expenses.create('p1', {
+        ...baseExpense,
+        split_mode: 'by_ratio',
+        ratios: { 'm-owner': 1, 'm-part': -1 },
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION', message: '比例必须是正数' });
+  });
+
+  it('创建时接受有限小数比例并精确分摊', async () => {
+    const { bind, expenses } = await setup();
+    bind('m-owner');
+    const created = await expenses.create('p1', {
+      ...baseExpense,
+      split_mode: 'by_ratio',
+      ratios: { 'm-owner': 1.5, 'm-part': 2.5 },
+    });
+    expect(created.shares).toEqual({ 'm-owner': 3750, 'm-part': 6250 });
+  });
+
+  it('更新时执行相同的分摊校验', async () => {
+    const { bind, expenses } = await setup();
+    bind('m-owner');
+    const created = await expenses.create('p1', baseExpense);
+    await expect(
+      expenses.update('p1', created.id, {
+        split_mode: 'by_amount',
+        shares: { 'm-owner': 10000, 'm-admin': 0 },
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION', message: '分摊成员必须在参与者中' });
+    await expect(
+      expenses.update('p1', created.id, {
+        split_mode: 'by_ratio',
+        ratios: { 'm-owner': 0, 'm-part': 1 },
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION', message: '比例必须是正数' });
+  });
+});

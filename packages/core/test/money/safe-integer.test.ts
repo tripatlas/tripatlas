@@ -8,8 +8,9 @@
  *
  * 本组用例锁死三条性质：
  * 1. **入参**超过 `Number.MAX_SAFE_INTEGER` → 抛错；
- * 2. **运算的中间结果**（和、积）超过安全范围 → 抛错
+ * 2. **浮点/整数运算的中间结果**（和、积）超过安全范围 → 抛错
  *    （入参合法不代表结果合法：`MAX_SAFE_INTEGER × 100` 照样越界）；
+ *    比例分摊（`ratioShares`）改用 BigInt 精确有理数分配，不再受浮点中间量越界影响，结果仍保证为安全整数；
  * 3. **正常金额的计算结果一个字节都不能变** —— 护栏只拒绝越界值，
  *    不改动任何既有的取整 / 取偶 / 比例分配算法。
  */
@@ -64,8 +65,10 @@ describe('BUG-11 · 金额引擎必须拒绝超过安全整数的金额', () => 
     expect(computeTotal('per_group', Number.MAX_SAFE_INTEGER, 3)).toBe(Number.MAX_SAFE_INTEGER);
   });
 
-  it('ratioShares 拒绝「总额 × 比例」越界', () => {
-    expect(() => ratioShares(Number.MAX_SAFE_INTEGER, { a: 100, b: 1 }, ['a', 'b'])).toThrow(/安全整数/);
+  it('ratioShares 以 BigInt 精确分配，超大总额的「总额 × 比例」不再产生浮点精度丢失', () => {
+    const shares = ratioShares(Number.MAX_SAFE_INTEGER, { a: 100, b: 1 }, ['a', 'b']);
+    expect(Object.values(shares).every((value) => Number.isSafeInteger(value))).toBe(true);
+    expect(Object.values(shares).reduce((acc, value) => acc + value, 0)).toBe(Number.MAX_SAFE_INTEGER);
   });
 
   it('percentOf 拒绝「总额 × 百分比」越界', () => {

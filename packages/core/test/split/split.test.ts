@@ -109,6 +109,15 @@ describe('B2 · 其他分摊方式', () => {
     expect(() => splitByRatio(100, { a: 0, b: 0 })).toThrow();
   });
 
+  it('按比例：支持有限正小数比例并精确分配余数', () => {
+    expect(splitByRatio(100, { a: 0.5, b: 1.5 }, ['a', 'b']).map((share) => share.amount)).toEqual([25, 75]);
+    expect(splitByRatio(100, { a: 33.33, b: 66.67 }, ['a', 'b']).map((share) => share.amount)).toEqual([34, 66]);
+    expect(splitByRatio(100, { a: 0.1, b: 0.2 }, ['a', 'b']).map((share) => share.amount)).toEqual([34, 66]);
+    for (const badRatio of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => splitByRatio(100, { a: 1, b: badRatio }, ['a', 'b'])).toThrow(/比例必须为正数/);
+    }
+  });
+
   it('排除成员：被排除者份额为 0，其余均分且 Σ === 总额', () => {
     const shares = splitExcludeAll(100, ['a', 'b', 'c'], ['c'], ['a', 'b', 'c']);
     expect(sumShares(shares)).toBe(100);

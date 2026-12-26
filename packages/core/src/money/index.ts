@@ -24,6 +24,7 @@
  */
 
 import type { UnitBasis } from '../types/index.js';
+import { decimalFraction } from './decimal.js';
 
 /** 整数「分」。 */
 export type Cents = number;
@@ -158,9 +159,9 @@ export function computeTotal(basis: UnitBasis, unitPrice: number, quantity: numb
 /**
  * 按比例分摊总额。
  *
- * - 比例以任意正数给出（可传百分比，如 30 表示 30%）；
- * - 使用整数运算，**除不尽时按 `order` 给定的固定顺序**把余数依次 +1 分；
- * - 保证 `Σ 份额 === total`。
+ * - 比例以任意有限正小数给出（可传百分比，如 30 表示 30%），按十进制精确分数换算，避免浮点误差；
+ * - 使用 BigInt 有理数分配，**除不尽时按 `order` 给定的固定顺序**把余数依次 +1 分；
+ * - 保证 `Σ 份额 === total`（`total` 为负时按 floor 语义分配）。
  *
  * @param total 待分摊总额
  * @param ratios 成员 id → 比例
@@ -176,28 +177,47 @@ export function ratioShares(
   const ordered = ids.filter((id) => Object.prototype.hasOwnProperty.call(ratios, id));
   if (ordered.length === 0) return {};
 
-  const ratioOf = (id: string): number => ratios[id] ?? 0;
-  const sum = ordered.reduce((acc, id) => acc + ratioOf(id), 0);
-  if (sum <= 0) throw new Error('比例之和必须为正');
-
-  const shares: Record<string, number> = {};
-  let distributed = 0;
+  const fractions: Array<{ memberId: string; numerator: bigint; denominator: bigint }> = [];
   for (const id of ordered) {
-    // total × ratio 是中间结果，可能越界 —— 越界即失真，必须当场拒绝而不是带着误差继续分配。
-    const scaled = total * ratioOf(id);
-    assertIntegerAmount(scaled, 'total × ratio');
-    const exact = scaled / sum;
-    const floored = Math.floor(exact);
-    shares[id] = floored;
-    distributed += floored;
+    const ratio = ratios[id] ?? 0;
+    if (!Number.isFinite(ratio) || ratio <= 0) {
+      throw new Error(`比例必须为正数：${id} = ${ratio}`);
+    }
+    const fraction = decimalFraction(ratio);
+    if (!fraction) throw new Error(`比例必须为正数：${id} = ${ratio}`);
+    fractions.push({ memberId: id, numerator: fraction.numerator, denominator: fraction.denominator });
   }
-  let remainder = total - distributed;
+
+  let commonDenominator = 1n;
+  for (const item of fractions) commonDenominator *= item.denominator;
+  const weights = fractions.map((item) => item.numerator * (commonDenominator / item.denominator));
+  const weightSum = weights.reduce((acc, value) => acc + value, 0n);
+  if (weightSum <= 0n) throw new Error('比例之和必须为正');
+
+  const floorDiv = (numerator: bigint, denominator: bigint): bigint => {
+    let quotient = numerator / denominator;
+    if (numerator < 0n && numerator % denominator !== 0n) quotient -= 1n;
+    return quotient;
+  };
+
+  const totalBig = BigInt(total);
+  const shares: Record<string, number> = {};
+  let distributed = 0n;
+  fractions.forEach((item, index) => {
+    const weight = weights[index];
+    if (weight === undefined) return;
+    const floored = floorDiv(totalBig * weight, weightSum);
+    shares[item.memberId] = Number(floored);
+    distributed += floored;
+  });
+  let remainder = totalBig - distributed;
   // 余数按固定顺序依次 +1 分（确定性可复现）。
   let index = 0;
-  while (remainder > 0 && ordered.length > 0) {
-    const id = ordered[index % ordered.length] as string;
-    shares[id] = (shares[id] ?? 0) + 1;
-    remainder -= 1;
+  while (remainder > 0n && fractions.length > 0) {
+    const item = fractions[index % fractions.length];
+    if (!item) break;
+    shares[item.memberId] = (shares[item.memberId] ?? 0) + 1;
+    remainder -= 1n;
     index += 1;
   }
   return shares;
