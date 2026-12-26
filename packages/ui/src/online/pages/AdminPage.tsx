@@ -9,7 +9,7 @@
  * - 审计日志**只增不改、不可删除**（没有删除按钮，也没有删除接口）。
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -58,6 +58,9 @@ export function AdminPage(): JSX.Element {
   const [reasonTarget, setReasonTarget] = useState<AdminUserListItem | null>(null);
   const [reason, setReason] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [unbanningUserId, setUnbanningUserId] = useState<string | null>(null);
+  const [unbanError, setUnbanError] = useState<{ target: AdminUserListItem; message: string } | null>(null);
+  const unbanBusyRef = useRef(false);
   const tabSlideClass = useTabSlide(tab, ADMIN_TABS);
 
   const plans = useAsyncData<PagedResponse<AdminPlanListItem>>(
@@ -104,6 +107,27 @@ export function AdminPage(): JSX.Element {
       await users.reload();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  /** 解除封禁：按用户展示进行中状态，失败时保留目标与原因供重试。 */
+  const handleUnban = async (target: AdminUserListItem): Promise<void> => {
+    if (unbanBusyRef.current) return;
+    unbanBusyRef.current = true;
+    setUnbanningUserId(target.id);
+    setUnbanError(null);
+    try {
+      await services.admin.unbanUser(target.id);
+      setNotice(`已解除 ${target.display_name} 的封禁。`);
+      await users.reload();
+    } catch (cause) {
+      setUnbanError({
+        target,
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+    } finally {
+      unbanBusyRef.current = false;
+      setUnbanningUserId(null);
     }
   };
 
@@ -247,6 +271,25 @@ export function AdminPage(): JSX.Element {
               加载失败：{users.error.message}
             </div>
           ) : null}
+          {unbanError ? (
+            <div
+              className="ta-notice ta-notice--danger"
+              style={{ marginBottom: 8 }}
+              data-testid="admin-unban-error"
+              role="alert"
+            >
+              解除封禁失败：{unbanError.message}
+              <Button
+                size="small"
+                sx={{ ml: 1 }}
+                disabled={unbanningUserId !== null}
+                onClick={() => void handleUnban(unbanError.target)}
+                data-testid="admin-unban-retry"
+              >
+                重试
+              </Button>
+            </div>
+          ) : null}
           <div className="ta-tablewrap">
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
             <thead>
@@ -280,11 +323,11 @@ export function AdminPage(): JSX.Element {
                         {item.status === 'banned' ? (
                           <Button
                             size="small"
-                            onClick={() =>
-                              void services.admin.unbanUser(item.id).then(() => users.reload())
-                            }
+                            disabled={unbanningUserId !== null}
+                            onClick={() => void handleUnban(item)}
+                            data-testid={`unban-${item.id}`}
                           >
-                            解除封禁
+                            {unbanningUserId === item.id ? '解除中…' : '解除封禁'}
                           </Button>
                         ) : (
                           <Button

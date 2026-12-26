@@ -29,7 +29,6 @@
 - [ ] `[P2]` Web 会话恢复识别封禁类 403，清理本地会话并展示封禁说明/切换账号入口：`apps/web/src/services/http/session.ts`、`packages/ui/src/online/LoginPage.tsx`。
 - [ ] `[P2]` 上传/下载请求纳入统一 `AbortController` 并在登出/401/身份切换时中止：`apps/web/src/services/http/client.ts`、`session.ts`。
 - [ ] `[P2]` 带路径前缀的 API 基地址不再截断为 origin，分享/邀请/打开 App 链接使用正确公共基地址并更新测试：`apps/web/src/host.ts`、`clientDownload.ts` 及测试。
-- [ ] `[P3]` 管理页“解除封禁”增加 `busy`、失败提示与可重试：`packages/ui/src/online/pages/AdminPage.tsx`。
 - [ ] `[P3]` 草稿工作台卸载清理不再 fire-and-forget，所有退出路径先 `flush()` 失败阻断或走可重试交接：`packages/ui/src/online/pages/DraftWorkspacePage.tsx`。
 - [ ] `[P3]` 行程分区透传 `active` 并在切回显示时重新校验：`packages/ui/src/online/pages/PlanWorkspaceSections.tsx`、`PlanDetailPage.tsx`。
 - [ ] `[P3]` 清理无计划上下文的 `/import` 路由或重定向到带计划上下文入口：`packages/ui/src/online/AppRouter.tsx`、`ImportPage.tsx`。
