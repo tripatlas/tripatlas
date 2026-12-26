@@ -89,8 +89,8 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 | `CORS_ORIGINS` | 跨域允许的精确来源白名单，逗号分隔；Web 与 API 同源时无需配置。反向代理、TLS 与来源规则见 [docs/sync-deployment.md](docs/sync-deployment.md)。 |
 | `JWT_SECRET`、`SECRET_KEY` | 会话与加密密钥。留空时首次启动自动生成并持久化到 `DATA_DIR/secrets/`（权限 `0600`，重启复用）；显式值不足 32 字节直接启动失败。 |
 | `REQUIRE_EXPLICIT_SECRETS` | 默认 `false`；设为 `true` 时上述两个密钥缺失即启动失败，只接受环境变量 / secrets 注入，不自动生成。 |
-| `SUPERADMIN_EMAILS` | 逗号分隔的超级管理员邮箱白名单，启动时幂等授予已存在的账号；留空不产生任何超管。 |
-| `DEFAULT_ADMIN`、`DEFAULT_PASSWORD` | 默认管理员账号的规范键，必须同时配置：邮箱需合法且口令至少 12 位（高于普通账号注册的 8 位下限）。环境变量是该账号的唯一真相源：每次启动幂等创建并授予超管，口令与环境变量不一致时同步为 `DEFAULT_PASSWORD`（同时吊销该账号全部会话、设备凭证与 MCP 令牌）；被封禁账号不会自动解封。若在界面修改该账号口令，请同步更新或移除这两个变量，否则重启会被环境变量覆盖回旧口令；两者都未配置时不创建账号。 |
+| `SUPERADMIN_EMAILS` | 逗号分隔的超级管理员邮箱白名单：启动时授予名单内已存在账号（审计来源 `SUPERADMIN_EMAILS`），并回收已移出名单且原由该白名单授予的超管；手动授予与 `DEFAULT_ADMIN` 来源不受影响，始终保留最后一个超管。留空不产生新超管。 |
+| `DEFAULT_ADMIN`、`DEFAULT_PASSWORD` | 默认管理员账号的规范键，必须同时配置：邮箱需合法且口令至少 12 位（高于普通账号注册的 8 位下限）。环境变量是该账号的唯一真相源：每次启动幂等创建并授予超管，口令与环境变量不一致时同步为 `DEFAULT_PASSWORD`（同时吊销该账号全部会话、设备凭证与 MCP 令牌）；被封禁账号不会自动解封。每次启动都会输出告警提示该策略，建议引导完成后移除这两个变量；若在界面修改该账号口令，请同步更新或移除变量，否则重启会被环境变量覆盖回旧口令；两者都未配置时不创建账号。 |
 | `ACCOUNT_DELETION_COOLING_OFF_DAYS`、`ACCOUNT_DELETION_SWEEP_INTERVAL_MS` | 账号自助注销冷静期天数（默认 7 天）与到期清扫间隔（默认 1 小时；0 禁用后台定时清扫，可用 `npm run account-deletion --workspace=@tripatlas/server -- sweep` 手动执行）。 |
 | `ADMIN_BREAK_GLASS_TTL_MINUTES` | 超管查看计划正文的 break-glass 限时授权默认分钟数（默认 15，允许 1–120）。 |
 | `LOG_LEVEL`、`LOG_FORMAT` | 日志级别（默认 `info`）与格式（默认 `json` 单行结构日志；`pretty` 仅建议本地排障）。 |

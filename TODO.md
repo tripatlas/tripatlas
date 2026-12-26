@@ -13,7 +13,6 @@
 ### 服务端安全与权限
 
 - [ ] `[P2]` 共享计划快照裁剪 owner 计划库级元数据（`purgedPlanIds`、知识前沿等），仅返回目标计划所需内容：`apps/server/src/modules/syncLibrary/sharedSync.ts`、`packages/sync/src/merge.ts`。
-- [ ] `[P2]` 超管白名单来源区分并回收移出项（保留最后超管保护）；默认管理员明确一次性引导语义或启动告警，口令下限提高：`apps/server/src/modules/admin/service.ts`、`modules/auth/seedAdmin.ts`、`src/config.ts`、`index.ts`。
 
 ### 共享 UI 与 Web
 

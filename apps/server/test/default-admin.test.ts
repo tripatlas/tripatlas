@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ConfigError, loadConfig } from '../src/config.js';
-import { ensureDefaultAdmin } from '../src/modules/auth/seedAdmin.js';
+import { DEFAULT_ADMIN_ENV_WARNING, ensureDefaultAdmin } from '../src/modules/auth/seedAdmin.js';
 import { SessionRepository, UserRepository } from '../src/modules/auth/repository.js';
 import { createLogger } from '../src/logger.js';
 import { createHarness, registerUser, type Harness } from './helpers/harness.js';
@@ -172,6 +172,14 @@ describe('默认管理员配置校验', () => {
       DEFAULT_PASSWORD: '123456789012',
     });
     expect(config.defaultAdminPassword).toBe('123456789012');
+  });
+
+  it('启动告警明确环境变量为唯一真相源并提示引导后移除', () => {
+    expect(DEFAULT_ADMIN_ENV_WARNING).toContain('唯一真相源');
+    expect(DEFAULT_ADMIN_ENV_WARNING).toContain('界面修改会被覆盖');
+    expect(DEFAULT_ADMIN_ENV_WARNING).toContain('移除');
+    expect(DEFAULT_ADMIN_ENV_WARNING).not.toContain(ADMIN_EMAIL);
+    expect(DEFAULT_ADMIN_ENV_WARNING).not.toContain(ADMIN_PASSWORD);
   });
 
   it('旧环境变量别名不再生效，仅规范键配置默认管理员', () => {

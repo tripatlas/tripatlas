@@ -22,7 +22,7 @@ import { syncSuperAdminWhitelist } from './modules/admin/service.js';
 import { createAiCatalogService } from './modules/ai/catalogService.js';
 import { AiRepository } from './modules/ai/repository.js';
 import { SessionRepository, UserRepository } from './modules/auth/repository.js';
-import { ensureDefaultAdmin } from './modules/auth/seedAdmin.js';
+import { DEFAULT_ADMIN_ENV_WARNING, ensureDefaultAdmin } from './modules/auth/seedAdmin.js';
 import { ExpenseRepository } from './modules/expenses/repository.js';
 import { DraftRepository } from './modules/drafts/repository.js';
 import { ItineraryRepository } from './modules/itinerary/repository.js';
@@ -141,6 +141,7 @@ async function main(): Promise<void> {
       passwordSynced: seeded.passwordSynced,
       banned: seeded.banned,
     });
+    logger.warn('admin.default_env_managed', { detail: DEFAULT_ADMIN_ENV_WARNING });
     if (seeded.banned) {
       logger.warn('admin.default_banned', {
         detail: '默认管理员账号处于封禁状态，不会自动解封；如需使用请由其它超管解封或更换 DEFAULT_ADMIN',
@@ -148,13 +149,26 @@ async function main(): Promise<void> {
     }
   }
 
-  // 超管白名单：启动时幂等校正（超管的授予方式）；为空则**不产生任何超管**。
+  // 超管白名单：启动时按审计来源同步（授予名单内账号，回收已移出名单且原由白名单授予的超管，
+  // 保留手动授予、DEFAULT_ADMIN 与最后一个超管）；为空则**不产生任何新超管**。
   try {
-    const granted = await syncSuperAdminWhitelist(
+    const synced = await syncSuperAdminWhitelist(
       { db, admin: context.admin, users: context.users, sessions: context.sessions, logger, config },
       config.superAdminEmails,
+      { preserveEmails: config.defaultAdminEmail ? [config.defaultAdminEmail] : [] },
     );
-    if (granted > 0) logger.info('superadmin.whitelist_synced', { granted });
+    if (synced.granted > 0 || synced.revoked > 0) {
+      logger.info('superadmin.whitelist_synced', {
+        granted: synced.granted,
+        revoked: synced.revoked,
+      });
+    }
+    if (synced.lastSuperAdminProtected > 0) {
+      logger.warn('superadmin.last_protected', {
+        detail: '白名单已移出超管，但为保留最后一个超级管理员未回收剩余账号',
+        skipped: synced.lastSuperAdminProtected,
+      });
+    }
   } catch (error) {
     logger.warn('superadmin.whitelist_sync_failed', {
       detail: error instanceof Error ? error.message : String(error),

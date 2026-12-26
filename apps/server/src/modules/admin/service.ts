@@ -749,17 +749,60 @@ export async function forbidShareLinkDelete(
   );
 }
 
+/** 超管白名单启动同步结果。 */
+export interface SuperAdminWhitelistSyncResult {
+  /** 本次新授予超管的数量。 */
+  granted: number;
+  /** 本次因移出白名单而回收的超管数量。 */
+  revoked: number;
+  /** 因“最后一个超管保护”而保留的超管数量。 */
+  lastSuperAdminProtected: number;
+}
+
+/** 查询某超管最近一次成功授予超管的来源（audit after_snapshot.source）。 */
+async function latestSuperAdminGrantSource(db: Database, userId: string): Promise<string | null> {
+  const { rows } = await db.query<{ after_snapshot: string | null }>(
+    `SELECT after_snapshot FROM audit_log
+      WHERE action = 'platform.user.grant_superadmin' AND result = 'success'
+        AND target_type = 'user' AND target_id = ?
+      ORDER BY created_at DESC, id DESC
+      LIMIT 1`,
+    [userId],
+  );
+  const raw = rows[0]?.after_snapshot;
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { source?: unknown };
+    return typeof parsed.source === 'string' ? parsed.source : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * 启动时按白名单幂等授予超级管理员（超管的授予方式）。
+ * 启动时按白名单同步超级管理员：
+ * - 白名单内已存在账号若还不是超管 → 授予（审计记录 source=SUPERADMIN_EMAILS）；
+ * - 曾经由白名单授予、现已移出白名单的超管 → 回收（`preserveEmails` 中的默认管理员除外）；
+ * - 手动授予或 DEFAULT_ADMIN 来源的超管不由白名单回收；
+ * - 回收前保护最后一个超管：即使白名单清空，也至少保留一名超管。
  *
  * @param deps 依赖。
  * @param emails 白名单邮箱。
- */export async function syncSuperAdminWhitelist(deps: AdminServiceDeps, emails: readonly string[]): Promise<number> {
-  if (emails.length === 0) return 0; // 默认无人是超管（最小权限）
+ * @param options 可选保护邮箱（例如当前 DEFAULT_ADMIN 账号）。
+ */
+export async function syncSuperAdminWhitelist(
+  deps: AdminServiceDeps,
+  emails: readonly string[],
+  options: { preserveEmails?: readonly string[] } = {},
+): Promise<SuperAdminWhitelistSyncResult> {
+  const desired = new Set(
+    emails.map((email) => email.trim().toLowerCase()).filter((email) => email.length > 0),
+  );
+  const preserved = new Set(
+    (options.preserveEmails ?? []).map((email) => email.trim().toLowerCase()).filter((email) => email.length > 0),
+  );
   let granted = 0;
-  for (const email of emails) {
-    const normalized = email.trim().toLowerCase();
-    if (!normalized) continue;
+  for (const normalized of desired) {
     const user = await deps.users.findByEmail(normalized);
     if (!user) continue; // 用户尚未注册 → 下次启动再校正
     if (user.platform_role === 'super_admin') continue;
@@ -780,7 +823,41 @@ export async function forbidShareLinkDelete(
       requestId: null,
     });
   }
-  return granted;
+
+  const { rows: superAdmins } = await deps.db.query<{ id: string; email: string }>(
+    "SELECT id, email FROM users WHERE platform_role = 'super_admin' AND deleted_at IS NULL ORDER BY email ASC, id ASC",
+  );
+  let activeSuperAdmins = superAdmins.length;
+  let revoked = 0;
+  let lastSuperAdminProtected = 0;
+  for (const admin of superAdmins) {
+    const email = admin.email.trim().toLowerCase();
+    if (desired.has(email) || preserved.has(email)) continue;
+    const source = await latestSuperAdminGrantSource(deps.db, admin.id);
+    if (source !== 'SUPERADMIN_EMAILS') continue;
+    if (activeSuperAdmins <= 1) {
+      lastSuperAdminProtected += 1;
+      continue;
+    }
+    await deps.users.setPlatformRole(admin.id, 'user');
+    revoked += 1;
+    activeSuperAdmins -= 1;
+    await writeAudit(deps.db, {
+      actorUserId: 'system',
+      actorRole: 'system',
+      action: 'platform.user.revoke_superadmin',
+      targetType: 'user',
+      targetId: admin.id,
+      result: 'success',
+      beforeSnapshot: { platform_role: 'super_admin', source: 'SUPERADMIN_EMAILS' },
+      afterSnapshot: { platform_role: 'user', source: 'SUPERADMIN_EMAILS_REMOVED' },
+      reason: '移出 SUPERADMIN_EMAILS 白名单自动回收',
+      ip: 'system',
+      userAgent: null,
+      requestId: null,
+    });
+  }
+  return { granted, revoked, lastSuperAdminProtected };
 }
 
 /** break-glass 授权对外视图。 */

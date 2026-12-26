@@ -49,6 +49,10 @@ export interface DefaultAdminSeedResult {
   banned: boolean;
 }
 
+/** 默认管理员环境变量的启动告警文案（不包含邮箱或口令等敏感值）。 */
+export const DEFAULT_ADMIN_ENV_WARNING =
+  'DEFAULT_ADMIN / DEFAULT_PASSWORD 已配置：环境变量是该账号的唯一真相源，每次启动都会校正超管角色与口令，界面修改会被覆盖；引导完成后请移除这两个变量。';
+
 /** 从邮箱推导一个可读的默认昵称（`ops@example.com` → `ops`）。 */
 function displayNameFromEmail(email: string): string {
   const local = email.split('@')[0] ?? '';
