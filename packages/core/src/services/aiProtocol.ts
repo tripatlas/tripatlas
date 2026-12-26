@@ -6,13 +6,17 @@ import type { AiProtocol } from '@tripatlas/core/ai';
 import { sha256Hex } from '@tripatlas/core/contract';
 import type { AiReasoningEffort } from '../contracts/ai.js';
 import { isAiReasoningEffort } from './aiReasoning.js';
+import {
+  resolveAiProviderTransportMetadata,
+  type AiCatalogSessionHeaderRule,
+} from './aiProviderMetadata.js';
 
 /** 最小协议配置（不含服务地址解析）。 */
 export interface AiProtocolConfig {
   protocol: AiProtocol;
   model: string;
   apiKey: string;
-  /** 可选服务地址，用于识别需要稳定会话头的网关（如 OpenCode Go）。 */
+  /** 可选服务地址，用于目录匹配供应商的传输元数据。 */
   baseUrl?: string;
 }
 
@@ -76,22 +80,25 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /**
- * OpenCode Go 网关要求每次请求携带稳定的会话头（用于路由与缓存）。
- * 由地址 / 模型 / 密钥派生不透明会话 id，既不暴露密钥又在同一配置下保持稳定。
+ * 按目录传输元数据派生稳定会话头：由地址 / 模型 / 密钥派生不透明会话 id，
+ * 既不暴露密钥又在同一配置下保持稳定。
  */
-function opencodeSessionId(config: AiProtocolConfig): string | undefined {
-  if (!config.baseUrl) return undefined;
+function sessionIdFromRule(
+  config: AiProtocolConfig,
+  rule: AiCatalogSessionHeaderRule | undefined,
+): string | undefined {
+  if (!rule || !config.baseUrl) return undefined;
   let url: URL;
   try {
     url = new URL(config.baseUrl);
   } catch {
     return undefined;
   }
-  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== 'opencode.ai') return undefined;
+  if (url.protocol !== 'https:') return undefined;
   const path = url.pathname.replace(/\/+$/, '');
-  if (!path.startsWith('/inference/go')) return undefined;
+  if (!path.startsWith(rule.pathPrefix)) return undefined;
   const digest = sha256Hex(`${url.origin}${path}\n${config.model}\n${config.apiKey}`);
-  return `ses_${digest.slice(0, 32)}`;
+  return `${rule.prefix}${digest.slice(0, 32)}`;
 }
 
 /**
@@ -106,10 +113,15 @@ export function buildAiGenerateRequest(
 ): AiProtocolRequest {
   const maxTokens = options.maxTokens ?? 4096;
   const temperature = options.temperature;
-  const sessionId = opencodeSessionId(config);
+  const metadata = resolveAiProviderTransportMetadata({
+    baseUrl: config.baseUrl,
+    model: config.model,
+  });
+  const sessionId = sessionIdFromRule(config, metadata?.sessionHeader);
   const baseHeaders: Record<string, string> = {
+    ...(metadata?.requestHeaders ?? {}),
     'Content-Type': 'application/json',
-    ...(sessionId ? { 'x-opencode-session': sessionId } : {}),
+    ...(sessionId && metadata?.sessionHeader ? { [metadata.sessionHeader.name]: sessionId } : {}),
   };
   const layered = layeredOf(prompt);
   const system = layered.system && layered.system.trim() ? layered.system : undefined;

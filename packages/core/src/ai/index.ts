@@ -55,6 +55,14 @@ export {
   type AiCatalogSnapshotProvider,
 } from '../services/aiCatalogSource.js';
 export {
+  getAiProviderTransportMetadata,
+  resolveAiProviderTransportMetadata,
+  type AiCatalogModelCatalogRule,
+  type AiCatalogModelSurface,
+  type AiCatalogSessionHeaderRule,
+  type AiProviderTransportMetadata,
+} from '../services/aiProviderMetadata.js';
+export {
   AI_MAX_TOKENS_LIMIT,
   AI_MAX_TOKENS_MIN,
   AI_REASONING_RESERVES,

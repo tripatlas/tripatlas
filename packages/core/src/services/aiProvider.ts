@@ -90,9 +90,6 @@ export async function callAiProvider(
   );
   const headers = { ...request.headers };
   const url = buildProviderUrl(config);
-  if (config.protocol === 'openai_chat' && /openrouter\.ai/i.test(url)) {
-    headers['X-Title'] = 'TriAtlas Local';
-  }
 
   const response = await transport.send({
     url,

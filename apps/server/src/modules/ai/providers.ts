@@ -9,6 +9,8 @@ import {
   buildAiGenerateRequest,
   extractAiProviderText,
   extractOpenAiSseText,
+  resolveAiProviderTransportMetadata,
+  type AiCatalogModelCatalogRule,
   type AiPromptInput,
   type AiProviderUsage,
   type ExtractedAiProviderText,
@@ -132,35 +134,13 @@ function buildModelsRequest(config: AiModelListConfig): { urlPath: string; heade
   return { urlPath: 'models?pageSize=1000', headers: { 'x-goog-api-key': config.apiKey } };
 }
 
-/** OpenCode 模型目录带有各 API surface 元数据，据此推断本服务可用的协议与入口地址。 */
-const OPENCODE_CATALOG_PATHS: ReadonlySet<string> = new Set([
-  '/inference/openai/v1',
-  '/inference/anthropic/v1',
-  '/inference/google/v1beta',
-]);
-
-function isOpenCodeCatalog(baseUrl: URL): boolean {
-  if (baseUrl.hostname.toLowerCase() !== 'opencode.ai') return false;
-  return OPENCODE_CATALOG_PATHS.has(baseUrl.pathname.replace(/\/+$/, ''));
-}
-
-function openCodeCatalogUrl(baseUrl: URL): URL {
-  return new URL('/inference/v1/models', baseUrl.origin);
-}
-
-const OPENCODE_SURFACES: ReadonlyArray<readonly [string, AiProtocol]> = [
-  ['chat-completions', 'openai_chat'],
-  ['messages', 'anthropic_messages'],
-  ['generate-content', 'gemini_generate'],
-];
-
-interface OpenCodeSurface {
+interface CatalogModelSurface {
   protocol: AiProtocol;
   baseUrl?: string;
 }
 
-/** 只接受 OpenCode 自身推理入口的 Base URL，忽略目录中的其他地址。 */
-function openCodeSurfaceBaseUrl(value: unknown): string | undefined {
+/** 目录元数据声明的模型目录入口，仅接受目录给出的 HTTPS 入口前缀。 */
+function surfaceBaseUrl(value: unknown, prefix: string): string | undefined {
   if (typeof value !== 'string' || !value.trim()) return undefined;
   let url: URL;
   try {
@@ -168,34 +148,35 @@ function openCodeSurfaceBaseUrl(value: unknown): string | undefined {
   } catch {
     return undefined;
   }
-  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== 'opencode.ai') return undefined;
-  if (!url.pathname.startsWith('/inference/')) return undefined;
-  return url.toString().replace(/\/+$/, '');
+  if (url.protocol !== 'https:') return undefined;
+  const normalized = url.toString().replace(/\/+$/, '');
+  if (!normalized.startsWith(prefix)) return undefined;
+  return normalized;
 }
 
-function openCodeSurfaceOf(item: Record<string, unknown>): OpenCodeSurface | null {
+function catalogSurfaceOf(item: Record<string, unknown>, catalog: AiCatalogModelCatalogRule): CatalogModelSurface | null {
   const api = asRecord(item['api']);
   if (!api) return null;
-  const available = new Map<string, OpenCodeSurface>();
-  for (const [surface, protocol] of OPENCODE_SURFACES) {
-    const entry = asRecord(api[surface]);
+  const available = new Map<string, CatalogModelSurface>();
+  for (const surface of catalog.surfaces) {
+    const entry = asRecord(api[surface.apiKey]);
     if (entry) {
-      const baseUrl = openCodeSurfaceBaseUrl(entry['base_url']);
-      available.set(surface, { protocol, ...(baseUrl ? { baseUrl } : {}) });
+      const baseUrl = surfaceBaseUrl(entry['base_url'], catalog.surfaceBaseUrlPrefix);
+      available.set(surface.apiKey, { protocol: surface.protocol, ...(baseUrl ? { baseUrl } : {}) });
     }
   }
   if (available.size === 0) return null;
   const recommended = typeof item['recommended_api'] === 'string' ? item['recommended_api'] : '';
   const preferred = available.get(recommended);
   if (preferred) return preferred;
-  for (const [surface] of OPENCODE_SURFACES) {
-    const matched = available.get(surface);
+  for (const surface of catalog.surfaces) {
+    const matched = available.get(surface.apiKey);
     if (matched) return matched;
   }
   return null;
 }
 
-function parseOpenCodeModels(json: unknown): AiModelOption[] {
+function parseCatalogModels(json: unknown, catalog: AiCatalogModelCatalogRule): AiModelOption[] {
   const data = asRecord(json)?.['data'];
   if (!Array.isArray(data)) throw new AppError(502, 'AI_BAD_RESPONSE', {}, 'AI 服务返回的模型列表无法识别');
   const options: AiModelOption[] = [];
@@ -204,7 +185,7 @@ function parseOpenCodeModels(json: unknown): AiModelOption[] {
     if (!item || item['type'] === 'decision') continue;
     const id = typeof item['id'] === 'string' ? item['id'].trim() : '';
     if (!id) continue;
-    const surface = openCodeSurfaceOf(item);
+    const surface = catalogSurfaceOf(item, catalog);
     if (!surface) continue;
     const name = typeof item['name'] === 'string' && item['name'].trim() ? item['name'].trim() : undefined;
     options.push({
@@ -217,8 +198,16 @@ function parseOpenCodeModels(json: unknown): AiModelOption[] {
   return options;
 }
 
-function parseModels(protocol: AiProtocol, json: unknown, openCode: boolean): AiModelOption[] {
-  if (openCode) return parseOpenCodeModels(json);
+function renderCatalogHeaders(template: Readonly<Record<string, string>>, apiKey: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(template).map(([name, value]) => [name, value.replaceAll('{apiKey}', apiKey)]));
+}
+
+function parseModels(
+  protocol: AiProtocol,
+  json: unknown,
+  modelCatalog: AiCatalogModelCatalogRule | null,
+): AiModelOption[] {
+  if (modelCatalog) return parseCatalogModels(json, modelCatalog);
   const root = asRecord(json);
   if (!root) throw new AppError(502, 'AI_BAD_RESPONSE', {}, 'AI 服务返回的模型列表无法识别');
   const options: AiModelOption[] = [];
@@ -413,10 +402,12 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
       if (!config.apiKey) throw new AppError(400, 'AI_KEY_MISSING', {}, '缺少 API Key');
       const target = await resolveTarget(config.baseUrl);
       const base = target.url.toString().replace(/\/+$/, '');
-      const openCode = isOpenCodeCatalog(target.url);
+      const modelCatalog = resolveAiProviderTransportMetadata({ baseUrl: base })?.modelCatalog ?? null;
       const modelsRequest = buildModelsRequest(config);
-      const url = openCode ? openCodeCatalogUrl(target.url) : new URL(`${base}/${modelsRequest.urlPath}`);
-      const headers = openCode ? { Authorization: `Bearer ${config.apiKey}` } : modelsRequest.headers;
+      const url = modelCatalog ? new URL(modelCatalog.modelsUrl) : new URL(`${base}/${modelsRequest.urlPath}`);
+      const headers = modelCatalog
+        ? renderCatalogHeaders(modelCatalog.headers ?? { Authorization: 'Bearer {apiKey}' }, config.apiKey)
+        : modelsRequest.headers;
       const response = await requester({
         url,
         method: 'GET',
@@ -426,7 +417,7 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
         addresses: target.addresses,
       });
       if (response.status < 200 || response.status >= 300) throw mapHttpError(response.status);
-      return sortModelOptions(parseModels(config.protocol, response.json, openCode));
+      return sortModelOptions(parseModels(config.protocol, response.json, modelCatalog));
     },
 
     async testConnection(config) {
