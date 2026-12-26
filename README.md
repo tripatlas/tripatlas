@@ -95,6 +95,8 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 | `ADMIN_BREAK_GLASS_TTL_MINUTES` | 超管查看计划正文的 break-glass 限时授权默认分钟数（默认 15，允许 1–120）。 |
 | `LOG_LEVEL`、`LOG_FORMAT` | 日志级别（默认 `info`）与格式（默认 `json` 单行结构日志；`pretty` 仅建议本地排障）。 |
 | `TRUST_PROXY`、`TRUSTED_PROXY_COUNT` | 位于可信反向代理后时启用并设置代理层数（默认 `false` / `0`），仅对可信代理链路启用，详见部署文档。 |
+| `ANDROID_APP_LINK_PACKAGE_NAME` | Android App Links 包名，默认 `com.tripatlas.app`；仅自建 APK 改了 applicationId 时需要改。 |
+| `ANDROID_APP_LINK_CERT_SHA256` | APK 签名证书 SHA-256 指纹（多个可用空白或逗号分隔，冒号可省略）；仅配置有效指纹后 `GET /.well-known/assetlinks.json` 才返回 Digital Asset Links JSON，否则 404。普通使用不配置时继续走 `tripatlas://`。 |
 
 服务端启动前先构建并执行迁移；Web 端可构建后由服务端托管，也可将 `dist` 部署到静态站点并单独配置 API 地址。健康检查使用 `/readyz`（存活探针为 `/healthz`）。
 
@@ -201,6 +203,7 @@ Android 构建环境与约定：
 - 使用 JDK 21 及以上运行 Gradle；`ANDROID_HOME` 或 `ANDROID_SDK_ROOT` 指向包含 `platforms;android-37.0`、`build-tools;36.0.0` 与 `platform-tools` 的 Android SDK。最低支持 Android 8.0（API 26）。
 - Release 签名取自 `keystore.properties`（模板见 `keystore.properties.example`，签名文件与配置不入库）；缺失签名配置时 release 任务直接报错。`npm run check:release-secrets --workspace=@tripatlas/mobile -- <路径>` 可单独扫描产物。
 - Capacitor 配置关闭桥接日志（`loggingBehavior: 'none'`），避免日志输出安全存储参数与返回值。
+- Android App Links 为可选能力：普通开发/自建默认不配置，绑定继续走 `tripatlas://` 与确认页。需要 HTTPS App Links 时，APK 构建设置 `TRIPATLAS_APP_LINK_HOST=<HTTPS 域名>`（写入 AndroidManifest autoVerify 的 https 域名，路径固定 `/app/open`，没有额外路径配置），Web 构建设置 `VITE_ANDROID_APP_LINK_URL=https://<域名>/app/open`，服务端配置 `ANDROID_APP_LINK_CERT_SHA256=<该 APK 签名证书 SHA-256 指纹>`（默认包名 `com.tripatlas.app`，改包名才需设 `ANDROID_APP_LINK_PACKAGE_NAME`）。域名/指纹不要写死，官方发布与自建打包各自配置自己的值；未安装 App 或校验失败时由服务端 `/app/open` 落地页提示并尝试自定义 scheme。
 - 设备冒烟需要 `adb` 与 debug APK：`device:smoke` 覆盖本地启动、无登录/管理入口、原生插件与剪贴板、备份导出/恢复及前后台切换，支持 `--faults`（仅模拟器）注入恢复失败与磁盘满失败路径；`sync:https:smoke` 使用两台模拟器与 debug-only 测试 CA 验证绑定预览、双端同步、冲突、解绑与备份恢复；`layout:smoke` 验证安全区、触摸目标、键盘与地图降级。测试证书、调试权限与测试地址不进入正式包，详见各脚本参数与 `--help`。
 - `npm run clean` 只按白名单删除可再生的构建、视觉回归与 Android 同步/构建产物；`npm run clean -- --dry-run` 只列出目标而不删除。它不会删除 `.env*`、`apps/server/data`、`node_modules`、`.slim/deepwork`、密钥/签名或 Android 本地配置与 `.gradle`。
 

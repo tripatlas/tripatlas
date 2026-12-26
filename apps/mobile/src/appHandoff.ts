@@ -10,6 +10,8 @@ import type { AppHandoffServices, AppHandoffView } from '@tripatlas/ui/online';
 
 export const APP_HANDOFF_SCHEME = 'tripatlas';
 export const APP_HANDOFF_HOST = 'open';
+/** HTTPS App Links 落地页路径。 */
+export const APP_HANDOFF_PATH = '/app/open';
 
 export interface ParsedAppHandoffLink {
   readonly code: string | null;
@@ -29,8 +31,13 @@ export function parseAppHandoffLink(
   } catch {
     return null;
   }
-  if (parsed.protocol !== `${APP_HANDOFF_SCHEME}:`) return null;
-  if (parsed.hostname !== APP_HANDOFF_HOST) return null;
+  const isCustomScheme = parsed.protocol === `${APP_HANDOFF_SCHEME}:` && parsed.hostname === APP_HANDOFF_HOST;
+  const isAppLink =
+    parsed.protocol === 'https:' &&
+    !parsed.username &&
+    !parsed.password &&
+    (parsed.pathname === APP_HANDOFF_PATH || parsed.pathname === `${APP_HANDOFF_PATH}/`);
+  if (!isCustomScheme && !isAppLink) return null;
   const serverRaw = parsed.searchParams.get('server')?.trim() ?? '';
   if (!serverRaw) return null;
   let server: URL;

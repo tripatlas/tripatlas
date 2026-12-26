@@ -31,6 +31,12 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="tripatlas" android:host="open" />
             </intent-filter>
+            <intent-filter android:autoVerify="${appLinkAutoVerify}">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                    <data android:scheme="https" android:host="${appLinkHost}" android:pathPrefix="/app/open" />
+            </intent-filter>
 
         </activity>
 

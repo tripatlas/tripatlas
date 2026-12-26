@@ -175,6 +175,9 @@ export interface Config {
   aiCatalogRefreshIntervalMs: number;
   /** 拉取 AI 模型目录的超时时间（毫秒）。 */
   aiCatalogTimeoutMs: number;
+  /** Android App Links：应用包名与签名证书 SHA-256 指纹。 */
+  androidAppLinkPackageName?: string;
+  androidAppLinkCertSha256?: string[];
 }
 
 /** 支持的服务端地理编码供应商。 */
@@ -432,6 +435,19 @@ function resolveDefaultAdmin(env: NodeJS.ProcessEnv): { email: string | null; pa
  * @returns 校验通过的配置快照。
  * @throws {ConfigError} 当必填变量缺失或取值非法时。
  */
+function readAppLinkFingerprints(env: Parameters<typeof readList>[0]): string[] {
+  const raw = env.ANDROID_APP_LINK_CERT_SHA256;
+  if (!raw) return [];
+  return [
+    ...new Set(
+      raw
+        .split(/[\s,;]+/)
+        .map((value) => value.replace(/:/g, '').trim().toLowerCase())
+        .filter((value) => /^[0-9a-f]{64}$/.test(value)),
+    ),
+  ];
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const nodeEnv = readEnum(env, 'NODE_ENV', ['development', 'production', 'test'] as const, 'development');
   const isProduction = nodeEnv === 'production';
@@ -619,5 +635,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     aiCatalogSourceUrl,
     aiCatalogRefreshIntervalMs,
     aiCatalogTimeoutMs,
+    androidAppLinkPackageName: (env.ANDROID_APP_LINK_PACKAGE_NAME ?? '').trim() || 'com.tripatlas.app',
+    androidAppLinkCertSha256: readAppLinkFingerprints(env),
   };
 }

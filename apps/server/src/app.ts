@@ -35,6 +35,7 @@ import { createHttpsGuard } from './middleware/httpsGuard.js';
 import { requestId } from './middleware/requestId.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import { createSecurityHeaders } from './middleware/securityHeaders.js';
+import { createAppLinksRouter } from './modules/appLinks/routes.js';
 import { serveWeb } from './middleware/serveWeb.js';
 import { installAsyncHandlerSupport } from './lib/asyncRouter.js';
 import { TtlCache } from './lib/cache.js';
@@ -571,6 +572,14 @@ export function createApp(context: AppContext): Express {
   // · 放在前面 → 会截走 API 路由；
   // · 放在 notFound 之后 → 永远轮不到它，UI 依旧 404。
   // 只兜「导航请求」（Accept 含 text/html 且路径无扩展名），API 的 404 仍是 JSON。
+  // Android App Links：域名关联文件与未安装 App 时的 HTTPS 落地页（均免登录）。
+  app.use(
+    createAppLinksRouter({
+      packageName: config.androidAppLinkPackageName ?? 'com.tripatlas.app',
+      fingerprints: config.androidAppLinkCertSha256 ?? [],
+    }),
+  );
+
   app.use(serveWeb(config.webDistDir, logger));
 
   app.use(notFound());

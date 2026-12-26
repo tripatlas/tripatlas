@@ -22,7 +22,6 @@
 
 ### 移动端与原生
 
-- [ ] `[P2]` `tripatlas://` 绑定确认页完整展示服务器 scheme+host（必要时指纹），长期迁移 HTTPS App Links：`apps/mobile/src/appHandoff.ts`、`AndroidManifest.xml`。
 
 ### 发布、部署与 CI
 

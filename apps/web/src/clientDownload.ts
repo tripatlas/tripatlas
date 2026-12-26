@@ -30,6 +30,8 @@ export interface WebClientDownloadDeps {
   readonly now?: () => number;
   readonly random?: () => number;
   readonly cache?: Pick<Storage, 'getItem' | 'setItem'>;
+  /** 可选的 HTTPS App Links 落地页 URL（例如 https://trip.example.com/app/open）。 */
+  readonly appLinkUrl?: () => string;
 }
 
 interface BrowserNavigator extends Navigator {
@@ -92,6 +94,25 @@ function openLink(url: string): void {
 }
 
 /** 创建 Web 下载服务（导出工厂便于测试注入 fetch / 存储 / 移交码）。 */
+function resolveAppLinkUrl(deps: WebClientDownloadDeps): string | null {
+  const raw = deps.appLinkUrl?.().trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw, window.location.origin);
+    if (parsed.protocol !== 'https:') return null;
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+function readConfiguredAppLinkUrl(): string {
+  const env = import.meta.env as Record<string, string | undefined>;
+  const raw = env.VITE_ANDROID_APP_LINK_URL;
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
 export function createWebClientDownloadService(
   config: ClientDownloadConfig,
   deps: WebClientDownloadDeps = {},
@@ -327,6 +348,25 @@ export function createWebClientDownloadService(
       const fallbackUrl = selectedRoute()?.url ?? artifact.url;
       const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
       try {
+        const appLinkBase = resolveAppLinkUrl(deps);
+        if (appLinkBase) {
+          const target = new URL(appLinkBase);
+          if (code) target.searchParams.set('code', code);
+          else target.searchParams.delete('code');
+          target.searchParams.set('server', server);
+          let launched = false;
+          const onVisibility = (): void => {
+            if (document.visibilityState === 'hidden') launched = true;
+          };
+          document.addEventListener('visibilitychange', onVisibility);
+          openLink(target.toString());
+          setTimeout(() => {
+            document.removeEventListener('visibilitychange', onVisibility);
+            emit({ appOpening: false });
+            if (!launched && document.visibilityState === 'visible') downloadSelected();
+          }, APP_FALLBACK_DELAY_MS);
+          return;
+        }
         if (isChromiumAndroid(ua)) {
           const intent =
             `intent://open?${query}#Intent;scheme=tripatlas;package=${ANDROID_PACKAGE};` +
@@ -364,5 +404,6 @@ export function createDefaultWebClientDownloadService(
 ): ClientDownloadServices {
   return createWebClientDownloadService(config, {
     apiOrigin: () => API_BASE_URL,
+    appLinkUrl: readConfiguredAppLinkUrl,
   });
 }
