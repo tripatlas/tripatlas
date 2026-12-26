@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.3](https://github.com/tripatlas/tripatlas/compare/v1.0.2...v1.0.3) (2026-12-26)
+
+
+### 问题修复
+
+* 修复安卓新建计划映射、生成行程页头空白与过时文案注释 ([6d29046](https://github.com/tripatlas/tripatlas/commit/6d290468dd32bff86aca99bd8471cc1b5345386e))
+
 ## [1.0.2](https://github.com/tripatlas/tripatlas/compare/v1.0.1...v1.0.2) (2026-12-26)
 
 
