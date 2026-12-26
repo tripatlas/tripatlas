@@ -8,7 +8,6 @@
 
 ### 同步与本地数据
 
-- [ ] `[P2]` `@tripatlas/core/live` 移除对 `globalThis.localStorage` 的直接访问，改为强制注入存储端口：`packages/core/src/live/index.ts`。
 - [ ] `[P2]` 自有绑定同步对损坏发件箱信封隔离并继续推送其余操作；读模型在合并基线损坏时不静默回退空基线：`packages/local-data/src/syncCoordinator.ts`、`boundCommands.ts`。
 - [ ] `[P2]` 备份导出/恢复对 `deleted_at` 空串判定统一归一为 NULL：`packages/local-data/src/workspaceStore.ts`。
 - [ ] `[P3]` 私有草稿 LWW 改用服务端序号/时间，保留 `Retry-After`/`retryAfterMs` 给调度：`packages/sync/src/privateDrafts.ts`、`packages/local-data/src/privateDraftSync.ts`、`sharedSync.ts`。

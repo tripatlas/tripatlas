@@ -14,11 +14,15 @@ import {
   groupLiveNodes,
   inferCurrentNodeKey,
   liveLocationKey,
+  liveSessionId,
   locateNode,
   parseLiveLocation,
   planDayNodes,
   pickCurrentNodeKey,
+  readLiveLocation,
   slotOfHour,
+  writeLiveLocation,
+  type LiveStorage,
 } from '../../src/live/index.js';
 import type { TripData } from '../../src/types/index.js';
 
@@ -405,5 +409,45 @@ describe('locateNode / 定位三级区间', () => {
     expect(parseLiveLocation('{"day_no":0}')).toBeNull();
     expect(parseLiveLocation('{"day_no":1,"slot":"nope"}')).toEqual({ day_no: 1 });
     expect(liveLocationKey('s1', 'u1', 'p1')).toBe('tripatlas.live.loc.s1.u1.p1');
+  });
+
+  it('定位读写强制使用宿主注入的存储端口', () => {
+    const values = new Map<string, string>();
+    const storage: LiveStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    const key = liveLocationKey('s1', 'u1', 'p1');
+    writeLiveLocation(key, { day_no: 2, slot: 'lunch', key: 'n-1' }, storage);
+    expect(readLiveLocation(key, storage)).toEqual({ day_no: 2, slot: 'lunch', key: 'n-1' });
+    expect(readLiveLocation(key, { getItem: () => { throw new Error('denied'); } })).toBeNull();
+    expect(readLiveLocation(key, undefined as unknown as LiveStorage)).toBeNull();
+
+    const failing: LiveStorage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('quota');
+      },
+    };
+    expect(() => writeLiveLocation(key, { day_no: 1 }, failing)).not.toThrow();
+    expect(readLiveLocation(key, { getItem: () => values.get(key)! })).not.toBeNull();
+  });
+
+  it('会话 id 仅经注入存储创建与复用，不访问全局 localStorage', () => {
+    const values = new Map<string, string>();
+    const storage: LiveStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    const first = liveSessionId(storage);
+    expect(first.length).toBeGreaterThan(1);
+    expect(liveSessionId(storage)).toBe(first);
+    expect(values.get('tripatlas.live.session')).toBe(first);
+    expect(liveSessionId({ getItem: () => null })).toBe('');
+    expect(liveSessionId(undefined as unknown as LiveStorage)).toBe('');
   });
 });

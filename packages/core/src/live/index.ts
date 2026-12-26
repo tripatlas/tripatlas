@@ -162,26 +162,10 @@ export const LIVE_SESSION_KEY = 'tripatlas.live.session';
 /** 定位键前缀（`tripatlas.live.loc.<session>.<userId>.<planId>`）。 */
 export const LIVE_LOCATION_KEY_PREFIX = 'tripatlas.live.loc';
 
-/** 最小存储接口（只用到读写两件事；便于测试注入）。 */
+/** 最小存储接口（只用到读写两件事；由宿主强制注入，包内不访问全局存储）。 */
 export interface LiveStorage {
   getItem: (key: string) => string | null;
   setItem?: (key: string, value: string) => void;
-}
-
-/**
- * 取全局 `localStorage`（SSR / 无 DOM 环境返回 `null`，不抛）。
- *
- * 用 `globalThis` 的动态索引取值，避免在无 DOM 的宿主环境中
- * 直接引用 `localStorage` 类型。
- */
-function defaultStorage(): LiveStorage | null {
-  try {
-    const box = (globalThis as unknown as { localStorage?: unknown }).localStorage;
-    if (!box || typeof box !== 'object') return null;
-    return box as LiveStorage;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -217,34 +201,32 @@ export function parseLiveLocation(raw: unknown): LiveLocation | null {
  * 从给定存储读定位。
  *
  * @param key 存储键
- * @param storage 存储实现（默认全局 `localStorage`）
+ * @param storage 宿主注入的存储实现
  */
-export function readLiveLocation(key: string, storage?: LiveStorage): LiveLocation | null {
-  const box = storage ?? defaultStorage();
-  if (!box) return null;
+export function readLiveLocation(key: string, storage: LiveStorage): LiveLocation | null {
+  if (!storage) return null;
   try {
-    return parseLiveLocation(box.getItem(key));
+    return parseLiveLocation(storage.getItem(key));
   } catch {
     return null;
   }
 }
 
 /**
- * 向给定存储写定位（失败只是「不记忆」，不抛 —— 隐私模式下 localStorage 会拒写）。
+ * 向给定存储写定位（失败只是「不记忆」，不抛 —— 隐私模式下存储实现可能拒写）。
  *
  * @param key 存储键
  * @param location 定位
- * @param storage 存储实现（默认全局 `localStorage`）
+ * @param storage 宿主注入的存储实现
  */
 export function writeLiveLocation(
   key: string,
   location: LiveLocation,
-  storage?: LiveStorage,
+  storage: LiveStorage,
 ): void {
-  const box = storage ?? defaultStorage();
-  if (!box?.setItem) return;
+  if (!storage?.setItem) return;
   try {
-    box.setItem(key, JSON.stringify(location));
+    storage.setItem(key, JSON.stringify(location));
   } catch {
     /* 存不下只是不记忆 */
   }
@@ -256,17 +238,16 @@ export function writeLiveLocation(
  * 【为什么按会话隔离】定位是「最近记过哪一笔」的界面状态：换账号 / 换
  * 设备登录不该照搬别人的记账上下文。因此存储键带会话 id 与用户 id。
  *
- * @param storage 存储实现（默认全局 `localStorage`）
- * @returns 会话 id；无存储环境返回空串（调用方随即退化为「不记忆」）
+ * @param storage 宿主注入的存储实现
+ * @returns 会话 id；无存储能力时返回空串（调用方随即退化为「不记忆」）
  */
-export function liveSessionId(storage?: LiveStorage): string {
-  const box = storage ?? defaultStorage();
-  if (!box?.setItem) return '';
+export function liveSessionId(storage: LiveStorage): string {
+  if (!storage?.setItem) return '';
   try {
-    const existing = box.getItem(LIVE_SESSION_KEY);
+    const existing = storage.getItem(LIVE_SESSION_KEY);
     if (existing && existing.length > 0) return existing;
     const fresh = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-    box.setItem(LIVE_SESSION_KEY, fresh);
+    storage.setItem(LIVE_SESSION_KEY, fresh);
     return fresh;
   } catch {
     return '';
