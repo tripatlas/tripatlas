@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { TripSurface } from '@tripatlas/ui/online';
 import { publicDtoToTrip } from './support/data/publicDto';
+import { buildPublicPlanDTO } from '../../server/src/modules/share/publicDto';
 import type { PublicPlanDTO } from '@tripatlas/ui/online';
 
 /** 禁键正则（分享响应里绝不允许出现的账目字段名）。 */
@@ -18,80 +19,74 @@ const FORBIDDEN_KEY = /^(expenses?|settlements?|transfers?|balances?|shares|paid
 
 const NOW = '2027-01-01T00:00:00.000Z';
 
-/** 一份固定的公开 DTO 字面量（模拟服务端已逐字段挑选后的产物）。 */
+/** 使用真实生产 DTO 构造器生成公开分享载荷（与服务端公开端点同源）。 */
 function fixedDto(overrides: {
   withBudget?: boolean;
   showMembers?: boolean;
   includeNotes?: boolean;
 } = {}): PublicPlanDTO {
   const { withBudget = true, showMembers = true, includeNotes = true } = overrides;
-  const day = {
-    day_no: 1,
-    date: '2031-05-01',
-    title: '2/5 杭州 → 黄山',
-    place_keys: ['csx'],
-    slots: { morning: '飞', afternoon: '住', evening: '逛' },
-    ...(includeNotes ? { note: '带外套' } : {}),
-  };
-  const base: PublicPlanDTO = {
-    plan_public: {
-      title: '合成样例',
-      subtitle: '杭州出发 · 2 天 1 晚',
-      meta: {
-        headcount: 3,
-        origin: '杭州',
-        destinations: ['云岭'],
-        start_date: '2031-05-01',
-        end_date: '2031-05-02',
-        days: 2,
-        nights: 1,
+  const tripData = {
+    contract_version: '2.0',
+    renderer_version: '1.5',
+    title: '合成样例',
+    meta: {
+      travelers: 3,
+      origin: '杭州',
+      destinations: ['云岭'],
+      date_from: '2031-05-01',
+      date_to: '2031-05-02',
+      days: 2,
+      nights: 1,
+    },
+    overview: { kpis: [], route: [], decisions: [] },
+    stays: [],
+    reminders: [],
+    days: [
+      {
+        day_no: 1,
+        date: '2031-05-01',
+        title: '2/5 杭州 → 黄山',
+        place_keys: ['csx'],
+        slots: { morning: '飞', afternoon: '住', evening: '逛' },
+        note: '带外套',
       },
-      ...(showMembers
-        ? { members: [{ display_name: '张三' }, { display_name: '李四' }] }
-        : {}),
+    ],
+    places: [{ key: 'csx', name: '杭州黄花国际机场', lat: 28.18, lng: 113.22, type: 'air' }],
+    place_infos: {},
+    ratings: {},
+    meals: {},
+    segments: [],
+    transit_details: {},
+    phases: [],
+    budget_items: [
+      { id: 'b1', day_no: 1, category: '城际交通', item: '杭州→黄山', low: 1800, high: 3520, node_key: 'd1-spot-csx' },
+    ],
+  };
+  return buildPublicPlanDTO({
+    shareId: 'sl_1',
+    includeBudget: withBudget,
+    showMembers,
+    includeNotes,
+    generatedAt: NOW,
+    plan: {
+      name: '合成样例',
+      subtitle: '杭州出发 · 2 天 1 晚',
+      origin: '杭州',
+      destinations: ['云岭'],
+      headcount: 3,
+      start_date: '2031-05-01',
+      end_date: '2031-05-02',
+      days: 2,
+      publicRoster: ['张三', '李四'],
     },
     itinerary: {
-      contract_version: '2.0',
-      renderer_version: '1.5',
-      title: '合成样例',
-      meta: {
-        travelers: 3,
-        origin: '杭州',
-        destinations: ['云岭'],
-        date_from: '2031-05-01',
-        date_to: '2031-05-02',
-        days: 2,
-        nights: 1,
-      },
-      overview: { kpis: [], route: [], decisions: [] },
-      stays: [],
-      reminders: [],
-      days: [day],
-      places: [{ key: 'csx', name: '杭州黄花国际机场', lat: 28.18, lng: 113.22, type: 'air' }],
-      place_infos: {},
-      ratings: {},
-      meals: {},
-      segments: [],
-      transit_details: {},
+      data: tripData as unknown as Record<string, unknown>,
       phases: [],
+      contractVersion: '2.0',
+      rendererVersion: '1.5',
     },
-    public_meta: {
-      share_id: 'sl_1',
-      generated_at: NOW,
-      includes_budget: withBudget,
-      show_members: showMembers,
-      include_notes: includeNotes,
-      renderer_version: '1.5',
-      contract_version: '2.0',
-      read_only: true,
-    },
-  };
-  if (withBudget) {
-    base.budget_items = [
-      { id: 'b1', day_no: 1, category: '城际交通', item: '杭州→黄山', low: 1800, high: 3520, node_key: 'd1-spot-csx' },
-    ];
-  }
-  return base;
+  }) as unknown as PublicPlanDTO;
 }
 
 /** 递归收集所有键名。 */

@@ -32,7 +32,8 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 
 import { derivePhases, deriveStayBases } from '@tripatlas/core/phase';
-import type { Member, Phase, TripData } from '@tripatlas/core/types';
+import type { Member } from '@tripatlas/core/types';
+import { buildPublicPlanDTO } from '../../../server/src/modules/share/publicDto';
 import { publicDtoToTrip } from '../support/data/publicDto';
 import type { PublicPlanDTO } from '@tripatlas/ui/online';
 
@@ -76,75 +77,32 @@ const MEMBERS: Member[] = [
   },
 ];
 
-/**
- * 构造一个公开 DTO（**测试本地**副本，镜像服务端白名单形状 —— 逐字段挑选、不 spread）。
- *
- * 生产端 DTO 由服务端构造；这里只为隔离断言提供「固定形状」的样本，
- * 不依赖任何 src 侧构造器（旧的本地分享构造器已删除）。
- */
-function makeDto(
-  trip: TripData,
-  phases: Phase[],
-  members: Member[],
-  options: { includeBudget: boolean; showMembers: boolean },
-): PublicPlanDTO {
-  const dayStrip = (items: TripData['days']): TripData['days'] =>
-    items.map((item) => {
-      const copy = { ...item };
-      delete copy.note;
-      return copy;
-    });
-  const dto: PublicPlanDTO = {
-    plan_public: {
-      title: trip.title,
+/** 用生产 DTO 构造器生成公开 DTO（与线上响应字段白名单一致）。 */
+function build(options: { includeBudget: boolean; showMembers: boolean }): PublicPlanDTO {
+  return buildPublicPlanDTO({
+    shareId: 'share_qa_1',
+    includeBudget: options.includeBudget,
+    showMembers: options.showMembers,
+    includeNotes: true,
+    generatedAt: '2027-01-01T00:00:00.000Z',
+    plan: {
+      name: trip.title,
       subtitle: '测试副标题',
-      meta: {
-        headcount: trip.meta.travelers,
-        origin: trip.meta.origin,
-        destinations: [...trip.meta.destinations],
-        ...(trip.meta.date_from ? { start_date: trip.meta.date_from } : {}),
-        ...(trip.meta.date_to ? { end_date: trip.meta.date_to } : {}),
-        days: trip.meta.days,
-        nights: trip.meta.nights,
-      },
-      ...(options.showMembers
-        ? { members: members.map((member) => ({ display_name: member.display_name })) }
-        : {}),
+      origin: trip.meta.origin,
+      destinations: [...trip.meta.destinations],
+      headcount: trip.meta.travelers,
+      start_date: trip.meta.date_from ?? null,
+      end_date: trip.meta.date_to ?? null,
+      days: trip.meta.days,
+      publicRoster: MEMBERS.map((member) => member.display_name),
     },
     itinerary: {
-      contract_version: trip.contract_version,
-      renderer_version: trip.renderer_version,
-      title: trip.title,      meta: trip.meta,
-      overview: trip.overview,
-      stays: trip.stays,
-      reminders: trip.reminders,
-      days: dayStrip(trip.days),
-      places: trip.places,
-      place_infos: trip.place_infos,
-      ratings: trip.ratings,
-      meals: trip.meals,
-      segments: trip.segments,
-      transit_details: trip.transit_details,
+      data: trip as unknown as Record<string, unknown>,
       phases,
+      contractVersion: trip.contract_version,
+      rendererVersion: trip.renderer_version,
     },
-    public_meta: {
-      share_id: 'share_qa_1',
-      generated_at: '2027-01-01T00:00:00.000Z',
-      includes_budget: options.includeBudget,
-      show_members: options.showMembers,
-      include_notes: true,
-      renderer_version: trip.renderer_version,
-      contract_version: trip.contract_version,
-      read_only: true,
-    },
-  };
-  if (options.includeBudget) dto.budget_items = trip.budget_items;
-  return dto;
-}
-
-/** 构造一个 DTO。 */
-function build(options: { includeBudget: boolean; showMembers: boolean }): PublicPlanDTO {
-  return makeDto(trip, phases, MEMBERS, options);
+  }) as unknown as PublicPlanDTO;
 }
 
 /** 禁用的键名（账单 / 结算 / 票据 / 联系方式域）。 */

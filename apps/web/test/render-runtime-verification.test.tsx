@@ -12,12 +12,21 @@ import '../src/mapProvider';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { buildPlaceCard, renderTripHtml } from '@tripatlas/core/renderer';
 import { buildReferenceTrip } from './support/data/referenceTrip';
-import { segmentsForFilter, TripSurface } from '@tripatlas/ui/online';
+import { withTestServices } from './support/webHarness';
+import { getPublicPlan } from '../src/services/http/onlineApi';
+import { buildPublicPlanDTO } from '../../server/src/modules/share/publicDto';
+import {
+  SharePage as SharedSharePage,
+  segmentsForFilter,
+  TripSurface,
+  type PublicPlanDTO,
+} from '@tripatlas/ui/online';
 import {
   getMapAdapter,
   registerMapAdapter,
@@ -27,6 +36,13 @@ import {
 } from '@tripatlas/ui/online';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+const SharePage = withTestServices(SharedSharePage);
+
+vi.mock('../src/services/http/onlineApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/http/onlineApi')>();
+  return { ...actual, getPublicPlan: vi.fn() };
+});
 const REPO_ROOT = path.join(HERE, '..', '..', '..');
 const ONLINE_UI = path.join(REPO_ROOT, 'packages', 'ui', 'src', 'online');
 
@@ -223,38 +239,89 @@ describe('看板同源红线', () => {
   });
 });
 
-describe('分享页三约束（源码门禁）', () => {
-  /** 去掉注释后再扫：注释里会出现「记账 Tab」「calc(100vh - …)」等反例说明，不是真实 UI。 */
-  const source = readFileSync(path.join(ONLINE_UI, 'pages', 'SharePage.tsx'), 'utf8')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/[^\n]*/g, '');
+describe('分享页三约束（DOM 行为）', () => {
+  const trip = buildReferenceTrip();
+  const dto = buildPublicPlanDTO({
+    shareId: 'share_behavior',
+    includeBudget: false,
+    showMembers: false,
+    includeNotes: false,
+    showMap: false,
+    generatedAt: '2027-01-01T00:00:00.000Z',
+    plan: {
+      name: trip.title,
+      subtitle: '',
+      origin: trip.meta.origin,
+      destinations: [...trip.meta.destinations],
+      headcount: trip.meta.travelers,
+      start_date: trip.meta.date_from ?? null,
+      end_date: trip.meta.date_to ?? null,
+      days: trip.meta.days,
+      publicRoster: [],
+    },
+    itinerary: {
+      data: trip as unknown as Record<string, unknown>,
+      phases: [],
+      contractVersion: trip.contract_version,
+      rendererVersion: trip.renderer_version,
+    },
+  }) as unknown as PublicPlanDTO;
 
-  it('只读：没有记账 / 分享按钮', () => {
-    expect(source).not.toMatch(/记账/);
-    expect(source).not.toMatch(/分享按钮/);
-    expect(source).not.toMatch(/['"]分享['"]/);
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
   });
 
-  it('只行程：没有账单 / 结算 / 票据 / 联系方式 UI', () => {
+  async function renderShare(): Promise<HTMLElement> {
+    vi.mocked(getPublicPlan).mockResolvedValue(dto);
+    const { container } = render(
+      <MemoryRouter initialEntries={['/s/tok_share']}>
+        <Routes>
+          <Route path="/s/:token" element={<SharePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText('你正在查看只读分享视图');
+    return container;
+  }
+
+  it('只读：不出现记账 / 分享按钮，仅保留只读提示', async () => {
+    await renderShare();
+    expect(screen.getByText('只读分享')).toBeTruthy();
+    // 只检查可见文本与控件：内联运行时 <script> 的源码不是页面 UI。
+    expect(screen.queryByText(/记账/)).toBeNull();
+    expect(screen.queryByText(/分享按钮/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '分享' })).toBeNull();
+    const buttons = screen.queryAllByRole('button');
+    expect(
+      buttons.some(
+        (button) =>
+          /记账|分享/.test(button.textContent ?? '') ||
+          /记账|分享/.test(button.getAttribute('aria-label') ?? ''),
+      ),
+    ).toBe(false);
+    expect(document.querySelector('[data-testid="share-edit-bar"]')).toBeNull();
+  });
+
+  it('只行程：不渲染账单 / 结算 / 票据 / 联系方式，并声明不含账单', async () => {
+    await renderShare();
     for (const word of ['账单看板', '结算', '票据', '联系方式']) {
-      expect(source).not.toContain(word);
+      expect(screen.queryByText(new RegExp(word))).toBeNull();
     }
-    // 提示条里「账单不包含在分享内容中」是声明，不是账单本体。
-    expect(source).toContain('账单不包含在分享内容中');
+    expect(screen.getByText('账单不包含在分享内容中')).toBeTruthy();
   });
 
-  it('高度自适应：定高壳层 + 行程容器 flex:1，不硬编码 calc(100vh - …)', () => {
-    const css = readFileSync(path.join(ONLINE_UI, 'styles', 'global.css'), 'utf8');
-    const shellRule = css.match(/\.ta-share-shell\{[^}]*\}/)?.[0] ?? '';
-    const tripRule = css.match(/\.ta-share-trip\{[^}]*\}/)?.[0] ?? '';
-    expect(source).toContain('ta-share-shell');
-    expect(source).toContain('ta-share-trip');
-    expect(shellRule).toMatch(/display:\s*flex/);
-    expect(shellRule).toMatch(/flex-direction:\s*column/);
-    expect(shellRule).toMatch(/100d?vh/);
-    expect(tripRule).toMatch(/flex:\s*1/);
-    expect(tripRule).toMatch(/min-height:\s*0/);
-    expect(source).not.toMatch(/calc\(100vh\s*-/);
+  it('高度自适应：定高壳层承载行程容器与自适应渲染宿主', async () => {
+    const container = await renderShare();
+    const shell = container.querySelector<HTMLElement>('.ta-share-shell');
+    expect(shell).not.toBeNull();
+    const tripContainer = shell!.querySelector<HTMLElement>('.ta-share-trip');
+    expect(tripContainer).not.toBeNull();
+    const host = tripContainer!.querySelector<HTMLElement>('.trip-render-host');
+    expect(host).not.toBeNull();
+    await waitFor(() => {
+      expect(host!.style.height).not.toBe('');
+    });
   });
 });
 
