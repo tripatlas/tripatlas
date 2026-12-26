@@ -4,7 +4,7 @@
 
 ## 1. 日志与可观测性
 
-- 运行日志为单行 JSON（`requestLogger`/`logger`）：只包含时间、级别、事件名、`route`、`method`、`status`、`durationMs`、`requestId`、`actorId`、脱敏 `ip` 与错误码/脱敏原因等元数据。
+- 运行日志默认输出单行 JSON（`requestLogger`/`logger`；`LOG_FORMAT` 默认 `json`，只有显式设为 `pretty` 才输出便于人读的文本格式，建议仅本地排障使用；`LOG_LEVEL` 默认 `info`）：只包含时间、级别、事件名、`route`、`method`、`status`、`durationMs`、`requestId`、`actorId`、脱敏 `ip` 与错误码/脱敏原因等元数据。
 - 禁止记录请求/响应正文、令牌、授权头、密码、模型 Key、计划标题、备注、文件名与完整邮箱；`logger.redact` 与 `errorHandler` 只输出白名单字段与截断后的结构化原因。未匹配路由统一记录为 `unmatched`，不记录原始路径。
 - 可观测性指标只允许延迟、数量、字节数与错误码（如 `sync.push`/`sync.pull` 的周期计数、耗时、字节、`code`）；不记录计划内容、附件内容或令牌。
 - 溯源：HTTP 日志与审计用 `requestId` 串联；配额拒绝写审计 `sync.quota.denied` 并只包含元数据。

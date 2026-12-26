@@ -2,6 +2,12 @@
   "name": "tripatlas",
   "version": "0.3.1",
   "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tripatlas/tripatlas.git"
+  },
+  "packageManager": "npm@11.11.0",
   "type": "module",
   "engines": {
     "node": ">=24"

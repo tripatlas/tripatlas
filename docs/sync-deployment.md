@@ -4,7 +4,7 @@
 
 ## 1. 受支持拓扑
 
-- 仓库根 Docker Compose 默认只把服务端口发布到宿主机 `127.0.0.1`（SQLite 形态 `127.0.0.1:8080`，`postgres` profile `127.0.0.1:8081`）；`postgres` profile 必须设置非空 `POSTGRES_PASSWORD`。容器健康检查使用 `/readyz`，`/healthz` 为存活探针。
+- 仓库根 Docker Compose 默认只把服务端口发布到宿主机 `127.0.0.1`（SQLite 形态 `127.0.0.1:8080`，`postgres` profile `127.0.0.1:8081`）；`postgres` profile 必须设置非空 `POSTGRES_PASSWORD`（`db` 容器空口令拒绝启动）。口令含 `@ : / # ? %` 等 URL 保留字符时，设置 `POSTGRES_PASSWORD_ENCODED` 为同一口令的 URL 编码形式，或在根 `.env` 显式提供完整且已 URL 编码的 `DATABASE_URL`；使用 `postgres` profile 时根 `.env` 不要保留 SQLite `file:` 的 `DATABASE_URL`。SQLite 与 PostgreSQL 形态不能原地切换，迁移方式见 [README](../README.md)。容器健康检查使用 `/readyz`，`/healthz` 为存活探针。
 - 公网只暴露受支持的反向代理（Caddy 或 Nginx），由代理终止 TLS 并转发到同一主机或私有网络内的 TriAtlas 应用；生产环境必须经 HTTPS 反向代理对外提供访问，不要把默认的 8080 端口直接暴露到公网。
 - 应用只监听回环或私有地址（`HOST=127.0.0.1` 或容器/VPN 私网地址，`PORT=8080`），不要将 Node 端口直接暴露到公网，也不要让代理通过明文网络跨主机连接应用。
 - 单实例运行：服务端使用实例锁；不要在同一数据库上启动多个实例。
@@ -36,8 +36,10 @@ HOST=127.0.0.1
 PORT=8080
 TRUST_PROXY=true
 TRUSTED_PROXY_COUNT=1
-CORS_ORIGINS=https://app.example.com,https://localhost
+CORS_ORIGINS=https://app.example.com
 ```
+
+同源托管时省略 `CORS_ORIGINS`；Android WebView `fetch` 回退或本地调试需要时再按 §4 追加 `https://localhost`。
 
 ## 3. Nginx 示例
 
@@ -70,18 +72,17 @@ server {
 
 ## 4. CORS 来源
 
-`CORS_ORIGINS` 是逗号分隔的精确来源白名单，生产环境必须显式配置；空列表表示不允许任何跨域来源。需要跨域访问 API 的 Web 前端写其实际 origin（如 `https://app.example.com`）。
-
-Android 端 WebView 的本地 origin 是 `https://localhost`（Capacitor 从包内资源加载）。当使用 WebView 通道（开发期 fetch 回退、浏览器调试或需要 WebView 发起的跨域请求）时，将 `https://localhost` 加入白名单，例如：
+`CORS_ORIGINS` 是逗号分隔的精确来源白名单（scheme + host + port，不带路径或末尾斜杠）。空列表表示不允许任何跨域来源；Web 与 API 同源托管时浏览器请求不跨源，无需配置 `CORS_ORIGINS`。Web 前端部署在不同 origin 时，生产环境必须显式写入其实际 origin（如 `https://app.example.com`），例如：
 
 ```text
 CORS_ORIGINS=https://app.example.com,https://localhost
 ```
 
-- 只允许精确 origin，不使用 `*`，也不要加入 `http://localhost` 以外的明文来源。MCP 端点 `POST /api/mcp` 同样只对白名单来源返回 `Access-Control-Allow-Origin` 与预检应答，不输出通配 `*`。
+- 只允许精确 origin，不使用 `*`；除预留宿主 WebView 本地来源（§4.1）与显式开发调试外，不要加入 `http://` 明文来源。MCP 端点 `POST /api/mcp` 同样只对白名单来源返回 `Access-Control-Allow-Origin` 与预检应答，不输出通配 `*`。
 - 桌面应用、CLI 等非浏览器 MCP 客户端不执行浏览器 CORS 检查，凭 `Authorization: Bearer <token>` 直接访问即可；浏览器内 MCP 客户端需将其实际来源加入 `CORS_ORIGINS`。
-- 正式 Android 包同步请求走独立原生 `TriAtlasSyncHttp` 插件，不受 WebView CORS 限制；不要把 `https://localhost` 当作原生通道可用性的前提，也不要将其暴露给不受信任的 Web 页面。
+- Android 端 WebView 的本地 origin 是 `https://localhost`（Capacitor 从包内资源加载），与开发机的 `http://localhost:<port>` 不同。正式 Android 包的账号、同步与平台请求走独立原生 `TriAtlasSyncHttp` 插件，不受 WebView CORS 限制；不要把 `https://localhost` 当作原生通道可用性的前提，也不要将其暴露给不受信任的 Web 页面。仅当使用 WebView 发起的跨域请求（开发期 fetch 回退、浏览器调试或本地测试服务）时，才将 `https://localhost` 加入白名单。
 - 开发机的 `http://localhost:<port>` 仅在显式调试场景按实际端口加入，不写入生产配置。
+- 来自不在白名单 origin 的 `OPTIONS` 预检返回 `403`；修改 `CORS_ORIGINS` 后需重启服务端。
 
 ## 4.1 预留客户端宿主来源（暂不纳入当前方案）
 

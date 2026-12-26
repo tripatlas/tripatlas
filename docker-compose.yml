@@ -7,11 +7,16 @@
 #   POSTGRES_PASSWORD=<强口令> docker compose --profile postgres up -d server-postgres db
 #
 # 前端地图凭证在构建镜像时通过 build args 注入：写入仓库根 .env 后执行
-# `docker compose up -d --build`（高德 / 腾讯二选一）。
+# `docker compose up -d --build`（高德 / 腾讯二选一，未配置会导致 Web 构建失败）。
 # 服务端密钥 JWT_SECRET / SECRET_KEY 留空时会自动生成并持久化到数据卷。
 # 服务端口默认只绑定宿主机回环地址 127.0.0.1，生产环境须经 HTTPS 反向代理访问
 # （见 docs/sync-deployment.md）；直接对外暴露 8080 端口不符合生产 HTTPS 要求。
-# 自动备份不由容器内置，请由宿主机/编排定时调用 docker/backup.sh。
+# 自动备份不由容器内置，请由宿主机/编排定时调用 docker/backup.sh；备份保留天数
+# 由 BACKUP_RETENTION_DAYS 控制（默认 7 天，透传给容器内备份 CLI）。
+# PostgreSQL profile 连接串优先级：显式 DATABASE_URL（完整且已 URL 编码）>
+# 由 POSTGRES_USER / POSTGRES_PASSWORD_ENCODED / POSTGRES_PASSWORD / POSTGRES_DB 组装。
+# 口令含 @ : / # ? % 等 URL 保留字符时设置 POSTGRES_PASSWORD_ENCODED（db 容器仍用原始
+# POSTGRES_PASSWORD），或显式提供已 URL 编码的 DATABASE_URL；空口令会拒绝启动。
 # ============================================================================
 name: tripatlas
 
@@ -74,6 +79,10 @@ x-server-env: &server-env
   GEOCODING_MIN_INTERVAL_MS: ${GEOCODING_MIN_INTERVAL_MS:-100}
   GEOCODING_CACHE_TTL_MS: ${GEOCODING_CACHE_TTL_MS:-604800000}
   GEOCODING_MIN_CONFIDENCE: ${GEOCODING_MIN_CONFIDENCE:-0.8}
+  AI_CATALOG_SOURCE_URL: ${AI_CATALOG_SOURCE_URL:-https://models.dev/api.json}
+  AI_CATALOG_REFRESH_INTERVAL_MS: ${AI_CATALOG_REFRESH_INTERVAL_MS:-86400000}
+  AI_CATALOG_TIMEOUT_MS: ${AI_CATALOG_TIMEOUT_MS:-15000}
+  BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-7}
 
 services:
   # ── 默认：单容器 + 内嵌 SQLite ──────────────────────────────────────────
@@ -119,9 +128,21 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        case "$${DATABASE_URL:-}" in
+          postgres://*|postgresql://*) ;;
+          *)
+            echo "server-postgres requires a postgres:// or postgresql:// DATABASE_URL (remove SQLite file: DATABASE_URL from the root .env or leave it unset so POSTGRES_* can build the URL)" >&2
+            exit 1
+            ;;
+        esac
+        exec /usr/local/bin/entrypoint.sh
     environment:
       <<: *server-env
-      DATABASE_URL: postgres://${POSTGRES_USER:-trip}:${POSTGRES_PASSWORD:-}@db:5432/${POSTGRES_DB:-trip}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-trip}:${POSTGRES_PASSWORD_ENCODED:-${POSTGRES_PASSWORD:-}}@db:5432/${POSTGRES_DB:-trip}}
     volumes:
       - "tripdata:/app/data"
       - "tripbackups:/app/backups"

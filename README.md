@@ -10,6 +10,9 @@ TripAtlas 是本地优先的旅行规划工具，单仓包含 Android App、自�
 | [docs/sync-deployment.md](docs/sync-deployment.md) | 自托管部署者与安全人员 | 反向代理、TLS、CORS、PostgreSQL SSL 与客户端部署要求 |
 | [docs/sync-operations.md](docs/sync-operations.md) | 运维值班与审计人员 | 日志与审计边界、审计保留与可执行运维检查 |
 | [AGENTS.md](AGENTS.md) | 开发者与自动化代理 | 仓库架构边界、实现约束与验证要求 |
+| [SECURITY.md](SECURITY.md) | 漏洞报告者与部署者 | 漏洞披露渠道、范围与安全基线入口 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献者 | 开发环境、提交规范、验证与 PR 约定 |
+| [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) | 分发者与合规审阅 | 第三方数据、依赖与服务的许可与署名说明 |
 | [TODO.md](TODO.md) | 所有协作者 | 尚未完成的事项 |
 
 ## 产品范围
@@ -31,6 +34,18 @@ TripAtlas 是本地优先的旅行规划工具，单仓包含 Android App、自�
 ```bash
 npm ci
 ```
+
+### 配置文件与生效位置
+
+仓库使用三类不被版本控制的本地配置文件，所属工具不同，互不读取：
+
+| 文件 | 使用方 | 内容与说明 |
+| --- | --- | --- |
+| 仓库根 `.env` | Docker Compose | 供 `docker compose` 做变量插值与镜像 build args：`VITE_*`（构建期，至少一组地图凭证）、`POSTGRES_*`、宿主端口绑定、`BACKUP_RETENTION_DAYS` 与服务端运行期变量。样例见 [`.env.example`](.env.example)。 |
+| `apps/server/.env` | `npm start` 本地一键启动 | `scripts/start.mjs` 默认读取的服务端运行期变量；优先级为命令行参数 > 当前进程环境变量 > 该文件 > 内置默认值。可从根 `.env.example` 复制需要的服务端键，不要放 `VITE_*`。 |
+| `apps/web/.env.local`、`apps/mobile/.env.local` | Vite 开发与构建 | 前端 `VITE_*` 变量（Web 地图凭证与 API 基地址；移动端默认模型与可选地图凭证）。样例见各目录 `.env.example`。 |
+
+服务端进程本身不读取 `.env` 文件：容器由 Compose 注入环境变量，本地一键启动由启动器加载 `apps/server/.env` 并传给子进程；`VITE_*` 只在镜像构建或 Vite 构建时生效并内联进产物。镜像构建必须提供一组 Web 地图凭证（写入根 `.env` 或传给 `docker compose` 的环境），否则 Web 构建的凭证校验会失败。
 
 ### Android 本地模型配置
 
@@ -62,19 +77,24 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 
 ### 服务端配置
 
-服务端通过环境变量配置（完整定义见 `apps/server/src/config.ts`，样例见仓库根 [`.env.example`](.env.example)）：
+服务端通过进程环境变量配置（完整定义与校验见 `apps/server/src/config.ts`；Compose 根 `.env` 样例见 [`.env.example`](.env.example)，本地一键启动读取 `apps/server/.env`）：
 
 | 变量 | 说明 |
 | --- | --- |
 | `PORT`、`HOST` | 监听端口与地址，默认 `8080` 与 `0.0.0.0`。 |
-| `DATABASE_URL` | 数据库连接串：`file:` 使用 SQLite（默认 `DATA_DIR/trip.db`），`postgres://` 使用 PostgreSQL；Compose 的 `postgres` profile 会用 `POSTGRES_*` 组装连接串注入。 |
-| `DATA_DIR`、`BACKUP_DIR` | 数据目录与备份目录。服务端不内置自动备份定时器，备份由部署方通过备份 CLI 调度。 |
+| `DATABASE_URL` | 数据库连接串：`file:` 使用 SQLite（默认 `DATA_DIR/trip.db`），`postgres://` 使用 PostgreSQL。Compose 的 `postgres` profile 优先使用显式 `DATABASE_URL`，未设置时由 `POSTGRES_*`（含可选 `POSTGRES_PASSWORD_ENCODED`）组装；SQLite 与 PostgreSQL 不能原地切换，见下文「部署升级、回退与数据库切换」。 |
+| `DATA_DIR`、`BACKUP_DIR` | 数据目录与备份目录，默认 `./data` 与 `DATA_DIR/backups`。服务端不内置自动备份定时器，备份由部署方通过备份 CLI 调度。 |
+| `BACKUP_RETENTION_DAYS` | 备份 CLI 的本地保留天数，默认 `7`；只清理 `BACKUP_DIR` 下超过该天数的 `trip-*` 备份目录，设为 `0` 关闭清理。Compose 会透传给容器。 |
 | `WEB_DIST_DIR` | 要托管的 Web 静态构建目录。 |
-| `CORS_ORIGINS` | 允许跨源访问 API 的来源列表；Web 与 API 同源时无需配置。 |
-| `JWT_SECRET`、`SECRET_KEY` | 会话与加密密钥；生产环境应显式配置并妥善保管。 |
-| `DEFAULT_ADMIN`、`DEFAULT_ADMIN_EMAIL`、`DEFAULT_PASSWORD` | 首次启动的默认管理员账号；仅用于引导，生产环境请明确设置或及时修改。 |
+| `CORS_ORIGINS` | 跨域允许的精确来源白名单，逗号分隔；Web 与 API 同源时无需配置。反向代理、TLS 与来源规则见 [docs/sync-deployment.md](docs/sync-deployment.md)。 |
+| `JWT_SECRET`、`SECRET_KEY` | 会话与加密密钥。留空时首次启动自动生成并持久化到 `DATA_DIR/secrets/`（权限 `0600`，重启复用）；显式值不足 32 字节直接启动失败。 |
+| `REQUIRE_EXPLICIT_SECRETS` | 默认 `false`；设为 `true` 时上述两个密钥缺失即启动失败，只接受环境变量 / secrets 注入，不自动生成。 |
+| `SUPERADMIN_EMAILS` | 逗号分隔的超级管理员邮箱白名单，启动时幂等授予已存在的账号；留空不产生任何超管。 |
+| `DEFAULT_ADMIN`、`DEFAULT_PASSWORD` | 默认管理员账号的规范键，必须同时配置：邮箱需合法且口令至少 8 位。环境变量是该账号的唯一真相源：每次启动幂等创建并授予超管，口令与环境变量不一致时同步为 `DEFAULT_PASSWORD`（同时吊销该账号全部会话、设备凭证与 MCP 令牌）；被封禁账号不会自动解封。若在界面修改该账号口令，请同步更新或移除这两个变量，否则重启会被环境变量覆盖回旧口令；两者都未配置时不创建账号。 |
 | `ACCOUNT_DELETION_COOLING_OFF_DAYS`、`ACCOUNT_DELETION_SWEEP_INTERVAL_MS` | 账号自助注销冷静期天数（默认 7 天）与到期清扫间隔（默认 1 小时；0 禁用后台定时清扫，可用 `npm run account-deletion --workspace=@tripatlas/server -- sweep` 手动执行）。 |
 | `ADMIN_BREAK_GLASS_TTL_MINUTES` | 超管查看计划正文的 break-glass 限时授权默认分钟数（默认 15，允许 1–120）。 |
+| `LOG_LEVEL`、`LOG_FORMAT` | 日志级别（默认 `info`）与格式（默认 `json` 单行结构日志；`pretty` 仅建议本地排障）。 |
+| `TRUST_PROXY`、`TRUSTED_PROXY_COUNT` | 位于可信反向代理后时启用并设置代理层数（默认 `false` / `0`），仅对可信代理链路启用，详见部署文档。 |
 
 服务端启动前先构建并执行迁移；Web 端可构建后由服务端托管，也可将 `dist` 部署到静态站点并单独配置 API 地址。健康检查使用 `/readyz`（存活探针为 `/healthz`）。
 
@@ -123,7 +143,7 @@ npm run start:clean
 node scripts/start.mjs --clear-data
 ```
 
-- 默认读取 `apps/server/.env`；优先级为命令行参数 > 当前进程环境变量 > `.env` 文件 > 内置默认值。相对路径中 `--env-file` 相对仓库根目录，`DATA_DIR`、`BACKUP_DIR` 与 `DATABASE_URL` 的 `file:` 路径相对 `apps/server` 解析。
+- 默认读取 `apps/server/.env`（只放服务端运行期变量）；优先级为命令行参数 > 当前进程环境变量 > `.env` 文件 > 内置默认值。相对路径中 `--env-file` 相对仓库根目录，`DATA_DIR`、`BACKUP_DIR` 与 `DATABASE_URL` 的 `file:` 路径相对 `apps/server` 解析。启动器会同时构建 Web，构建需要 `apps/web/.env.local` 中配置一组地图凭证。
 - 常用参数：`--env-file <path>`、`--port <n>`、`--host <addr>`、`--database-url <url>`、`--data-dir <path>`、`--backup-dir <path>`、`--admin-email <value>`、`--admin-password <value>`、`--cors-origins <value>`、`--log-level <value>`、`--log-format <value>`、`--clear-data`、`--skip-build`、`--foreground`、`--help`。
 - 默认后台运行，日志写入 `DATA_DIR/server.out.log` 与 `DATA_DIR/server.err.log`；加 `--foreground` 可在当前终端前台运行并用 `Ctrl+C` 停止。
 - `--clear-data` 仅支持 SQLite：停止服务后删除 `DATA_DIR` 下除 `secrets` 外的全部内容、`BACKUP_DIR` 内容，以及 SQLite 主库与 `-wal`、`-shm`、`-journal` 文件，操作不可恢复；默认不清理。
@@ -134,20 +154,32 @@ node scripts/start.mjs --clear-data
 仓库根提供 `Dockerfile`、`docker-compose.yml`、`.dockerignore` 与 `docker/` 启动/备份脚本，镜像内构建服务端与 Web 产物并由服务端同源托管。
 
 ```bash
-# 1. 准备仓库根 .env：至少填写一组前端地图凭证（高德或腾讯）
+# 1. 准备仓库根 .env：cp .env.example .env 后至少填写一组前端地图凭证（高德或腾讯）
+#    服务端 JWT_SECRET / SECRET_KEY 可留空（首次启动自动生成并持久化到 tripdata 卷）
 # 2. 默认形态：单容器 + 内嵌 SQLite（宿主端口仅绑定 127.0.0.1:8080）
 docker compose up -d --build
 curl -fsS http://127.0.0.1:8080/readyz
 
 # 3. 可选形态：server + PostgreSQL（宿主端口 127.0.0.1:8081，必须设置非空 POSTGRES_PASSWORD）
 POSTGRES_PASSWORD=<强口令> docker compose --profile postgres up -d server-postgres db
+# 口令含 @ : / # ? % 等 URL 保留字符时，同时提供同一口令的 URL 编码形式：
+POSTGRES_PASSWORD=<强口令> POSTGRES_PASSWORD_ENCODED=<URL编码后的口令> docker compose --profile postgres up -d server-postgres db
+# 或在根 .env 显式提供完整且已 URL 编码的连接串（会覆盖 POSTGRES_* 组装）：
+# DATABASE_URL=postgres://trip:<URL编码后的口令>@db:5432/trip
 ```
 
 - 生产环境对全部 `/api` 接口强制 HTTPS（仅 `GET`/`HEAD /api/health` 探针除外）；默认编排只把服务端口发布到宿主机回环地址，必须按 [docs/sync-deployment.md](docs/sync-deployment.md) 配置 HTTPS 反向代理（设置 `TRUST_PROXY=true`、`TRUSTED_PROXY_COUNT` 与 `CORS_ORIGINS`）后再对外提供访问，不要把 8080 端口直接暴露到公网。
 - 容器健康检查使用 `/readyz`，就绪表示数据库连通且迁移完成；`/healthz` 为存活探针。
-- 容器内不内置自动备份定时器；请在宿主机或编排层定时调用 `docker/backup.sh`，并自行清理过期备份。`docker/backup.sh` 调用服务端备份 CLI，生成包含数据库一致性副本（SQLite `VACUUM INTO` / PostgreSQL `pg_dump -Fc`）、`uploads` 票据与 blob、`secrets` 密钥、实例控制元数据与 `manifest.json`（大小与 SHA-256）的备份目录，并在发布前校验完整性。
+- 容器内不内置自动备份定时器；请在宿主机或编排层定时调用备份脚本。默认 SQLite 形态可在运行中的容器内直接执行 `docker compose exec server /usr/local/bin/backup.sh`（或 `docker compose exec server node apps/server/dist/backup/cli.js create`），备份写入 `tripbackups` 卷；校验用 `docker compose exec server node apps/server/dist/backup/cli.js verify /app/backups/<备份目录名>`。`docker/backup.sh` 调用服务端备份 CLI，生成包含数据库一致性副本（SQLite `VACUUM INTO` / PostgreSQL `pg_dump -Fc`）、`uploads` 票据与 blob、`secrets` 密钥、实例控制元数据与 `manifest.json`（大小与 SHA-256）的备份目录，并在发布前校验完整性。
+- 备份保留天数由 `BACKUP_RETENTION_DAYS` 控制（默认 `7` 天，`0` 关闭自动清理）：Compose 会把它透传到容器，备份 CLI 创建成功后清理 `BACKUP_DIR` 下超过该天数的 `trip-*` 备份目录；可在根 `.env` 或运行时环境中覆盖，并按需在宿主机/编排层另行归档。
 - 数据卷 `tripdata` 持久化数据库、票据、实例控制文件与自动生成的密钥，`tripbackups` 持久化备份。
-- 灾难恢复必须停止服务后端使用受控恢复 CLI：`node apps/server/dist/instance/recover-cli.js --backup <备份目录> --apply`（校验备份缺失/损坏/哈希后恢复数据库、文件与密钥，`epoch = max(控制值, DB 值, 备份值) + 1`，撤销全部会话、设备凭证、MCP 令牌与分享链接并轮换分享令牌盐，最后写审计）。不接受直接拷贝数据目录。PostgreSQL 形态的备份与恢复需要 `pg_dump` / `pg_restore`（`postgresql-client`）。
+- 灾难恢复必须停止服务后端使用受控恢复 CLI：`node apps/server/dist/instance/recover-cli.js --backup <备份目录> --apply`（校验备份缺失/损坏/哈希后恢复数据库、文件与密钥，`epoch = max(控制值, DB 值, 备份值) + 1`，撤销全部会话、设备凭证、MCP 令牌与分享链接并轮换分享令牌盐，最后写审计），并保持与服务相同的 `DATA_DIR`、`BACKUP_DIR`、`DATABASE_URL` 环境。不接受直接拷贝数据目录。PostgreSQL 形态的备份与恢复需要 `pg_dump` / `pg_restore`（`postgresql-client`）；当前运行镜像未预装，请在宿主机提供同版本客户端或自行在镜像中安装（可用 `PG_DUMP_PATH` / `PG_RESTORE_PATH` 指定可执行文件）。
+
+#### 部署升级、回退与数据库切换
+
+- 升级：先做一次一致性备份并保留上一版本镜像；启动新版本时容器入口依次执行 `wait-for-db` 与 `migrate-cli`，迁移文件逐个在事务内执行并校验已应用迁移的 checksum。迁移失败会回滚当前文件事务、记录维护状态（`/readyz` 未就绪）并让容器启动失败。服务端为单实例运行，升级时应停止旧实例再启动新实例。
+- 回退：不要直接启动较早版本的程序指向已经前进的数据库（迁移只向前、已应用迁移文件不可修改，校验和不一致会拒绝启动）。需要回退到升级前状态时，停止服务后用升级前备份走受控恢复 CLI（`--backup <备份目录> --apply`）；恢复会提升 `epoch`、撤销全部会话/设备凭证/MCP 令牌/分享链接并轮换分享令牌盐，备份之后的写入会丢失。跨 `/api/sync` 的设备会按 `LIBRARY_EPOCH_CHANGED` 重新引导或进入 fork 预览，无需手工重装。
+- SQLite 与 PostgreSQL 不可原地切换：`DATABASE_URL` 的 scheme 决定驱动、备份格式与实例控制元数据，不能通过修改 `DATABASE_URL` 让已有数据原地换库，也不要把一种引擎的备份恢复到另一种引擎。需要迁移时搭建目标引擎的新实例，用跨实例离线账号导入导出 CLI 按账号迁移计划、附件与同步库数据：`npm run migration --workspace=@tripatlas/server -- export-account --account <id|email> --package-dir <dir> --reason <理由>` 与 `import-account --package-dir <dir> --reason <理由>`（核对项见 [docs/sync-operations.md](docs/sync-operations.md)）；导出会撤销原会话/设备凭证，导入会重建分享链接且不自动合并账号。
 
 ## 构建与发布
 
@@ -186,8 +218,10 @@ Android 构建环境与约定：
 ### 发布流程
 
 - 版本号唯一来源是根 `package.json` 的 `version`，发布 tag 为 `v<version>`；Android `versionName` 直接使用该版本，`versionCode` 由 `scripts/release/version.mjs` 计算并经 `apps/mobile/scripts/run-gradle.mjs` 注入 Gradle，换算规则以该脚本为准。
-- 提交与 PR 标题遵循 Conventional Commits（`feat:`、`fix:`、`perf:` 等，描述用中文）。Release Please 维护发布 PR、`CHANGELOG.md` 与 tag，并生成 GitHub Release 正文；也可手动推送匹配根版本号的带注释 tag，缺少 Release 时流水线自动生成说明兜底。
+- 提交与 PR 标题遵循 Conventional Commits（`feat:`、`fix:`、`perf:` 等，描述用中文）。Release Please 在 `main` 上维护待发布 PR（版本号与 `CHANGELOG.md`），合并前需人工确认版本号与变更内容；合并后由 Release Please 创建 `v<version>` tag 与 GitHub Release 正文。也可手动推送匹配根版本号的带注释 tag（必须指向 `main` 历史且与根 `package.json` 版本一致），缺少 Release 时流水线自动生成说明兜底。
 - 推送 `v*.*.*` tag 后，`.github/workflows/release.yml` 负责发布校验、Android Release APK/AAB 构建与签名校验、Docker 镜像推送以及 GitHub Release 创建或更新；job 拆分、依赖与执行命令以该工作流为准。桌面端与 iOS 宿主骨架不进入正式发布流程，也不维护独立 CI 流水线，仅保留本地静态测试。`dry_run: true` 可演练完整构建与签名校验而不创建 Release 或推送镜像。
+- 预发布与兼容政策：当前处于 1.0.0 之前的 `0.x` 阶段，`release-please-config.json` 启用 `bump-minor-pre-major`，破坏性变更只提升次版本（`0.x.0`）而不自动进入 `1.0.0`。1.0.0 前有对外影响的旧入口可直接删除并同步更新客户端与测试；1.0.0 起保留薄适配并标注 `@deprecated`（替代方案、原因、最早移除版本），小版本只标记、大版本移除。预发布版本使用带 `-` 的 semver（如 `0.4.0-rc.1`），需与根 `package.json` 版本一致并走同一发布校验；发布流水线把含 `-` 的版本创建为 GitHub Pre-release，不进入 `/releases/latest` 与 Web/客户端更新使用的最新稳定清单。
+- GHCR 镜像坐标与标签：正式发布工作流将服务端镜像推送到 `ghcr.io/tripatlas/tripatlas`（按 `ghcr.io/<owner>/<repo>` 生成，当前仅 `linux/amd64`）。`docker/metadata-action` 按根版本生成 `<version>`（如 `0.3.1`）与 `<major>.<minor>`（如 `0.3`）两个标签，不生成 `latest`，也不带 `v` 前缀；仅在正式发布（推送 tag，或 `workflow_dispatch` 且 `dry_run=false`）时推送。Compose 默认从本地 `Dockerfile` 构建；使用已发布镜像时把 `image` 指向 `ghcr.io/tripatlas/tripatlas:<version>`。
 - 发布所需 Repository Secrets：
 
 | Secret | 用途 |
@@ -196,3 +230,7 @@ Android 构建环境与约定：
 | `VITE_AMAP_KEY`、`VITE_AMAP_SECURITY_CODE`、`VITE_TENCENT_KEY` | Web 构建地图凭证（高德与腾讯不能同时配置） |
 | `VITE_API_BASE_URL` | Web 静态构建的 API 基地址（可空表示同源） |
 | `RELEASE_PLEASE_TOKEN` | 使 Release Please 创建的发布 PR 能触发 CI 的令牌；未配置时退回 `GITHUB_TOKEN` |
+
+## 许可证
+
+本项目源代码以 [MIT License](LICENSE) 发布。第三方数据、依赖与外部服务的许可、署名与使用条款见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，其中包括内置中国行政区划中心点数据（Vonng/adcode，CC BY 4.0）与随包内置并可在线更新的 models.dev 模型目录快照（MIT）。
