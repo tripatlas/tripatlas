@@ -46,7 +46,10 @@ export type PlanSyncRoute =
 
 export interface PlanSyncRouteAccess {
   readonly decision: PlanSyncDecision;
-  /** 已绑定计划的命令层写入必须携带基线令牌。 */
+  /**
+   * `true` 表示已绑定计划的命令层写入必须携带 `base_revision_id` 基线令牌；
+   * 显式 `false` 或缺省表示命令层白名单例外（如程序化 MCP/AI 写回，不要求基线）。
+   */
   readonly requiresBaseline?: boolean;
   /** 拒绝时返回给客户端的稳定错误码。 */
   readonly code?: 'PLAN_BOUND_COMMAND_ONLY';
@@ -151,7 +154,8 @@ export const PLAN_SYNC_ROUTE_MATRIX: Readonly<
     local: NOT_APPLICABLE,
     bound: {
       decision: 'command_only',
-      note: '首版仅支持读取与 version.create / draft.adopt 命令写回（按目标计划有效成员身份解析 actor）',
+      requiresBaseline: false,
+      note: '首版仅支持读取与 version.create / draft.adopt 命令写回（按目标计划有效成员身份解析 actor）；程序化入口显式 baseline.skip，不要求 base_revision_id，并发冲突由 expected_active_version_id 检测、重放由 client_mutation_id 幂等键控制',
     },
   },
   planPurge: {

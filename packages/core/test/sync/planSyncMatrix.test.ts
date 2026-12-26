@@ -59,9 +59,11 @@ describe('计划类型 × 同步路由访问矩阵', () => {
     const access = getPlanSyncRouteAccess('mcpPlatformAiFormalWrite', 'bound');
     expect(access.decision).toBe('command_only');
     expect(access.code).toBeUndefined();
-    expect(access.requiresBaseline).toBeUndefined();
+    expect(access.requiresBaseline).toBe(false);
     expect(access.note).toContain('version.create');
     expect(access.note).toContain('draft.adopt');
+    expect(access.note).toContain('base_revision_id');
+    expect(access.note).toContain('expected_active_version_id');
     expect(requiresPlanSyncCommandLayer('mcpPlatformAiFormalWrite', 'bound')).toBe(true);
   });
 
