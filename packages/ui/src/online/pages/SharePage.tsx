@@ -8,7 +8,7 @@
  * - 地图：宿主注入凭证时启用真实在线地图；未配置仍降级为示意图，不会白屏。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useSearchParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
@@ -37,8 +37,8 @@ export function SharePage(): JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
 
-  /** 渲染器写入宿主后重新取一次 `#trip-actions` 槽位，保证「地图」按钮 Portal 到当前节点。 */
-  useEffect(() => {
+  /** 渲染器在布局阶段写入宿主后同步取一次 `#trip-actions` 槽位，保证「地图」按钮首帧就位。 */
+  useLayoutEffect(() => {
     const slot = hostRef.current?.querySelector<HTMLElement>('#trip-actions') ?? null;
     setActionSlot((prev) => (prev === slot ? prev : slot));
   });
@@ -177,6 +177,7 @@ export function SharePage(): JSX.Element {
           data={trip}
           enableMap={showMap}
           showMapArea={showMap}
+          inlineMapHidden={showMap}
           hostRef={hostRef}
           height="100%"
           layout="embedded"

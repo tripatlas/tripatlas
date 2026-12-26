@@ -152,4 +152,34 @@ describe('分享页就绪态布局与地图入口', () => {
     const mapEl = view.container.querySelector<HTMLElement>('#map');
     expect(mapEl?.style.display).toBe('none');
   });
+
+  it('narrow share hides the inline map on first commit while keeping the map toggle in trip-actions', async () => {
+    const previous = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('max-width') || query.includes('pointer: fine'),
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    try {
+      vi.mocked(getPublicPlan).mockResolvedValue(makeDto(true));
+      const view = renderShare();
+      await waitFor(() => expect(view.container.querySelector('#app')).toBeTruthy(), {
+        timeout: 10000,
+      });
+      const mapEl = view.container.querySelector<HTMLElement>('#map');
+      expect(mapEl).not.toBeNull();
+      expect(mapEl!.style.display).toBe('none');
+      expect(mapEl!.querySelector('.ta-mapview')).toBeNull();
+      const bar = await screen.findByTestId('share-edit-bar');
+      expect(bar.closest('#trip-actions')).not.toBeNull();
+      expect(screen.getByTestId('share-map-toggle')).toBeTruthy();
+    } finally {
+      window.matchMedia = previous;
+    }
+  });
 });

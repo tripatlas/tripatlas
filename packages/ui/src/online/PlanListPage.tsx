@@ -33,7 +33,6 @@ import {
 import { deleteReturnIntent } from './lib/planUiStore.js';
 import {
   ensurePlanWorkspaceData,
-  prefetchPlanWorkspace,
   prefetchPlanWorkspaceData,
 } from './lib/prefetchWorkspace.js';
 import { PlanProfilePage } from './PlanProfilePage.js';
@@ -244,7 +243,6 @@ export function PlanListPage(): JSX.Element {
             key={plan.id}
             plan={plan}
             onPrefetch={() => {
-              prefetchPlanWorkspace();
               prefetchPlanWorkspaceData(plan.id, services);
             }}
             onEditProfile={() => openProfile(plan.id)}

@@ -7,7 +7,7 @@
  *   加载中与普通网络错误仍保留可返回的头部；
  * - 恢复为当前走完成跳转（不留下旧存档条目），恢复提示写入工作区通知 store（重挂不丢）。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
@@ -118,8 +118,9 @@ export function ArchivePreviewPage({
   }, [fallback, location, navigate, planId, showAuto]);
   useBackRoute(handleBack, Boolean(planId));
 
-  // 渲染器写入宿主后重新解析 `#trip-actions` 槽位，保证地图按钮 Portal 到当前节点。
-  useEffect(() => {
+  // 渲染器在布局阶段写入宿主；同步解析 `#trip-actions` 槽位，让地图入口按钮
+  // 在首帧绘制前就位（与窄屏隐藏地图列同一帧生效，不能晚一帧造成布局跳动）。
+  useLayoutEffect(() => {
     const slot = hostRef.current?.querySelector<HTMLElement>('#trip-actions') ?? null;
     setActionSlot((prev) => (prev === slot ? prev : slot));
   });
@@ -303,6 +304,7 @@ export function ArchivePreviewPage({
           data={detail.data}
           enableMap
           showMapArea
+          inlineMapHidden
           hostRef={hostRef}
           height="100%"
           layout="embedded"

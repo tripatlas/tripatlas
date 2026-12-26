@@ -415,7 +415,9 @@ export function TripSurface({
     };
   }, [artifacts.fragment, targetRef, isStatic]);
 
-  useEffect(() => {
+  // 非静态宿主与静态预览一样在布局阶段写入渲染产物：MapView 的 Portal 与槽位
+  // 在同一帧提交，浏览器首次绘制前就已有地图占位/窄屏隐藏态，不会先画一帧空白地图列。
+  useLayoutEffect(() => {
     const host = targetRef.current;
     if (!host || isStatic) return undefined;
 

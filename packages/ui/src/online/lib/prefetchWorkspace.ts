@@ -232,17 +232,6 @@ export function peekPrefetchedPlanMembers<T>(planId: string, services: OnlineSer
   return peekSeeded(preloadedMembers, planId, services) as T | null;
 }
 
-/**
- * 兼容旧调用点：工作区与覆盖层页面已随路由静态装配，不再有按需加载分片。
- * 保留该函数让列表卡片的预取钩子无需区分装配方式。
- */
-export function prefetchPlanWorkspace(): void {}
-
-/** 兼容旧调用点：覆盖层页面已随路由静态装配，这里直接完成。 */
-export function prefetchWorkspaceOverlayChunks(): Promise<unknown> {
-  return Promise.resolve();
-}
-
 /** 读取已取回的行程 bundle（首帧初始数据用；不清空，TTL 内有效）。 */
 export function peekPrefetchedPlanBundle<T>(
   planId: string,
@@ -322,14 +311,13 @@ export function peekPrefetchedVersionDetail(
   return entry.value;
 }
 
-/** 预取草稿工作台：分片 + 草稿详情 + 当前生效行程。 */
+/** 预取草稿工作台所需的草稿详情（生效行程并行预取，但不阻塞导航）。 */
 export function prefetchDraftWorkspace(
   planId: string,
   draftId: string,
   services: OnlineServices,
 ): Promise<unknown> {
-  // 分片与数据并行预取；全部等待结束但失败不阻断导航，由草稿页按正常路径处理错误。
-  const chunk = prefetchWorkspaceOverlayChunks();
+  // 失败不阻断导航，由草稿页按正常路径处理错误。
   const now = Date.now();
   let draftPromise: Promise<DraftDetailData>;
   const existingDraft = preloadedDraftDetail;
@@ -395,8 +383,8 @@ export function prefetchDraftWorkspace(
       },
     );
   }
-  // 分片与草稿详情是首帧必需项；生效行程并行预取但不阻塞导航（缺失时工作台自行加载）。
-  return Promise.allSettled([chunk, draftPromise]);
+  // 只等待草稿详情（首帧必需项）；生效行程继续在后台预取，缺失时工作台自行加载。
+  return Promise.allSettled([draftPromise]);
 }
 
 /** 读取已取回的草稿详情（首帧初始数据用；不清空，TTL 内有效）。 */

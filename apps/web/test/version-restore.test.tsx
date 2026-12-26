@@ -202,6 +202,23 @@ function renderPage(
   );
 }
 
+function setMobileViewport(): () => void {
+  const previous = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes('max-width') || query.includes('pointer: fine'),
+    media: query,
+    onchange: null,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  return () => {
+    window.matchMedia = previous;
+  };
+}
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -432,5 +449,54 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     fireEvent.click(await screen.findByTestId('archive-delete-confirm'));
     expect((await screen.findByTestId('archives-error')).textContent).toContain('存档已被删除');
     expect(screen.getByTestId('archive-item-arc_named')).toBeTruthy();
+  });
+
+  it('clicking view keeps the archives panel mounted until the target detail is prefetched, then overlay replaces it in one commit', async () => {
+    const { services, getVersionDetail } = makeServices();
+    let resolveDetail!: (detail: ItineraryVersionDetail) => void;
+    const pending = new Promise<ItineraryVersionDetail>((resolve) => {
+      resolveDetail = resolve;
+    });
+    getVersionDetail.mockImplementationOnce(() => pending);
+    renderPage(services);
+
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    await screen.findByTestId('archive-item-arc_named');
+    fireEvent.click(screen.getByTestId('archive-view-arc_named'));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // 路由尚未提交（版本详情仍在预取）时面板不能先关，否则底层每日行程会露出来。
+    expect(screen.getByTestId('archives-panel')).toBeTruthy();
+    expect(screen.queryByTestId('plan-overlay')).toBeNull();
+
+    resolveDetail(makeDetail(NAMED));
+    await waitFor(() => expect(screen.getByTestId('plan-overlay')).toBeTruthy());
+    expect(await screen.findByTestId('archive-preview-title')).toBeTruthy();
+    expect(screen.queryByTestId('archives-panel')).toBeNull();
+  });
+
+  it('narrow archive preview hides the inline map on first commit and mounts the map toggle in trip-actions', async () => {
+    const restoreViewport = setMobileViewport();
+    try {
+      const { services } = makeServices();
+      renderPage(services, `/plans/${PLAN.id}/archives/arc_named`);
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-testid="archive-preview-page"] .trip-render-host'),
+        ).toBeTruthy(),
+      );
+      const host = document.querySelector<HTMLElement>(
+        '[data-testid="archive-preview-page"] .trip-render-host',
+      )!;
+      const map = host.querySelector<HTMLElement>('#map');
+      expect(map).not.toBeNull();
+      expect(map!.style.display).toBe('none');
+      expect(map!.querySelector('.ta-mapview')).toBeNull();
+      const toggle = await screen.findByTestId('archive-preview-map-toggle');
+      expect(toggle.closest('#trip-actions')).not.toBeNull();
+    } finally {
+      restoreViewport();
+    }
   });
 });

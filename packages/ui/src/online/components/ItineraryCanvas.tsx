@@ -14,7 +14,7 @@
  * 地点 / 交通段消失时对应详情栏自动收起。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import Button from '@mui/material/Button';
 import {
@@ -230,8 +230,9 @@ export function ItineraryCanvas({
   const applyRef = useRef(onApply);
   applyRef.current = onApply;
 
-  // 宿主 DOM 在首帧后挂上，且渲染器重画会重建 `#trip-actions` 槽位：每次渲染后重新解析。
-  useEffect(() => {
+  // 宿主 DOM 在布局阶段写入，渲染器重画会重建 `#trip-actions` 槽位：每次提交后
+  // 同步重新解析，地图入口按钮与隐藏态都在首帧绘制前就位（不等被动 effect 下一帧）。
+  useLayoutEffect(() => {
     const host = hostRef.current;
     const slot = host?.querySelector<HTMLElement>('#trip-actions') ?? null;
     setActionSlot((prev) => (prev === slot ? prev : slot));

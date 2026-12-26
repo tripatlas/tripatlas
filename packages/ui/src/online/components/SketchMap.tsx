@@ -291,7 +291,9 @@ export function SketchMap({
   }, []);
 
   /** 可见集、容器尺寸、看点 / 交通段聚焦变化时调整镜头；拖拽产生的 view 变化不触发重置。 */
-  useEffect(() => {
+  // 可见集、尺寸或聚焦变化都在布局阶段按实际容器重新取景：首帧绘制前就完成，
+  // 不会出现尺寸已变而镜头仍按默认尺寸裁掉线路的过渡帧。
+  useLayoutEffect(() => {
     if (located.length === 0) return;
     if (spotKey) {
       const target = located.find((place) => place.key === spotKey);

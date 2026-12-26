@@ -35,7 +35,6 @@ import {
   peekPrefetchedPlanMembers,
   peekPrefetchedPlanRecord,
   peekPrefetchedVersionDetail,
-  prefetchWorkspaceOverlayChunks,
 } from '../lib/prefetchWorkspace.js';
 import {
   DraftsSection,
@@ -204,16 +203,12 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const tab = rawTab ?? lastBaseTab;
   // 分区保活：访问过的分区保持挂载（hidden + inert），切回时恢复滚动位置。
   const [visitedTabs, setVisitedTabs] = useState<WorkspaceTab[]>([]);
-  const [fadeTab, setFadeTab] = useState<WorkspaceTab | null>(null);
   const panelScrollRef = useRef<Partial<Record<WorkspaceTab, number>>>({});
   const panelsPlanIdRef = useRef(planId);
   const overlayRef = useRef<HTMLDivElement | null>(null);
 
   // 覆盖层打开时文档壳切到专注态（隐藏底栏高度变量等），关闭后回到工作区态。
   usePlanShellDocument(overlayKind ? 'focus' : 'workspace');
-  useEffect(() => {
-    void prefetchWorkspaceOverlayChunks();
-  }, []);
 
   // 列表预取命中时，计划记录与成员权限直接作为首帧初始数据（进入不闪骨架）；随后仍会重新校验。
   const prefetchedRecord = planId ? peekPrefetchedPlanRecord<Plan>(planId, services) : null;
@@ -486,8 +481,6 @@ export function PlanWorkspaceLayout(): JSX.Element {
       // 保住当前分区的滚动位置，切回时由面板恢复。
       const body = document.getElementById('ta-plan-body');
       if (body) panelScrollRef.current[tab] = body.scrollTop;
-      // 只给「用户主动切换分区」加轻淡入；首次进入计划的挂载不淡入，避免看起来像闪一下。
-      setFadeTab(next);
       bypassNextNavigationOnce();
       navigate(`/plans/${encodeURIComponent(planId)}/${next}`, {
         replace: true,
@@ -1136,6 +1129,12 @@ export function PlanWorkspaceLayout(): JSX.Element {
     if (body) body.scrollTop = panelScrollRef.current[tab] ?? 0;
   }, [canRenderPanels, tab]);
 
+  // 进入存档/草稿覆盖层即收起底层存档面板：覆盖层接管与面板卸载发生在同一次提交，
+  // 不像旧流程那样先 onClose 再等路由提交，中间漏出底下的行程页面。
+  useEffect(() => {
+    if (overlayKind !== null) setArchivesOpen(false);
+  }, [overlayKind]);
+
   // 覆盖层关闭回到工作区：静默回填行程/版本与草稿角标（不切加载态、不闪骨架）。
   const overlayWasOpenRef = useRef(false);
   const reloadTrip = shell.reload;
@@ -1268,7 +1267,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
               key={panelTab}
               className={
                 isVisible
-                  ? `ta-tab-panel ta-plan-tab-panel${fadeTab === panelTab ? ' ta-plan-tab-panel--switch' : ''}`
+                  ? 'ta-tab-panel ta-plan-tab-panel'
                   : 'ta-tab-panel ta-plan-tab-panel ta-plan-tab-panel--hidden'
               }
               hidden={!isVisible}
@@ -1455,7 +1454,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
         <ArchivesPanel
           planId={planId}
           planTitle={plan.title}
-          open={archivesOpen}
+          open={archivesOpen && overlayKind === null}
           onClose={() => setArchivesOpen(false)}
           permissions={permissions}
           onChanged={() => {
