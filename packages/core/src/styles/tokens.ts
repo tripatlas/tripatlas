@@ -76,21 +76,84 @@ export function isStyleTokenName(name: string): name is StyleTokenName {
   return Object.prototype.hasOwnProperty.call(BASE_TOKENS, name);
 }
 
+/** 令牌值最大长度（字符），防止超长内容撑大内联 `<style>` 或绕过检查。 */
+export const STYLE_TOKEN_VALUE_MAX_LENGTH = 200;
+
+const SAFE_STYLE_VALUE_CHARS = /^[A-Za-z0-9#%.,()+\-*/ ]+$/;
+const SAFE_CSS_FUNCTIONS = new Set([
+  'rgb',
+  'rgba',
+  'hsl',
+  'hsla',
+  'hwb',
+  'lab',
+  'lch',
+  'oklab',
+  'oklch',
+  'color',
+  'color-mix',
+  'calc',
+  'min',
+  'max',
+  'clamp',
+  'var',
+  'linear-gradient',
+  'radial-gradient',
+  'conic-gradient',
+  'repeating-linear-gradient',
+  'repeating-radial-gradient',
+  'repeating-conic-gradient',
+]);
+const FUNCTION_CALL = /([A-Za-z-]+)\s*\(/g;
+
+/**
+ * 校验并规范化单个令牌覆盖值；不合法时返回 `null`（调用方回退默认值）。
+ *
+ * 安全约束：仅允许颜色/尺寸/阴影所需的字符白名单与函数白名单，拒绝 `<`/`>`、
+ * 分号、大括号、注释、反斜杠、引号、控制字符与超长值，避免在 `<style>` 内
+ * 闭合标签、注入新声明或借助 `url()`/`expression()` 引入外部资源。
+ */
+export function sanitizeStyleTokenValue(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim();
+  if (normalized === '' || normalized.length > STYLE_TOKEN_VALUE_MAX_LENGTH) return null;
+  if (!SAFE_STYLE_VALUE_CHARS.test(normalized)) return null;
+  if (/\/\*|\*\//.test(normalized)) return null;
+  if (/(?:-moz-binding|behavior)/i.test(normalized)) return null;
+
+  let depth = 0;
+  for (const char of normalized) {
+    if (char === '(') depth += 1;
+    else if (char === ')') {
+      depth -= 1;
+      if (depth < 0) return null;
+    }
+  }
+  if (depth !== 0) return null;
+
+  for (const match of normalized.matchAll(FUNCTION_CALL)) {
+    if (!SAFE_CSS_FUNCTIONS.has((match[1] ?? '').toLowerCase())) return null;
+  }
+  return normalized;
+}
+
 /**
  * 解析最终生效的令牌表。
  *
  * 规则：
  * 1. 以 `BASE_TOKENS` 为基底；
  * 2. 应用 `overrides` 中的**合法令牌名**（未知变量名被忽略，避免 AI 注入任意 CSS）；
- * 3. 受保护令牌允许覆盖"值"（L3 允许 AI 调色），但不允许被删除。
+ * 3. 覆盖值必须通过 CSS 白名单/长度校验，非法值被忽略并回退默认值；
+ * 4. 受保护令牌允许覆盖"值"（L3 允许 AI 调色），但不允许被删除。
  */
 export function resolveTokens(overrides?: StyleTokenMap): StyleTokenMap {
   const resolved: StyleTokenMap = { ...BASE_TOKENS };
   if (!overrides) return resolved;
   for (const [name, value] of Object.entries(overrides)) {
     if (!isStyleTokenName(name)) continue;
-    if (typeof value !== 'string' || value.trim() === '') continue;
-    resolved[name] = value.trim();
+    const safeValue = sanitizeStyleTokenValue(value);
+    if (safeValue === null) continue;
+    resolved[name] = safeValue;
   }
   return resolved;
 }

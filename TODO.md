@@ -29,7 +29,6 @@
 
 ### 渲染器、分享与导出
 
-- [ ] `[P2]` 样式令牌值做 CSS 白名单/转义与长度限制，防止闭合 `<style>` 注入：`packages/core/src/styles/tokens.ts`、`renderer/index.ts`、`skeleton.ts`。
 
 ### 移动端与原生
 
