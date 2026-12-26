@@ -46,7 +46,7 @@ test('prepareReleaseAssets 生成别名 APK、探测文件与 latest.json', () =
     const written = JSON.parse(readFileSync(path.join(dir, MANIFEST_FILE_NAME), 'utf8'));
     assert.deepEqual(written, manifest);
     assert.equal(manifest.version, '0.2.0');
-    assert.equal(manifest.versionCode, 2000);
+    assert.equal(manifest.versionCode, 200_999);
     assert.equal(manifest.releasedAt, '2026-01-01T00:00:00.000Z');
     assert.equal(manifest.artifacts.length, 1);
     const [artifact] = manifest.artifacts;

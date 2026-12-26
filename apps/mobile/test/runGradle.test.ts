@@ -97,12 +97,21 @@ describe('Gradle 版本参数注入', () => {
     withPackage({ version: '1.2.3' }, (root) => {
       expect(gradleVersionArgs(root)).toEqual([
         '-PtripatlasVersionName=1.2.3',
-        '-PtripatlasVersionCode=1002003',
+        '-PtripatlasVersionCode=10203999',
       ]);
       expect(buildGradleArgs(['assembleDebug'], root)).toEqual([
         '-PtripatlasVersionName=1.2.3',
-        '-PtripatlasVersionCode=1002003',
+        '-PtripatlasVersionCode=10203999',
         'assembleDebug',
+      ]);
+    });
+  });
+
+  it('预发布版本注入同版本名与更低的 versionCode', () => {
+    withPackage({ version: '1.2.3-beta.1' }, (root) => {
+      expect(gradleVersionArgs(root)).toEqual([
+        '-PtripatlasVersionName=1.2.3-beta.1',
+        '-PtripatlasVersionCode=10203201',
       ]);
     });
   });
@@ -111,8 +120,8 @@ describe('Gradle 版本参数注入', () => {
     withPackage({ version: '01.0.0' }, (root) => {
       expect(() => gradleVersionArgs(root)).toThrow(/语义化版本/);
     });
-    withPackage({ version: '1.1000.0' }, (root) => {
-      expect(() => gradleVersionArgs(root)).toThrow(/次版本与修订版本均不超过 999/);
+    withPackage({ version: '1.100.0' }, (root) => {
+      expect(() => gradleVersionArgs(root)).toThrow(/次版本与修订版本均不超过 99/);
     });
     withPackage({}, (root) => {
       expect(() => gradleVersionArgs(root)).toThrow(/缺少 version/);

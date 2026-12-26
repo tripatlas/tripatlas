@@ -31,24 +31,44 @@ test('versionFromTag 只接受 v 前缀 tag', () => {
   assert.throws(() => versionFromTag('release-1.2.3'), /必须以 v 开头/);
 });
 
-test('computeAndroidVersionCode 按 主*1000000+次*1000+修订 计算并拒绝越界', () => {
-  assert.equal(computeAndroidVersionCode('0.1.0'), 1000);
-  assert.equal(computeAndroidVersionCode('1.2.3'), 1_002_003);
-  assert.equal(computeAndroidVersionCode('0.1.0-rc.1'), 1000);
-  assert.throws(() => computeAndroidVersionCode('1.1000.0'), /不超过 999/);
-  assert.throws(() => computeAndroidVersionCode('1.0.1000'), /不超过 999/);
+test('computeAndroidVersionCode 按主/次/修订与预发布序号编码并拒绝越界', () => {
+  assert.equal(computeAndroidVersionCode('0.1.0'), 100_999);
+  assert.equal(computeAndroidVersionCode('1.2.3'), 10_203_999);
+  assert.equal(computeAndroidVersionCode('0.1.0-rc.1'), 100_301);
+  assert.equal(computeAndroidVersionCode('0.1.0-rc.1'), computeAndroidVersionCode('0.1.0-rc.1'));
+  assert.equal(computeAndroidVersionCode('0.1.0+offline.7'), 100_999);
+  assert.throws(() => computeAndroidVersionCode('1.100.0'), /不超过 99/);
+  assert.throws(() => computeAndroidVersionCode('1.0.100'), /不超过 99/);
+  assert.throws(() => computeAndroidVersionCode('210.0.0'), /超出允许范围/);
+  assert.throws(() => computeAndroidVersionCode('1.0.0-preview.1'), /alpha、beta、rc/);
+  assert.throws(() => computeAndroidVersionCode('1.0.0-rc.100'), /不超过 99/);
+});
+
+test('预发布 versionCode 低于同版本正式版且高于前一个补丁版本', () => {
+  const codes = [
+    computeAndroidVersionCode('0.4.0-alpha.1'),
+    computeAndroidVersionCode('0.4.0-beta.1'),
+    computeAndroidVersionCode('0.4.0-beta.2'),
+    computeAndroidVersionCode('0.4.0-rc.1'),
+    computeAndroidVersionCode('0.4.0'),
+  ];
+  for (let i = 1; i < codes.length; i += 1) {
+    assert.ok(codes[i] > codes[i - 1], `${codes[i]} 应大于 ${codes[i - 1]}`);
+  }
+  assert.ok(computeAndroidVersionCode('0.3.99') < computeAndroidVersionCode('0.4.0-alpha.1'));
+  assert.ok(computeAndroidVersionCode('0.4.0') < computeAndroidVersionCode('0.4.1-alpha.1'));
 });
 
 test('resolveReleaseVersion 校验 tag 与 package.json 版本一致', () => {
   assert.deepEqual(resolveReleaseVersion('0.1.0', 'v0.1.0'), {
     version: '0.1.0',
     tag: 'v0.1.0',
-    versionCode: 1000,
+    versionCode: 100_999,
   });
   assert.deepEqual(resolveReleaseVersion('0.1.0'), {
     version: '0.1.0',
     tag: 'v0.1.0',
-    versionCode: 1000,
+    versionCode: 100_999,
   });
   assert.throws(() => resolveReleaseVersion('0.1.0', 'v0.2.0'), /不一致/);
   assert.throws(() => resolveReleaseVersion('0.1.0', '0.1.0'), /必须以 v 开头/);

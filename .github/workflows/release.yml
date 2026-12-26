@@ -44,11 +44,11 @@ jobs:
       publish: ${{ steps.mode.outputs.publish }}
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: 配置 Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -113,26 +113,28 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    environment: release
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: 配置 Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
       - name: 配置 Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: 21
       - name: 配置 Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
       - name: 安装依赖
         run: npm ci
       - name: 准备 Android 签名材料
+        id: keystore
         working-directory: apps/mobile/android
         env:
           DRY_RUN: ${{ needs.verify.outputs.publish != 'true' }}
@@ -140,6 +142,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
         run: |
           set -euo pipefail
           if [ "$DRY_RUN" = "true" ]; then
@@ -148,23 +151,43 @@ jobs:
               -storepass ci-test-pass -keypass ci-test-pass \
               -dname "CN=CI,OU=Test,O=TripAtlas,L=CI,ST=CI,C=CN"
             printf 'storeFile=release.keystore\nstorePassword=ci-test-pass\nkeyAlias=tripatlas\nkeyPassword=ci-test-pass\n' > keystore.properties
+            CERT_SHA256="$(keytool -list -v -keystore release.keystore -storepass ci-test-pass -alias tripatlas \
+              | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1 | tr -d ':\r' | tr 'A-F' 'a-f')"
+            if [ -z "$CERT_SHA256" ]; then
+              echo "::error::无法读取临时测试证书的 SHA-256 指纹"
+              exit 1
+            fi
           else
             if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
               echo "::error::缺少 Android 发布签名 Secrets：ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD、ANDROID_KEY_ALIAS、ANDROID_KEY_PASSWORD"
               exit 1
             fi
+            if [ -z "$EXPECTED_CERT_SHA256" ]; then
+              echo "::error::缺少仓库变量 ANDROID_RELEASE_CERT_SHA256：请配置正式发布签名证书的 SHA-256 指纹"
+              exit 1
+            fi
+            CERT_SHA256="$EXPECTED_CERT_SHA256"
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > release.keystore
             printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
               "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
           fi
+          echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
       - name: 构建 Android 发布包
         run: npm run android:release --workspace=@tripatlas/mobile
-      - name: 校验 Android 签名
+      - name: 校验 Android 签名指纹与版本
         shell: bash
+        env:
+          EXPECTED_CERT_SHA256: ${{ steps.keystore.outputs.cert_sha256 }}
+          EXPECTED_VERSION_NAME: ${{ needs.verify.outputs.version }}
+          EXPECTED_VERSION_CODE: ${{ needs.verify.outputs.version_code }}
         run: |
           set -euo pipefail
-          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          "$APKSIGNER" verify --verbose --print-certs apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          node scripts/release/verify-android-artifacts.mjs \
+            --apk apps/mobile/android/app/build/outputs/apk/release/app-release.apk \
+            --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
+            --expected-cert-sha256 "$EXPECTED_CERT_SHA256" \
+            --expected-version-name "$EXPECTED_VERSION_NAME" \
+            --expected-version-code "$EXPECTED_VERSION_CODE"
           jarsigner -verify apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
       - name: 清理签名材料
         if: always()
@@ -181,7 +204,7 @@ jobs:
           cp apps/mobile/android/app/build/outputs/bundle/release/app-release.aab "release-assets/tripatlas-${VERSION}.aab"
           (cd release-assets && sha256sum "tripatlas-${VERSION}.apk" "tripatlas-${VERSION}.aab" > SHA256SUMS)
       - name: 上传 Android 产物
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-release-assets
           path: release-assets/
@@ -192,24 +215,25 @@ jobs:
     needs: [verify, android]
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment: release
     permissions:
       contents: read
       packages: write
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: 配置 Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: 登录 GHCR
         if: needs.verify.outputs.publish == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: 生成镜像元数据
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
@@ -219,7 +243,7 @@ jobs:
             latest=false
       - name: 构建并推送镜像
         id: image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64
@@ -255,7 +279,7 @@ jobs:
             fi
           } > release-assets/IMAGE.txt
       - name: 上传镜像信息
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: server-release-info
           path: release-assets/IMAGE.txt
@@ -269,18 +293,19 @@ jobs:
     environment: release
     permissions:
       contents: write
+      actions: read
       id-token: write
       attestations: write
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: 下载 Android 产物
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: android-release-assets
           path: release-assets
       - name: 下载镜像信息
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: server-release-info
           path: release-assets
@@ -301,11 +326,33 @@ jobs:
             --released-at "$RELEASED_AT"
       - name: 产物来源证明
         if: needs.verify.outputs.publish == 'true' && !github.event.repository.private
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release-assets/*.apk
             release-assets/*.aab
+      - name: 等待 Release Please 完成创建 Release
+        if: needs.verify.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Release Please 在推送 main 时先创建 tag 再创建 GitHub Release；release.yml 由同一 tag 推送触发，
+          # 创建兜底 Release 前等待该提交上仍在运行或排队的 Release Please 结束，避免双方同时创建。
+          for _ in $(seq 1 30); do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              echo "Release $TAG 已由 Release Please 创建"
+              exit 0
+            fi
+            RUNNING="$(gh run list --workflow=release-please.yml --commit "$GITHUB_SHA" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>/dev/null || echo 0)"
+            if [ "$RUNNING" = "0" ]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::warning::等待 Release Please 超时，将按手动 tag 流程兜底处理 Release $TAG"
       - name: 验证并上传 GitHub Release
         if: needs.verify.outputs.publish == 'true'
         shell: bash
@@ -317,17 +364,25 @@ jobs:
           set -euo pipefail
           mapfile -t ASSETS < <(find release-assets -maxdepth 1 -type f | sort)
           # 正常发布流程中 Release Please 已创建 Release 并保留 CHANGELOG 正文，此处只补充产物；
-          # 仅手动 tag 缺少 Release 时由 --generate-notes 生成说明兜底。
+          # 仅手动 tag 缺少 Release 时由 --generate-notes 生成说明兜底；创建冲突时改为补传产物。
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
-          elif [[ "$VERSION" == *-* ]]; then
-            gh release create "$TAG" "${ASSETS[@]}" --title "$TAG" --generate-notes --prerelease
           else
-            gh release create "$TAG" "${ASSETS[@]}" --title "$TAG" --generate-notes
+            CREATE_ARGS=(--title "$TAG" --generate-notes)
+            if [[ "$VERSION" == *-* ]]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            if ! gh release create "$TAG" "${ASSETS[@]}" "${CREATE_ARGS[@]}"; then
+              if gh release view "$TAG" >/dev/null 2>&1; then
+                gh release upload "$TAG" "${ASSETS[@]}" --clobber
+              else
+                exit 1
+              fi
+            fi
           fi
       - name: 上传演练产物
         if: needs.verify.outputs.publish != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tripatlas-release-dry-run-${{ needs.verify.outputs.version }}
           path: release-assets/
