@@ -105,6 +105,9 @@ export function ItineraryTab({
   }, [canEdit]);
   /** 全屏地图浮层（窄屏从行程头部「地图」打开；地图状态由 TripSurface 统一持有）。 */
   const [mapOpen, setMapOpen] = useState(false);
+  useEffect(() => {
+    if (!active) setMapOpen(false);
+  }, [active]);
 
   /** 保存成功后刷新生效内容（顺序：先刷新列表再切到新生效行，避免被自动纠偏弹回）。 */
   const reload = shell.reload;

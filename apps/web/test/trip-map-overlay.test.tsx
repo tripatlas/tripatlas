@@ -60,6 +60,7 @@ function renderOverlay(onClose: () => void): ReturnType<typeof render> {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  window.history.replaceState({}, '');
 });
 
 describe('全屏地图浮层', () => {
@@ -183,6 +184,41 @@ describe('全屏地图浮层', () => {
     expect(window.history.state?.__taMapOverlay).toBe(true);
   });
 
+  it('打开时聚焦浮层并让背景 inert，卸载后恢复背景与之前焦点', async () => {
+    const trigger = document.createElement('button');
+    trigger.textContent = '打开地图';
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const { container, unmount } = renderOverlay(vi.fn());
+    const overlay = await screen.findByTestId('trip-map-overlay');
+    await waitFor(() => expect(overlay.contains(document.activeElement)).toBe(true));
+    expect(overlay.getAttribute('tabindex')).toBe('-1');
+    expect(trigger.hasAttribute('inert')).toBe(true);
+    expect(container.hasAttribute('inert')).toBe(true);
+
+    unmount();
+    expect(trigger.hasAttribute('inert')).toBe(false);
+    expect(container.hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+
+  it('外部卸载不调用 history.back，并原地清理当前历史的浮层标记', async () => {
+    window.history.replaceState({ keep: true }, '');
+    const back = vi.spyOn(window.history, 'back');
+    const { rerender } = render(
+      <TripSurface data={buildReferenceTrip()} mapOpen onMapClose={vi.fn()} />,
+    );
+    await screen.findByTestId('trip-map-overlay');
+    expect(window.history.state?.__taMapOverlay).toBe(true);
+
+    rerender(<TripSurface data={buildReferenceTrip()} mapOpen={false} onMapClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
+    expect(back).not.toHaveBeenCalled();
+    expect(window.history.state).toMatchObject({ keep: true });
+    expect(window.history.state?.__taMapOverlay).toBeUndefined();
+  });
+
   it('没有坐标的条目置灰不可点击，条目右侧用 CoordinateStatus 图标表示未定位', async () => {
     const trip = buildReferenceTrip();
     trip.places = trip.places.map((place) => ({ ...place, lat: undefined, lng: undefined }));
@@ -237,7 +273,7 @@ describe('全屏地图浮层', () => {
 });
 
 describe('行程操作条地图入口', () => {
-  function renderTab(allowed: boolean) {
+  function renderTab(allowed: boolean, active = true) {
     const shell = makeShell(makeVersion(buildEditTrip()));
     return render(
       <ItineraryTab
@@ -245,6 +281,7 @@ describe('行程操作条地图入口', () => {
         plan={makePlan()}
         permissions={makePermissions(allowed, allowed ? 'owner' : 'participant')}
         shell={shell}
+        active={active}
       />,
     );
   }
@@ -280,5 +317,25 @@ describe('行程操作条地图入口', () => {
     expect(container.querySelector('[data-testid="itinerary-edit-toggle"]')).toBeNull();
     expect(container.querySelector('[data-testid="itinerary-edit-undo"]')).toBeNull();
     expect(container.querySelector('[data-testid="itinerary-save-bar"]')).toBeNull();
+  });
+
+  it('行程分区失活时关闭地图浮层并清理历史标记', async () => {
+    window.history.replaceState({ from: 'itinerary' }, '');
+    const shell = makeShell(makeVersion(buildEditTrip()));
+    const props = {
+      planId: 'plan_map',
+      plan: makePlan(),
+      permissions: makePermissions(true, 'owner'),
+      shell,
+    };
+    const { rerender } = render(<ItineraryTab {...props} active />);
+    fireEvent.click(screen.getByTestId('itinerary-map-toggle'));
+    await screen.findByTestId('trip-map-overlay');
+    expect(window.history.state?.__taMapOverlay).toBe(true);
+
+    rerender(<ItineraryTab {...props} active={false} />);
+    await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
+    expect(window.history.state).toMatchObject({ from: 'itinerary' });
+    expect(window.history.state?.__taMapOverlay).toBeUndefined();
   });
 });

@@ -15,7 +15,6 @@
 
 ### 共享 UI 与 Web
 
-- [ ] `[P2]` 全屏地图浮层实现焦点进入/圈定/归还与背景 `inert`，失活/路由切换关闭并清理 `__taMapOverlay` 历史状态：`components/TripMapOverlay.tsx`、`TripSurface.tsx`、`pages/ItineraryTab.tsx`。
 - [ ] `[P2]` “和 AI 改”任务状态提升到工作区级/可恢复，关闭抽屉不自动跳转草稿页，提供常驻提示与“查看草稿”：`components/AiDrawer.tsx`、`pages/PlanDetailPage.tsx`。
 - [ ] `[P2]` 共享 UI 移除直接 `window online/focus/pageshow`、`navigator.vibrate` 与全局自定义事件通信，改走 `PlatformAdapter`/共享 store/端口：`useTripShell.ts`、`useLiveRecord.ts`、`useRefreshOnFocus.ts`、`inlineEdit.ts` 等。
 - [ ] `[P3]` 分享隔离测试改用真实公开端点/生产 DTO 构造器与渲染 DOM 行为断言，替换本地自造 DTO 对比与源码字面量断言：`apps/web/test/share-isolation.test.tsx`、`domain/share-isolation-audit.test.ts`、`render-runtime-verification.test.tsx`。

@@ -164,6 +164,14 @@ async function boot(): Promise<void> {
     back(): void {
       window.history.back();
     },
+    clear(): void {
+      const current = window.history.state as Record<string, unknown> | null;
+      if (!current || current.__taMapOverlay !== true) return;
+      if (typeof window.history?.replaceState !== 'function') return;
+      const next = { ...current };
+      delete next.__taMapOverlay;
+      window.history.replaceState(next, '');
+    },
     subscribe(listener: () => void): () => void {
       window.addEventListener('popstate', listener);
       return () => window.removeEventListener('popstate', listener);

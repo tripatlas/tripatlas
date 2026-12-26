@@ -50,6 +50,8 @@ function markSiblingsInert(container: Element | null): () => void {
 export interface UseCustomModalOptions {
   /** 是否同时做背景 inert 与焦点圈定（非模态的桌面内联面板可只注册返回层）。 */
   modal?: boolean;
+  /** 是否注册到 BackHandlerPort；由宿主统一处理历史/返回的浮层可设为 false，只复用焦点约束。 */
+  registerBack?: boolean;
   id?: string;
 }
 
@@ -59,8 +61,8 @@ export function useCustomModal(
   onClose: (() => void) | undefined,
   options: UseCustomModalOptions = {},
 ): void {
-  const { modal = true, id } = options;
-  useBackOverlay(open, onClose, id);
+  const { modal = true, registerBack = true, id } = options;
+  useBackOverlay(open && registerBack, onClose, id);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {

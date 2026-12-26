@@ -22,6 +22,7 @@ import { DAY_SLOT_LABELS } from '@tripatlas/core/constants';
 import type { DaySlotKey, TripData } from '@tripatlas/core/types';
 import { MapView } from './MapView.js';
 import { getHostPort } from '../host.js';
+import { useCustomModal } from '../hooks/useCustomModal.js';
 import { useEscapeLayer } from '../hooks/useEscapeLayer.js';
 import type { LngLatPoint } from '../lib/mapAdapter.js';
 import { CoordinateStatus } from './coords/CoordinateStatus.js';
@@ -157,6 +158,7 @@ export function TripMapOverlay({
   );
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const overlayRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const pushedRef = useRef(false);
 
@@ -243,6 +245,11 @@ export function TripMapOverlay({
 
   // 拾取模式下由宿主的拾取取消层处理 Esc，地图浮层不注册 Esc 层，避免一次按键关闭两层。
   useEscapeLayer(!picking, requestClose, `${testIdPrefix}-overlay`);
+  // 地图浮层走 OverlayHistoryPort 处理返回键，这里只复用焦点圈定、背景 inert 与关闭后的焦点归还。
+  useCustomModal(true, overlayRef, requestClose, {
+    id: `${testIdPrefix}-overlay`,
+    registerBack: false,
+  });
 
   /** 浮层打开期间：通过宿主历史端口压入记录并监听返回键。 */
   useEffect(() => {
@@ -267,7 +274,10 @@ export function TripMapOverlay({
     }
     return () => {
       unsubscribe();
-      // 路由切换等外部卸载不主动 back，避免覆盖用户刚发生的导航。
+      // 失活/路由切换等外部卸载不主动 back，改为原地清理当前记录的浮层标记，避免返回栈残留。
+      if (pushedRef.current && historyPort.isPushed()) {
+        historyPort.clear?.();
+      }
       pushedRef.current = false;
     };
   }, []);
@@ -493,6 +503,8 @@ export function TripMapOverlay({
 
   return createPortal(
     <div
+      ref={overlayRef}
+      tabIndex={-1}
       className={`ta-map-overlay${desktopSide ? ' ta-map-overlay--side' : ''}${effectiveCollapsed ? ' is-collapsed' : ''}${pickBar && picking && !effectiveCollapsed ? ' is-picking' : ''}`}
       data-testid={`${testIdPrefix}-overlay`}
       data-collapsed={effectiveCollapsed ? 'true' : 'false'}

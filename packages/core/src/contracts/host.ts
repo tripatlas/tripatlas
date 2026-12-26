@@ -11,6 +11,11 @@ export interface OverlayHistoryPort {
   push(): void;
   /** 回退一条历史记录。 */
   back(): void;
+  /**
+   * 当前历史记录若仍是浮层压入的标记，就原地清除该标记（不触发回退或导航）。
+   * 用于失活/路由切换导致浮层直接卸载时，避免遗留的 `__taMapOverlay` 标记吞掉下一次返回。
+   */
+  clear?(): void;
   /** 订阅历史回退事件（popstate），返回取消订阅函数。 */
   subscribe(listener: () => void): () => void;
 }

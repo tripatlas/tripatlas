@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createBrowserHostPort } from '../src/host';
+import { createBrowserHostPort, createBrowserOverlayHistory } from '../src/host';
 
 afterEach(() => {
   delete window.__TRIATLAS_NATIVE_HOST__;
@@ -39,6 +39,19 @@ describe('桌面原生宿主桥', () => {
     vi.stubEnv('VITE_API_BASE_URL', 'https://sync.example.test/prefix/');
     const port = createBrowserHostPort();
     expect(port.resolveUrl('/s/token')).toBe('https://sync.example.test/prefix/s/token');
+  });
+
+  it('浮层历史端口 clear 原地移除标记且保留同一条目的其他 state', () => {
+    window.history.replaceState({ route: '/plans/p1/itinerary' }, '');
+    const historyPort = createBrowserOverlayHistory();
+    historyPort.push();
+    expect(historyPort.isPushed()).toBe(true);
+    expect(window.history.state).toMatchObject({ route: '/plans/p1/itinerary', __taMapOverlay: true });
+
+    historyPort.clear?.();
+    expect(historyPort.isPushed()).toBe(false);
+    expect(window.history.state).toEqual({ route: '/plans/p1/itinerary' });
+    window.history.replaceState(null, '');
   });
 
   it('配置相对路径 API 基地址时分享链接拼在当前源的同源前缀下', () => {
