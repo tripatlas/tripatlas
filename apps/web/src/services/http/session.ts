@@ -10,11 +10,12 @@
  * 是**两套独立概念**，不可互相推导。
  */
 
-import type {
-  OnlineEmailCodeSendResult,
-  OnlinePublicInviteLinkInfo,
-  OnlinePublicRegistrationPolicy,
-  Session,
+import {
+  OnlineAccountBannedError,
+  type OnlineEmailCodeSendResult,
+  type OnlinePublicInviteLinkInfo,
+  type OnlinePublicRegistrationPolicy,
+  type Session,
 } from '@tripatlas/ui/online';
 import {
   ApiError,
@@ -109,6 +110,21 @@ export async function restoreSession(): Promise<Session | null> {
     if (cause instanceof ApiError && cause.status === 401) {
       persistSession(null);
       return null;
+    }
+    if (cause instanceof ApiError && cause.status === 403) {
+      const details =
+        cause.details && typeof cause.details === 'object'
+          ? (cause.details as { reason?: unknown; banned_until?: unknown })
+          : null;
+      if (details?.reason === 'account_banned') {
+        const bannedUntil =
+          typeof details.banned_until === 'string' && details.banned_until
+            ? details.banned_until
+            : undefined;
+        // 封禁账号不能继续持有本地会话：先清凭据与在途请求，再把封禁原因交给登录页展示。
+        persistSession(null);
+        throw new OnlineAccountBannedError(cause.message || '账号已被封禁', bannedUntil);
+      }
     }
     // 网络不可达 / 服务端错误：保留本地 token，向上抛，由应用级错误页处理。
     throw cause instanceof Error ? cause : new Error(String(cause));

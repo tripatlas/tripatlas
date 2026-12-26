@@ -9,6 +9,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { persistSession, restoreSession, signUp } from './support/data/session';
+import { isOnlineAccountBannedError } from '@tripatlas/ui/online';
+
 import { fakeServer } from './support/fakeServer';
 
 const AUTH_KEY = 'tripatlas.auth.v1';
@@ -93,5 +95,31 @@ describe('注册与会话（服务端直读）', () => {
     // 本地会话仍保留（等网络恢复后重试）。
     expect(localStorage.getItem(AUTH_KEY)).toBeTruthy();
     expect(session.token).toBeTruthy();
+  });
+
+  it('账号被封禁 → restoreSession 清理本地会话并抛出封禁错误', async () => {
+    const session = await signUp({
+      email: 'banned@example.com',
+      password: 'password-123',
+      display_name: '被封禁成员',
+    });
+    const stored = fakeServer.state.users.find((user) => user.id === session.user.id)!;
+    stored.status = 'banned';
+    stored.banned_until = '2026-12-31T00:00:00.000Z';
+
+    let caught: unknown;
+    try {
+      await restoreSession();
+    } catch (error) {
+      caught = error;
+    }
+    expect(isOnlineAccountBannedError(caught)).toBe(true);
+    expect(caught).toMatchObject({
+      code: 'ACCOUNT_BANNED',
+      bannedUntil: '2026-12-31T00:00:00.000Z',
+    });
+    expect((caught as Error).message).toContain('账号已被封禁');
+    // 封禁账号的本地会话与令牌必须清空，回到登录页由用户切换账号。
+    expect(localStorage.getItem(AUTH_KEY)).toBeNull();
   });
 });

@@ -47,6 +47,26 @@ export interface OnlineSession {
   user: OnlineUser;
 }
 
+/** 会话恢复/续期时检测到当前账号已被封禁。 */
+export class OnlineAccountBannedError extends Error {
+  readonly code = 'ACCOUNT_BANNED';
+  readonly bannedUntil?: string;
+
+  constructor(message = '账号已被封禁', bannedUntil?: string) {
+    super(message);
+    this.name = 'OnlineAccountBannedError';
+    if (bannedUntil) this.bannedUntil = bannedUntil;
+  }
+}
+
+/** 判断会话错误是否为账号封禁。 */
+export function isOnlineAccountBannedError(error: unknown): error is OnlineAccountBannedError {
+  return (
+    error instanceof OnlineAccountBannedError ||
+    (error instanceof Error && error.name === 'OnlineAccountBannedError')
+  );
+}
+
 /** 注册输入。 */
 export interface OnlineSignUpInput {
   email: string;
@@ -200,8 +220,12 @@ function SessionStateProvider({
   );
 
   const signOut = useCallback(async (): Promise<void> => {
-    await auth.signOut();
-    setSession(null);
+    try {
+      await auth.signOut();
+    } finally {
+      setError(null);
+      setSession(null);
+    }
   }, [auth]);
 
   const getRegistrationPolicy = useMemo(

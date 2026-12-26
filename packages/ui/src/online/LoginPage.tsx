@@ -30,7 +30,7 @@ import type {
   OnlinePublicInviteLinkInfo,
   OnlinePublicRegistrationPolicy,
 } from '@tripatlas/core/contracts/services';
-import { useSession } from './session.js';
+import { isOnlineAccountBannedError, useSession } from './session.js';
 import { ClientDownloadLink } from './components/ClientDownloadCard.js';
 import { SlidingTabList } from './components/SlidingTabs.js';
 import { useTabSlide } from './hooks/useTabSlide.js';
@@ -81,6 +81,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
     error: bootstrapError,
     signIn,
     signUp,
+    signOut,
     refresh,
     getRegistrationPolicy,
     sendRegistrationEmailCode,
@@ -211,17 +212,42 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
    * 给出明确错误 + 重试入口。
    */
   if (bootstrapError) {
+    const banned = isOnlineAccountBannedError(bootstrapError);
     return (
       <div className="ta-auth-wrap">
         <Paper variant="outlined" className="ta-auth-card" sx={{ p: { xs: 2, sm: 3 }, width: '100%', maxWidth: 420 }}>
-          <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 8 }}>无法连接服务器</div>
-          <div className="ta-notice ta-notice--danger" data-testid="bootstrap-error">
-            无法连接服务器，请稍后重试：{bootstrapError.message}
+          <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 8 }}>
+            {banned ? '账号已被封禁' : '无法连接服务器'}
           </div>
+          <div
+            className="ta-notice ta-notice--danger"
+            role={banned ? 'alert' : undefined}
+            data-testid={banned ? 'bootstrap-banned' : 'bootstrap-error'}
+          >
+            {banned
+              ? bootstrapError.message
+              : `无法连接服务器，请稍后重试：${bootstrapError.message}`}
+          </div>
+          {banned ? (
+            <div className="ta-muted ta-small" style={{ marginTop: 12, lineHeight: 1.6 }}>
+              当前账号已被封禁，无法继续使用在线服务。可以切换其他账号登录，或稍后重试。
+            </div>
+          ) : null}
+          {banned ? (
+            <Button
+              variant="outlined"
+              fullWidth
+              style={{ marginTop: 16 }}
+              onClick={() => void signOut()}
+              data-testid="bootstrap-sign-out"
+            >
+              切换账号
+            </Button>
+          ) : null}
           <Button
             variant="contained"
             fullWidth
-            style={{ marginTop: 16 }}
+            style={{ marginTop: 12 }}
             onClick={() => void refresh()}
             data-testid="bootstrap-retry"
           >

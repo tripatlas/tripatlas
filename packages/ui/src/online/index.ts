@@ -5,6 +5,8 @@ export {
   useSession,
   createLocalAuthPort,
   LOCAL_OWNER_USER,
+  OnlineAccountBannedError,
+  isOnlineAccountBannedError,
   type AuthPort,
   type OnlinePlatformRole,
   type OnlineSession,

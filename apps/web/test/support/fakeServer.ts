@@ -1237,6 +1237,14 @@ async function route(ctx: Ctx): Promise<Response> {
  if (!userId) return errorRes(401, 'UNAUTHORIZED', '未登录');
  const user = state.users.find((u) => u.id === userId);
  if (!user) return errorRes(401, 'UNAUTHORIZED', '未登录');
+ if (user.status === 'banned') {
+ return errorRes(
+ 403,
+ 'FORBIDDEN',
+ `账号已被封禁${user.banned_until ? `（至 ${user.banned_until}）` : '（永久）'}`,
+ { reason: 'account_banned', ...(user.banned_until ? { banned_until: user.banned_until } : {}) },
+ );
+ }
  const memberships = state.members.filter((m) => m.user_id === userId);
  return json({ user, memberships });
  }
