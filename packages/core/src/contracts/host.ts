@@ -67,4 +67,10 @@ export interface UiHostPort {
   replaceUrlHash?: (hash: string) => void;
   /** 注册 beforeunload 尽力提示；返回注销函数。 */
   registerBeforeUnloadGuard?: (shouldWarn: () => boolean) => () => void;
+  /** 订阅应用回到前台（窗口聚焦、页面恢复可见、pageshow）；返回取消订阅函数。 */
+  subscribeForeground?: (listener: () => void) => () => void;
+  /** 订阅系统网络恢复事件；返回取消订阅函数。 */
+  subscribeOnline?: (listener: () => void) => () => void;
+  /** 宿主触觉反馈（拖动排序等）；不支持时无操作。 */
+  vibrate?: (durationMs: number) => void;
 }

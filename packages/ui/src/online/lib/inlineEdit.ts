@@ -116,6 +116,8 @@ export interface AttachInlineEditOptions extends InlineEditHandlers {
   enabled: boolean;
   /** 取当前渲染所用数据（回调里读**最新**值，禁止缓存）。 */
   getData: () => TripData | null;
+  /** 震动反馈（由宿主经端口注入）；未提供时忽略。 */
+  onHapticFeedback?: () => void;
 }
 
 /** 拖拽源的描述。 */
@@ -1244,7 +1246,7 @@ export function attachInlineEdit(
       // 拿不到 pointer capture 时仍可按坐标判定落点。
     }
     try {
-      navigator.vibrate?.(8);
+      options.onHapticFeedback?.();
     } catch {
       // 不支持震动：忽略。
     }

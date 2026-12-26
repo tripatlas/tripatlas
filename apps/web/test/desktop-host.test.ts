@@ -59,4 +59,53 @@ describe('桌面原生宿主桥', () => {
     const port = createBrowserHostPort();
     expect(port.resolveUrl('/s/token')).toBe(`${window.location.origin}/api-proxy/s/token`);
   });
+
+  it('宿主端口把前后台、网络恢复与震动委托给浏览器能力', () => {
+    const port = createBrowserHostPort();
+    const foreground = vi.fn();
+    const online = vi.fn();
+    const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+
+    const stopForeground = port.subscribeForeground?.(foreground);
+    const stopOnline = port.subscribeOnline?.(online);
+    expect(typeof stopForeground).toBe('function');
+    expect(typeof stopOnline).toBe('function');
+
+    try {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('pageshow'));
+      expect(foreground).toHaveBeenCalledTimes(2);
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(foreground).toHaveBeenCalledTimes(3);
+
+      window.dispatchEvent(new Event('online'));
+      expect(online).toHaveBeenCalledTimes(1);
+
+      stopForeground?.();
+      stopOnline?.();
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('online'));
+      expect(foreground).toHaveBeenCalledTimes(3);
+      expect(online).toHaveBeenCalledTimes(1);
+    } finally {
+      if (visibilityDescriptor) {
+        Object.defineProperty(document, 'visibilityState', visibilityDescriptor);
+      } else {
+        Reflect.deleteProperty(document, 'visibilityState');
+      }
+    }
+
+    const vibrate = vi.fn();
+    Object.defineProperty(navigator, 'vibrate', { configurable: true, value: vibrate });
+    try {
+      port.vibrate?.(8);
+      expect(vibrate).toHaveBeenCalledWith(8);
+    } finally {
+      Reflect.deleteProperty(navigator, 'vibrate');
+    }
+  });
 });

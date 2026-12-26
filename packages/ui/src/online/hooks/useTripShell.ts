@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
+import { getHostPort } from '../host.js';
 import { applyRendererFilter } from '../lib/tripRender.js';
 import {
   peekPrefetchedPlanBundle,
@@ -256,19 +257,13 @@ export function useTripShell(
         autoRefreshRef.current = false;
       });
     };
-    const onVisibility = (): void => {
-      if (document.visibilityState === 'visible') refresh();
-    };
-    window.addEventListener('focus', refresh);
-    window.addEventListener('online', refresh);
-    window.addEventListener('pageshow', refresh);
-    document.addEventListener('visibilitychange', onVisibility);
+    const host = getHostPort();
+    const unsubscribeForeground = host.subscribeForeground?.(refresh);
+    const unsubscribeOnline = host.subscribeOnline?.(refresh);
     const interval = globalThis.setInterval(refresh, 15000);
     return () => {
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('online', refresh);
-      window.removeEventListener('pageshow', refresh);
-      document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribeForeground?.();
+      unsubscribeOnline?.();
       globalThis.clearInterval(interval);
     };
   }, [loadBundle, planId]);

@@ -275,6 +275,30 @@ export function createBrowserHostPort(): UiHostPort {
       }
       window.location.reload();
     },
+    subscribeForeground(listener: () => void): () => void {
+      const onVisibility = (): void => {
+        if (document.visibilityState === 'visible') listener();
+      };
+      window.addEventListener('focus', listener);
+      window.addEventListener('pageshow', listener);
+      document.addEventListener('visibilitychange', onVisibility);
+      return () => {
+        window.removeEventListener('focus', listener);
+        window.removeEventListener('pageshow', listener);
+        document.removeEventListener('visibilitychange', onVisibility);
+      };
+    },
+    subscribeOnline(listener: () => void): () => void {
+      window.addEventListener('online', listener);
+      return () => window.removeEventListener('online', listener);
+    },
+    vibrate(durationMs: number): void {
+      try {
+        navigator.vibrate?.(durationMs);
+      } catch {
+        // 不支持震动：忽略。
+      }
+    },
     overlayHistory,
     backHandler,
     getLocationHash: () => window.location.hash,

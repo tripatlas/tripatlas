@@ -15,6 +15,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getHostPort } from '../host.js';
 import { computeShares, sharesToRecord } from '../lib/expenseShares.js';
 import {
   useContextAppServices,
@@ -337,19 +338,13 @@ export function useLiveRecord(
       lastBillRefreshAtRef.current = now;
       reload();
     };
-    const onVisibility = (): void => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') refresh();
-    };
-    window.addEventListener('focus', refresh);
-    window.addEventListener('online', refresh);
-    window.addEventListener('pageshow', refresh);
-    document.addEventListener('visibilitychange', onVisibility);
+    const host = getHostPort();
+    const unsubscribeForeground = host.subscribeForeground?.(refresh);
+    const unsubscribeOnline = host.subscribeOnline?.(refresh);
     const interval = globalThis.setInterval(refresh, 15000);
     return () => {
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('online', refresh);
-      window.removeEventListener('pageshow', refresh);
-      document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribeForeground?.();
+      unsubscribeOnline?.();
       globalThis.clearInterval(interval);
     };
   }, [planId, reload]);

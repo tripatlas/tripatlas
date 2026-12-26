@@ -17,6 +17,7 @@ import { Icon, type IconName } from '../components/Icon.js';
 import { formatDateTime } from '../lib/date.js';
 
 import { useOnlineServices } from '../services.js';
+import { getHostPort } from '../host.js';
 import { useActiveRefresh } from '../hooks/useActiveRefresh.js';
 import type { DraftSummary } from '../types/drafts.js';
 import { isActionablePending as isActionablePendingAt } from '../lib/draftBadge.js';
@@ -123,15 +124,10 @@ export function DraftsTab({ planId, onPendingCountChange, active = true }: Draft
   });
 
   useEffect(() => {
-    const onVisible = (): void => {
-      if (document.visibilityState === 'visible') void load();
+    const onForeground = (): void => {
+      void load();
     };
-    window.addEventListener('focus', onVisible);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      window.removeEventListener('focus', onVisible);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
+    return getHostPort().subscribeForeground?.(onForeground);
   }, [load]);
 
   const pending = drafts.filter(isActionablePending);

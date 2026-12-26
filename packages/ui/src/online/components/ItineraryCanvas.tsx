@@ -47,6 +47,7 @@ import { isSyntheticPlaceKey } from './coords/coordinateTargets.js';
 import type { CoordinatePoint } from './coords/CoordinatePickerDialog.js';
 import type { CoordinateSaveResult } from './coords/useCoordinatePick.js';
 import { attachInlineEdit } from '../lib/inlineEdit.js';
+import { getHostPort } from '../host.js';
 import { opForAttrsPatch, opForRatingPatch } from '../lib/placeEditFields.js';
 import {
   parseSegmentFieldEdit,
@@ -266,6 +267,13 @@ export function ItineraryCanvas({
     const detach = attachInlineEdit(host, {
       enabled: true,
       getData: () => dataRef.current,
+      onHapticFeedback: () => {
+        try {
+          getHostPort().vibrate?.(8);
+        } catch {
+          // 不支持震动：忽略。
+        }
+      },
       onTextCommit: (eid, text) =>
         applyRef.current((current) => applyTripOps(current, opsForTextEdit(current, eid, text))),
       onReorder: (dayNo, fromIndex, toIndex) => {

@@ -28,6 +28,7 @@ import { useAsyncData } from '../hooks/useAsyncData.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useTripShell } from '../hooks/useTripShell.js';
 import { useManualPlanSync } from '../hooks/useManualPlanSync.js';
+import { getHostPort } from '../host.js';
 import type { Member } from '@tripatlas/core/types';
 import {
   peekPrefetchedActiveTrip,
@@ -263,7 +264,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
       setDraftTick(Date.now());
       reloadPendingDrafts();
     };
-    if (typeof window !== 'undefined') window.addEventListener('focus', refresh);
+    const unsubscribeForeground = getHostPort().subscribeForeground?.(refresh);
     const sync = services.sync;
     const unsubscribe =
       sync && typeof sync.subscribe === 'function'
@@ -272,7 +273,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
           })
         : undefined;
     return () => {
-      if (typeof window !== 'undefined') window.removeEventListener('focus', refresh);
+      unsubscribeForeground?.();
       unsubscribe?.();
     };
   }, [reloadPendingDrafts, services]);

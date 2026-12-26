@@ -2,24 +2,34 @@
  * 同步冲突数据的前台刷新机制。
  * ---------------------------------------------------------------
  * 冲突可能在另一台设备上产生或解决，页面停留在前台时需要能重新拉取：
- * 窗口重新聚焦、标签页重新可见，或本页解决冲突后广播变更事件。
+ * 应用回到前台（宿主端口转发窗口聚焦 / 页面恢复可见 / pageshow），
+ * 或本页解决冲突后通知共享冲突变更 store。
  */
 
 import { useEffect, useRef } from 'react';
 
+import { getHostPort } from '../host.js';
 import { useOnlineServices } from '../services.js';
 
-/** 冲突集合发生变化时在 window 上广播的事件名。 */
-export const SYNC_CONFLICTS_CHANGED_EVENT = 'tripatlas:sync-conflicts-changed';
+type SyncConflictsListener = () => void;
 
-/** 广播冲突集合已变化，通知当前挂载的冲突入口与冲突页刷新。 */
+const conflictListeners = new Set<SyncConflictsListener>();
+
+/** 订阅冲突集合变化通知；返回取消订阅函数。 */
+export function subscribeSyncConflictsChanged(listener: SyncConflictsListener): () => void {
+  conflictListeners.add(listener);
+  return () => {
+    conflictListeners.delete(listener);
+  };
+}
+
+/** 通知当前挂载的冲突入口与冲突页刷新（不依赖全局 window 事件）。 */
 export function notifySyncConflictsChanged(): void {
-  if (typeof window === 'undefined') return;
-  window.dispatchEvent(new Event(SYNC_CONFLICTS_CHANGED_EVENT));
+  for (const listener of [...conflictListeners]) listener();
 }
 
 /**
- * 在窗口重新聚焦、页面恢复可见或冲突变更事件到达时调用 `reload`。
+ * 在应用回到前台或冲突变更通知到达时调用 `reload`。
  *
  * @param reload 重新加载回调
  * @param enabled 是否启用监听
@@ -29,18 +39,13 @@ export function useRefreshOnFocus(reload: () => void, enabled = true): void {
   reloadRef.current = reload;
 
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined') return undefined;
+    if (!enabled) return undefined;
     const trigger = (): void => reloadRef.current();
-    const handleVisibility = (): void => {
-      if (document.visibilityState === 'visible') trigger();
-    };
-    window.addEventListener('focus', trigger);
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener(SYNC_CONFLICTS_CHANGED_EVENT, trigger);
+    const unsubscribeForeground = getHostPort().subscribeForeground?.(trigger);
+    const unsubscribeConflicts = subscribeSyncConflictsChanged(trigger);
     return () => {
-      window.removeEventListener('focus', trigger);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener(SYNC_CONFLICTS_CHANGED_EVENT, trigger);
+      unsubscribeForeground?.();
+      unsubscribeConflicts();
     };
   }, [enabled]);
 }
