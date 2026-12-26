@@ -202,14 +202,14 @@ describe('ExpenseForm · 金额精度与分摊回填', () => {
     });
   });
 
-  it('按比例分摊输入无效或比例和为零时提示并阻止提交', () => {
+  it('按比例分摊输入无效或比例为非正数时提示并阻止提交', () => {
     const onSubmit = vi.fn();
     render(<ExpenseForm members={members} defaultDate="2027-02-05" onSubmit={onSubmit} />);
     fillPrice('10');
     chooseOption('expense-split-mode', '按比例');
     fireEvent.click(screen.getByTestId('expense-submit'));
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(screen.getByTestId('expense-share-error').textContent).toContain('比例之和必须为正');
+    expect(screen.getByTestId('expense-share-error').textContent).toContain('比例必须为正数');
 
     const inputs = screen.getAllByLabelText('比例（%）') as HTMLInputElement[];
     fireEvent.change(inputs[0]!, { target: { value: '-5' } });
