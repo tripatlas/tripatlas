@@ -28,8 +28,6 @@
 
 - [ ] `[P0]` 全局内容寻址 blob 增加归属/本库上传登记校验，不存在时统一错误消除存在性探测，补跨账号引用测试：`apps/server/src/modules/syncLibrary/commandRoutes.ts`、`sharedSync.ts`、`syncApi.ts`、`bindingStaging.ts`。
 - [ ] `[P1]` 认证/重置路由限流、重置先校验令牌再哈希、scrypt 等待队列设上限快速失败：`apps/server/src/modules/auth/routes.ts`、`auth/service.ts`、`modules/admin/routes.ts`、`admin/service.ts`、`lib/crypto.ts`。
-- [ ] `[P1]` 分享密码尝试/锁定改条件更新原子预占与单飞，避免并发绕过与恶意锁链接：`apps/server/src/modules/share/service.ts`、`share/repository.ts`。
-- [ ] `[P1]` 分享缓存增加容量/清扫，`share:view:*` 独立并在撤销时清理：`apps/server/src/lib/cache.ts`、`app.ts`、`modules/share/service.ts`。
 - [ ] `[P1]` 命令层成员 update/remove/unlink 与冲突解决复用共享角色层级授权，禁止操作同级或更高角色：`apps/server/src/modules/syncLibrary/commandRoutes.ts`、`commandRunner.ts`、`packages/core/src/sync/registerAuthorization.ts`。
 - [ ] `[P1]` 生产 HTTPS 守卫路径归一化并覆盖全部 `/api`（含 MCP/计划/管理），评估收紧 MCP 通配 CORS：`apps/server/src/app.ts`、`modules/ai/mcp.ts`。
 - [ ] `[P1]` 注册接口防邮箱枚举、加 IP/设备限流，默认要求邮箱验证或收紧默认注册策略：`apps/server/src/modules/auth/service.ts`、`routes.ts`、`modules/access/registrationPolicy.ts`。
@@ -37,7 +35,6 @@
 - [ ] `[P1]` 已绑定计划临时草稿/AI 生成不再直写 `plans.origin_coords_json`/递增 revision（坐标走 `plan.update` 命令），并修复未绑定路径 `search_text` 同步：`apps/server/src/modules/drafts/service.ts`、`modules/geo/tripGeometry.ts`、`modules/plans/repository.ts`。
 - [ ] `[P1]` 导入/清空/恢复服务注入 `operatorBinding` 并按能力/owner 校验写删权限：`packages/core/src/services/workspaceAdminServices.ts`。
 - [ ] `[P2]` 备份目录/文件显式 0700/0600、`umask 077`、`pg_dump` 口令经环境变量传递：`apps/server/src/backup/backup.ts`、`docker/backup.sh`。
-- [ ] `[P2]` 公开分享 API 补 `Cache-Control: no-store`/`Pragma`/`Vary: X-Share-Password`，HTTPS 下查看凭证 Cookie 加 `Secure`：`apps/server/src/modules/share/routes.ts`、`share/service.ts`。
 - [ ] `[P2]` 共享计划快照裁剪 owner 计划库级元数据（`purgedPlanIds`、知识前沿等），仅返回目标计划所需内容：`apps/server/src/modules/syncLibrary/sharedSync.ts`、`packages/sync/src/merge.ts`。
 - [ ] `[P2]` 超管白名单来源区分并回收移出项（保留最后超管保护）；默认管理员明确一次性引导语义或启动告警，口令下限提高：`apps/server/src/modules/admin/service.ts`、`modules/auth/seedAdmin.ts`、`src/config.ts`、`index.ts`。
 - [ ] `[P2]` 管理端搜索 LIKE 转义 `%`/`_`/`\` 并加 `ESCAPE`：`apps/server/src/modules/admin/repository.ts`。

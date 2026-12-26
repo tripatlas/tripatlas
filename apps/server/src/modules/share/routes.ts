@@ -23,18 +23,41 @@ import {
   readCookieValue,
 } from './service.js';
 
+/** 构造公开分享路由的选项。 */
+export interface PublicShareRouterOptions {
+  /** 限流窗口（毫秒）。 */
+  windowMs: number;
+  /** 窗口内最大请求数。 */
+  max: number;
+  /** HTTPS/生产环境 cookie 是否附加 Secure（可传动态读取函数）。 */
+  secureCookies?: boolean | (() => boolean);
+}
+
+function resolveSecureCookies(req: Request, configured: boolean | (() => boolean) | undefined): boolean {
+  const production = typeof configured === 'function' ? configured() : Boolean(configured);
+  return req.secure || production;
+}
+
 /**
  * 创建分享公开路由。
  *
  * @param deps 分享服务依赖。
- * @param options 限流参数。
+ * @param options 限流参数与 cookie Secure 判定。
  * @returns Express Router。
  */
 export function createPublicShareRouter(
   deps: ShareServiceDeps,
-  options: { windowMs: number; max: number } = { windowMs: 60_000, max: 30 },
+  options: PublicShareRouterOptions = { windowMs: 60_000, max: 30 },
 ): Router {
   const router = Router();
+
+  // 公开分享响应一律禁止缓存；响应内容取决于 X-Share-Password 请求头，Vary 区分缓存。
+  router.use((_req: Request, res: Response, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    res.vary('X-Share-Password');
+    next();
+  });
 
   router.use(
     createRateLimiter({
@@ -58,7 +81,9 @@ export function createPublicShareRouter(
       { viewDedup },
     );
     // 查看凭证是一次性的：API 读取后立即清除，避免浏览器再次请求时继续跳过计数。
-    if (viewDedup) res.setHeader('Set-Cookie', buildClearShareViewCookie());
+    if (viewDedup) {
+      res.setHeader('Set-Cookie', buildClearShareViewCookie(resolveSecureCookies(req, options.secureCookies)));
+    }
     res.status(200).json(dto);
   });
 

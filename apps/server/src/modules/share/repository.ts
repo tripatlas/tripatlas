@@ -223,10 +223,41 @@ export class ShareRepository {
   }
 
   /**
-   * 原子记录一次密码错误并返回最新失败次数与锁定时间。
-   * 锁定过期后的首次失败从 1 重新计数，避免一次输错就再次锁定。
+   * 原子预占一次密码尝试名额（在慢哈希 scrypt 校验前调用）。
+   *
+   * 仅当链接未撤销、已设置密码、当前未锁定（或锁定已过期）且已占用次数小于上限时，
+   * 条件更新才成功并递增 `failed_attempts`。锁定过期后的首次预占从 1 重新计数；
+   * 并发请求最多成功预占 `maxErrors` 个名额，超出后不会进入哈希校验，也不会延长已有锁定。
+   *
+   * @returns 是否成功预占；false 表示已锁定、名额已满或链接状态已变化。
    */
-  async registerPasswordFailure(
+  async reservePasswordAttempt(linkId: string, maxErrors: number, now: string): Promise<boolean> {
+    const changed = await this.db.exec(
+      `UPDATE share_links
+          SET failed_attempts = CASE
+                WHEN locked_until IS NOT NULL AND locked_until <= ? THEN 1
+                ELSE failed_attempts + 1
+              END,
+              locked_until = CASE
+                WHEN locked_until IS NOT NULL AND locked_until <= ? THEN NULL
+                ELSE locked_until
+              END
+        WHERE id = ?
+          AND revoked = 0
+          AND password_hash IS NOT NULL
+          AND (locked_until IS NULL OR locked_until <= ?)
+          AND (CASE WHEN locked_until IS NOT NULL AND locked_until <= ? THEN 0 ELSE failed_attempts END) < ?`,
+      [now, now, linkId, now, now, maxErrors],
+    );
+    return changed > 0;
+  }
+
+  /**
+   * 完成一次已预占的失败尝试：达到上限时设置锁定，已有未过期锁定时绝不延长。
+   *
+   * @returns 最新失败计数与锁定时间。
+   */
+  async completePasswordFailure(
     linkId: string,
     maxErrors: number,
     lockMs: number,
@@ -235,18 +266,13 @@ export class ShareRepository {
     const lockUntil = new Date(new Date(now).getTime() + lockMs).toISOString();
     await this.db.exec(
       `UPDATE share_links
-          SET failed_attempts = CASE
-                WHEN locked_until IS NOT NULL AND locked_until <= ? THEN 1
-                ELSE failed_attempts + 1
-              END,
-              locked_until = CASE
-                WHEN (CASE WHEN locked_until IS NOT NULL AND locked_until <= ? THEN 1 ELSE failed_attempts + 1 END) >= ?
-                  THEN ?
-                WHEN locked_until IS NOT NULL AND locked_until <= ? THEN NULL
-                ELSE locked_until
+          SET locked_until = CASE
+                WHEN locked_until IS NOT NULL AND locked_until > ? THEN locked_until
+                WHEN failed_attempts >= ? THEN ?
+                ELSE NULL
               END
         WHERE id = ?`,
-      [now, now, maxErrors, lockUntil, now, linkId],
+      [now, maxErrors, lockUntil, linkId],
     );
     const { rows } = await this.db.query<{ failed_attempts: number; locked_until: string | null }>(
       'SELECT failed_attempts, locked_until FROM share_links WHERE id = ?',
@@ -258,9 +284,31 @@ export class ShareRepository {
     };
   }
 
-  /** 重置密码错误计数。 */
-  async resetPasswordFailures(linkId: string): Promise<void> {
-    await this.db.exec('UPDATE share_links SET failed_attempts = 0, locked_until = NULL WHERE id = ?', [linkId]);
+  /** 校验异常时回退一次已预占的尝试名额（不改变活动锁定）。 */
+  async cancelPasswordAttempt(linkId: string, now: string): Promise<void> {
+    await this.db.exec(
+      `UPDATE share_links
+          SET failed_attempts = CASE WHEN failed_attempts > 0 THEN failed_attempts - 1 ELSE 0 END
+        WHERE id = ?
+          AND (locked_until IS NULL OR locked_until <= ?)`,
+      [linkId, now],
+    );
+  }
+
+  /**
+   * 重置密码错误计数（仅当当前未被锁定；避免并发成功请求清除活动锁定）。
+   *
+   * @returns 是否成功重置；false 表示链接当前处于锁定状态。
+   */
+  async resetPasswordFailures(linkId: string, now: string = new Date().toISOString()): Promise<boolean> {
+    const changed = await this.db.exec(
+      `UPDATE share_links
+          SET failed_attempts = 0, locked_until = NULL
+        WHERE id = ?
+          AND (locked_until IS NULL OR locked_until <= ?)`,
+      [linkId, now],
+    );
+    return changed > 0;
   }
 
   /** 写访问日志。 */

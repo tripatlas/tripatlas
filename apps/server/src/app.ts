@@ -256,6 +256,7 @@ export function createApp(context: AppContext): Express {
   };
   const rbacDeps = { db, users: context.users, sessions: context.sessions, members: context.members };
   const shareCache = new TtlCache(60_000);
+  const shareViewCache = new TtlCache(60_000);
   const shareTokenSalt = loadOrCreateShareTokenSalt(config.dataDir);
 
   // 分享公开读取（匿名，独立 router，独立限流，**只注册 GET**）
@@ -267,6 +268,7 @@ export function createApp(context: AppContext): Express {
         share: context.share,
         logger,
         cache: shareCache,
+        viewCache: shareViewCache,
         tokenSecret: config.secretKey,
         shareTokenSalt,
         get maxPasswordErrors() {
@@ -276,7 +278,11 @@ export function createApp(context: AppContext): Express {
           return config.sharePasswordLockMs;
         },
       },
-      { windowMs: config.shareRateWindowSec * 1000, max: config.shareRateMax },
+      {
+        windowMs: config.shareRateWindowSec * 1000,
+        max: config.shareRateMax,
+        secureCookies: () => config.isProduction,
+      },
     ),
   );
 
@@ -369,6 +375,7 @@ export function createApp(context: AppContext): Express {
         share: context.share,
         logger,
         cache: shareCache,
+        viewCache: shareViewCache,
         tokenSecret: config.secretKey,
         shareTokenSalt,
         get maxPasswordErrors() {
@@ -558,11 +565,13 @@ export function createApp(context: AppContext): Express {
         share: context.share,
         logger,
         cache: shareCache,
+        viewCache: shareViewCache,
         tokenSecret: config.secretKey,
         shareTokenSalt,
         webDistDir: config.webDistDir,
       },
       logger,
+      { secureCookies: () => config.isProduction },
     ),
   );
 
