@@ -26,6 +26,7 @@ import { blobRootForDataDir, normalizeSha256, readBlobBytes, writeBlobBytes } fr
 import { AppError } from '../../lib/errors.js';
 import { nowIso } from '../../lib/ids.js';
 import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
+import { registerBlobUpload } from './blobOwnership.js';
 import { readQuotaLimits } from './checkpoint.js';
 import { assertProjectedEntityLimits } from './entityLimits.js';
 import { authorizeSharedOp } from './registerAuthorization.js';
@@ -215,7 +216,14 @@ async function syncAttachmentBlobRefs(
     }
     const owner = expenseAttachmentOwner(projectionAfter, writes, attachmentId);
     if (!owner) continue;
-    const blob = await tx.query<{ sha256: string }>('SELECT sha256 FROM sync_blobs WHERE sha256 = ? LIMIT 1', [sha]);
+    const blob = await tx.query<{ sha256: string }>(
+      `SELECT u.sha256
+         FROM sync_blob_uploads u
+         JOIN sync_blobs b ON b.sha256 = u.sha256
+        WHERE u.library_id = ? AND u.sha256 = ?
+        LIMIT 1`,
+      [libraryId, sha],
+    );
     if (!blob.rows[0]) continue;
     await tx.exec(
       `INSERT INTO sync_blob_refs (ref_id, sha256, library_id, plan_id, attachment_id, expense_id, created_at)
@@ -414,22 +422,14 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
     }
     const now = nowIso();
     await db.transaction(async (tx) => {
-      const inserted = await tx.exec(
-        `INSERT INTO sync_blobs (sha256, byte_size, mime_type, storage_path, created_by_user_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (sha256) DO NOTHING`,
-        [written.sha256, written.byteSize, mimeType, `blob:${written.sha256}`, actor.userId, now],
-      );
-      if (inserted > 0) {
-        await tx.exec(
-          `INSERT INTO sync_quota_usage (library_id, storage_bytes, op_count, snapshot_bytes, blob_count, updated_at)
-           VALUES (?, ?, 0, 0, 1, ?)
-           ON CONFLICT (library_id) DO UPDATE SET
-             storage_bytes = sync_quota_usage.storage_bytes + excluded.storage_bytes,
-             blob_count = sync_quota_usage.blob_count + 1,
-             updated_at = excluded.updated_at`,
-          [libraryId, written.byteSize, now],
-        );
-      }
+      await registerBlobUpload(tx, {
+        libraryId,
+        sha256: written.sha256,
+        byteSize: written.byteSize,
+        mimeType,
+        userId: actor.userId,
+        now,
+      });
     });
     res.status(201).json({ sha256: written.sha256, byte_size: written.byteSize, mime_type: mimeType });
   }));
@@ -447,10 +447,11 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
     const rows = await db.query<{ byte_size: number | string; mime_type: string }>(
       `SELECT b.byte_size, b.mime_type
          FROM sync_blobs b
-         JOIN sync_blob_refs r ON r.sha256 = b.sha256
+         JOIN sync_blob_uploads u ON u.sha256 = b.sha256 AND u.library_id = ?
+         JOIN sync_blob_refs r ON r.sha256 = b.sha256 AND r.library_id = u.library_id
         WHERE b.sha256 = ? AND r.library_id = ? AND r.plan_id = ?
         LIMIT 1`,
-      [sha, membership.library.id, planId],
+      [membership.library.id, sha, membership.library.id, planId],
     );
     const row = rows.rows[0];
     if (!row) throw AppError.notFound('附件不存在');

@@ -817,6 +817,7 @@ export async function purgeSingleEntity(
     const byteSize = Number(blobRow.rows[0]?.byte_size ?? 0);
     const cleanupAt = nowIso();
     await deps.db.transaction(async (tx) => {
+      await tx.exec('DELETE FROM sync_blob_uploads WHERE sha256 = ?', [sha256]);
       await tx.exec('DELETE FROM sync_blobs WHERE sha256 = ?', [sha256]);
       if (outcome.libraryId) {
         await tx.exec(

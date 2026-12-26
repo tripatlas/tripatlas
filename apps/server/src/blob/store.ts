@@ -360,6 +360,7 @@ export async function gcUnreferencedBlobs(
     if (hadBlobRow) {
       const byteSize = Number(blobRow.rows[0]?.byte_size ?? 0);
       await db.transaction(async (tx) => {
+        await tx.exec('DELETE FROM sync_blob_uploads WHERE sha256 = ?', [sha256]);
         await tx.exec('DELETE FROM sync_blobs WHERE sha256 = ?', [sha256]);
         if (options.quotaLibraryId) {
           await tx.exec(

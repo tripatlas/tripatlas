@@ -16,6 +16,7 @@ import { blobRootForDataDir, normalizeSha256, readBlobBytes, writeBlobBytes } fr
 import type { Database, Row, Tx } from '../../db/driver/types.js';
 import { nowIso } from '../../lib/ids.js';
 import type { PlanProjection } from '@tripatlas/sync';
+import { isBlobRegistered, registerBlobUpload } from './blobOwnership.js';
 
 export const BINDING_STAGING_ROOT_DIRNAME = 'sync-binding-staging';
 
@@ -90,8 +91,8 @@ export async function publishBindingStagedBlobs(input: {
   const verified: Array<{ row: StagedBlobRow; bytes: Uint8Array }> = [];
 
   for (const sha256 of required) {
-    const globalRows = await db.query<{ sha256: string }>('SELECT sha256 FROM sync_blobs WHERE sha256 = ?', [sha256]);
-    if (globalRows.rows.length > 0) continue;
+    // 即使全局 sync_blobs 已有同哈希（其他库上传），本库也必须完成自己的暂存上传校验，
+    // 确认后才会写入本库的 sync_blob_uploads 登记，不能直接借用其他库内容。
     const stagedRows = await db.query<StagedBlobRow>(
       'SELECT sha256, byte_size, mime_type, storage_path FROM sync_binding_staged_blobs WHERE binding_session_id = ? AND sha256 = ?',
       [sessionId, sha256],
@@ -145,23 +146,14 @@ export async function recordPublishedBindingBlobs(
   input: { libraryId: string; userId: string; blobs: readonly PublishedBindingBlob[]; now: string },
 ): Promise<void> {
   for (const blob of input.blobs) {
-    const inserted = await tx.exec(
-      `INSERT INTO sync_blobs (sha256, byte_size, mime_type, storage_path, created_by_user_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (sha256) DO NOTHING`,
-      [blob.sha256, blob.byteSize, blob.mimeType, `blob:${blob.sha256}`, input.userId, input.now],
-    );
-    if (inserted > 0) {
-      await tx.exec(
-        `INSERT INTO sync_quota_usage (library_id, storage_bytes, op_count, snapshot_bytes, blob_count, updated_at)
-         VALUES (?, ?, 0, 0, 1, ?)
-         ON CONFLICT (library_id) DO UPDATE SET
-           storage_bytes = sync_quota_usage.storage_bytes + excluded.storage_bytes,
-           blob_count = sync_quota_usage.blob_count + 1,
-           updated_at = excluded.updated_at`,
-        [input.libraryId, blob.byteSize, input.now],
-      );
-    }
+    await registerBlobUpload(tx, {
+      libraryId: input.libraryId,
+      sha256: blob.sha256,
+      byteSize: blob.byteSize,
+      mimeType: blob.mimeType,
+      userId: input.userId,
+      now: input.now,
+    });
   }
 }
 
@@ -196,6 +188,7 @@ export async function registerProjectionBlobRefs(
     }
   }
   for (const [attachmentId, sha256] of attachments) {
+    if (!(await isBlobRegistered(tx, input.libraryId, sha256))) continue;
     const expenseId = attachmentOwner.get(attachmentId) ?? null;
     await tx.exec(
       `INSERT INTO sync_blob_refs (ref_id, sha256, library_id, plan_id, attachment_id, expense_id, created_at)

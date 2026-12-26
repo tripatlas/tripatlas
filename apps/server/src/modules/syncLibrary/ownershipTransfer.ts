@@ -23,6 +23,7 @@ import {
 import type { Tx } from '../../db/driver/types.js';
 import { AppError } from '../../lib/errors.js';
 import { newId } from '../../lib/ids.js';
+import { insertUploadRegistration } from './blobOwnership.js';
 import { registerProjectionBlobRefs } from './bindingStaging.js';
 import { createCheckpoint, readQuotaLimits } from './checkpoint.js';
 import { materializeServerPlanProjection } from './projectionMaterializer.js';
@@ -404,10 +405,22 @@ export async function transferBoundPlanOwnership(
   );
 
   // 迁移计划 blob 引用到目标库（先迁移再补齐，避免 ref_id 主键冲突保留源库）。
+  const movedRefShas = await executor.query<{ sha256: string }>(
+    'SELECT DISTINCT sha256 FROM sync_blob_refs WHERE library_id = ? AND plan_id = ?',
+    [sourceLibrary.id, input.planId],
+  );
   await executor.exec(
     'UPDATE sync_blob_refs SET library_id = ? WHERE library_id = ? AND plan_id = ?',
     [targetLibrary.id, sourceLibrary.id, input.planId],
   );
+  for (const row of movedRefShas.rows) {
+    await insertUploadRegistration(executor, {
+      libraryId: targetLibrary.id,
+      sha256: row.sha256,
+      userId: input.toUserId,
+      now: input.now,
+    });
+  }
   await registerProjectionBlobRefs(executor, {
     libraryId: targetLibrary.id,
     planId: input.planId,

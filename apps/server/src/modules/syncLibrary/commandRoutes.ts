@@ -82,6 +82,7 @@ import type { MemberRole } from '@tripatlas/core';
 import { blobRootForDataDir, gcUnreferencedBlobs, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
 import { readQuotaLimits } from './checkpoint.js';
 import { ALLOWED_BLOB_MIME_TYPES } from './syncApi.js';
+import { blobUnavailableError, findRegisteredBlob, registerBlobUpload } from './blobOwnership.js';
 import { SyncLibraryRepository } from './repository.js';
 
 /** 路由依赖。 */
@@ -832,19 +833,14 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
       const blobRoot = blobRootForDataDir(deps.config.dataDir);
       try {
         await deps.db.transaction(async (tx) => {
-          const inserted = await tx.exec(
-            `INSERT INTO sync_blobs (sha256, byte_size, mime_type, storage_path, created_by_user_id, created_at)
-             VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (sha256) DO NOTHING`,
-            [written.sha256, written.byteSize, mimeType, `blob:${written.sha256}`, req.user!.id, now],
-          );
-          if (inserted > 0) {
-            await tx.exec(
-              `INSERT INTO sync_quota_usage (library_id, storage_bytes, op_count, snapshot_bytes, blob_count, updated_at)
-               VALUES (?, ?, 0, 0, 1, ?)
-               ON CONFLICT (library_id) DO UPDATE SET storage_bytes = sync_quota_usage.storage_bytes + excluded.storage_bytes, blob_count = sync_quota_usage.blob_count + 1, updated_at = excluded.updated_at`,
-              [libraryId, written.byteSize, now],
-            );
-          }
+          await registerBlobUpload(tx, {
+            libraryId,
+            sha256: written.sha256,
+            byteSize: written.byteSize,
+            mimeType,
+            userId: req.user!.id,
+            now,
+          });
         });
       } catch (error) {
         await gcUnreferencedBlobs(deps.db, blobRoot, {
@@ -899,6 +895,18 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
       throw AppError.notFound('附件不存在');
     }
     const mimeType = String(metaValue['mimeType'] ?? 'application/octet-stream').toLowerCase();
+    // 只有本库已登记上传且存在当前计划/附件引用的 blob 才可读取，避免借用其他账号/库的全局内容。
+    const registered = await deps.db.query<{ found: number }>(
+      `SELECT 1 AS found
+         FROM sync_blob_uploads u
+         JOIN sync_blobs b ON b.sha256 = u.sha256
+         JOIN sync_blob_refs r ON r.sha256 = b.sha256 AND r.library_id = u.library_id
+        WHERE u.library_id = ? AND u.sha256 = ?
+          AND r.library_id = ? AND r.plan_id = ? AND r.attachment_id = ?
+        LIMIT 1`,
+      [library.id, sha, library.id, planId, attachmentId],
+    );
+    if (registered.rows.length === 0) throw AppError.notFound('附件不存在');
     let bytes: Uint8Array;
     try {
       bytes = readBlobBytes(blobRootForDataDir(deps.config.dataDir), sha);
@@ -2118,31 +2126,14 @@ async function buildAttachmentAdd(
   if (existing.attachmentIds.length >= 100) {
     throw new AppError(409, 'CONFLICT', { reason: 'attachment_limit_reached', expense_id: payload.expense_id }, '账单附件数量已达上限');
   }
-  const blobRows = await ctx.tx.query<Record<string, unknown>>(
-    'SELECT sha256, byte_size, mime_type FROM sync_blobs WHERE sha256 = ?',
-    [payload.sha256],
-  );
-  const blob = blobRows.rows[0];
-  if (!blob) {
-    throw new AppError(
-      409,
-      'CONFLICT',
-      { reason: 'blob_missing', sha256: payload.sha256 },
-      '附件 blob 尚未上传，请先上传并校验哈希',
-    );
-  }
-  if (Number(blob['byte_size']) !== payload.byte_size || String(blob['mime_type']) !== payload.mime_type) {
-    throw new AppError(
-      409,
-      'CONFLICT',
-      {
-        reason: 'blob_metadata_mismatch',
-        sha256: payload.sha256,
-        expected_byte_size: payload.byte_size,
-        expected_mime_type: payload.mime_type,
-      },
-      '附件元数据与已上传 blob 不一致',
-    );
+  const blob = await findRegisteredBlob(ctx.tx, ctx.library.id, payload.sha256);
+  if (
+    !blob
+    || Number(blob.byte_size) !== payload.byte_size
+    || String(blob.mime_type) !== payload.mime_type
+  ) {
+    // 缺失、未在本库上传登记、跨库/跨账号引用与元数据不一致统一返回同一错误，消除存在性探测。
+    throw blobUnavailableError();
   }
   const revision: ExpenseRevisionValue = {
     ...existing,

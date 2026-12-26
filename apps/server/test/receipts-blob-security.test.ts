@@ -89,6 +89,11 @@ async function seedSyncReference(
     [written.sha256, written.byteSize, `blob:${written.sha256}`, input.userId, now],
   );
   await harness.db.exec(
+    `INSERT INTO sync_blob_uploads (library_id, sha256, byte_size, mime_type, uploaded_by_user_id, created_at)
+     VALUES (?, ?, ?, 'image/png', ?, ?)`,
+    [input.libraryId, written.sha256, written.byteSize, input.userId, now],
+  );
+  await harness.db.exec(
     `INSERT INTO sync_blob_refs (ref_id, sha256, library_id, plan_id, attachment_id, expense_id, created_at)
      VALUES (?, ?, ?, ?, 'att_shared', 'exp_shared', ?)`,
     [

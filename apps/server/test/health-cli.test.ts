@@ -48,6 +48,11 @@ describe('同步体检 CLI', () => {
       [sha, bytes.byteLength, `blob:${sha}`, userId, now],
     );
     await harness.db.exec(
+      `INSERT INTO sync_blob_uploads (library_id, sha256, byte_size, mime_type, uploaded_by_user_id, created_at)
+       VALUES (?, ?, ?, 'text/plain', ?, ?)`,
+      [libraryId, sha, bytes.byteLength, userId, now],
+    );
+    await harness.db.exec(
       `INSERT INTO sync_blob_refs (ref_id, sha256, library_id, plan_id, attachment_id, expense_id, created_at)
        VALUES (?, ?, ?, ?, 'att_health', NULL, ?)`,
       [`${planId}:att_health:${sha}`, sha, libraryId, planId, now],

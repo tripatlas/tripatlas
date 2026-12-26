@@ -328,4 +328,132 @@ describe('同步 Blob 跨账号去重与 Web 会话附件端到端', () => {
     expect(downloadAfter.status).toBe(404);
     expect(libraryA).toMatch(/^lib_/);
   });
+
+  it('跨账号/跨库引用仅可指向本库已登记上传的 blob，存在性探测返回统一错误', async () => {
+    const bytes = Buffer.from('cross-library-ownership-blob-bytes');
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    const headers = {
+      'Content-Type': 'application/octet-stream',
+      'x-blob-sha256': sha,
+      'x-blob-mime': 'image/png',
+    };
+
+    // 账号 A 上传到自己的库；全局元数据存在，但账号 B 的库未登记上传。
+    const uploadA = await harness
+      .request()
+      .post('/api/sync/v1/blobs')
+      .set('Authorization', `Bearer ${deviceA}`)
+      .set(headers)
+      .send(bytes);
+    expect(uploadA.status).toBe(201);
+
+    const expenseB = await harness
+      .request()
+      .post(`/api/plans/${planB.planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerB.token}`)
+      .send({
+        command: 'expense.create',
+        payload: {
+          occurred_on: '2026-12-19',
+          category: '餐饮',
+          payment_method: '现金',
+          payer_id: planB.ownerMemberId,
+          amount: 6600,
+          unit_basis: 'per_item',
+          split_mode: 'equal',
+          participants: [planB.ownerMemberId],
+          note: '跨库 blob 引用测试',
+        },
+        base_revision_id: await getRevision(harness, ownerB.token, planB.planId),
+      });
+    expect(expenseB.status).toBe(200);
+    const expenseBId = String(expenseB.body['expense_id']);
+
+    const attemptAdd = async (metadata: { byte_size: number; mime_type: string; sha256: string }) =>
+      harness
+        .request()
+        .post(`/api/plans/${planB.planId}/sync-commands`)
+        .set('Authorization', `Bearer ${ownerB.token}`)
+        .send({
+          command: 'attachment.add',
+          payload: {
+            expense_id: expenseBId,
+            file_name: '跨库.png',
+            mime_type: metadata.mime_type,
+            byte_size: metadata.byte_size,
+            sha256: metadata.sha256,
+          },
+          base_revision_id: await getRevision(harness, ownerB.token, planB.planId),
+        });
+
+    // 缺失 sha 与“全局存在但本库未上传登记”的 sha 返回完全一致的统一错误。
+    const missingProbe = await attemptAdd({
+      sha256: 'd'.repeat(64),
+      byte_size: bytes.length,
+      mime_type: 'image/png',
+    });
+    const foreignProbe = await attemptAdd({ sha256: sha, byte_size: bytes.length, mime_type: 'image/png' });
+    expect(foreignProbe.status).toBe(409);
+    expect(foreignProbe.status).toBe(missingProbe.status);
+    expect(foreignProbe.body['error']?.code).toBe(missingProbe.body['error']?.code);
+    expect(foreignProbe.body['error']?.message).toBe(missingProbe.body['error']?.message);
+    expect(foreignProbe.body['error']?.details).toEqual(missingProbe.body['error']?.details);
+    expect(foreignProbe.body['error']?.code).toBe('CONFLICT');
+    expect(foreignProbe.body['error']?.details?.reason).toBe('blob_unavailable');
+
+    // 账号 B 合法上传同内容到本库后，元数据不一致仍返回同一统一错误。
+    const uploadB = await harness
+      .request()
+      .post('/api/sync/v1/blobs')
+      .set('Authorization', `Bearer ${deviceB}`)
+      .set(headers)
+      .send(bytes);
+    expect(uploadB.status).toBe(201);
+    const mismatchProbe = await attemptAdd({ sha256: sha, byte_size: bytes.length + 1, mime_type: 'image/png' });
+    expect(mismatchProbe.status).toBe(409);
+    expect(mismatchProbe.body['error']?.code).toBe(missingProbe.body['error']?.code);
+    expect(mismatchProbe.body['error']?.message).toBe(missingProbe.body['error']?.message);
+    expect(mismatchProbe.body['error']?.details).toEqual(missingProbe.body['error']?.details);
+
+    // 上传登记后可建立本库引用并下载正文；无引用的上传仍不可下载。
+    const noRefYet = await harness
+      .request()
+      .get(`/api/sync/v1/blobs/${sha}`)
+      .set('Authorization', `Bearer ${deviceB}`);
+    expect(noRefYet.status).toBe(404);
+    const addB = await harness
+      .request()
+      .post(`/api/plans/${planB.planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerB.token}`)
+      .send({
+        command: 'attachment.add',
+        payload: {
+          expense_id: expenseBId,
+          file_name: '本库上传.png',
+          mime_type: 'image/png',
+          byte_size: bytes.length,
+          sha256: sha,
+        },
+        base_revision_id: await getRevision(harness, ownerB.token, planB.planId),
+      });
+    expect(addB.status).toBe(200);
+    const attachmentBId = String(addB.body['attachment_id']);
+    const downloadB = await harness
+      .request()
+      .get(`/api/sync/v1/blobs/${sha}`)
+      .set('Authorization', `Bearer ${deviceB}`);
+    expect(downloadB.status).toBe(200);
+    expect(Buffer.compare(downloadB.body as Buffer, bytes)).toBe(0);
+    const contentB = await harness
+      .request()
+      .get(`/api/plans/${planB.planId}/sync-commands/attachments/${attachmentBId}/content`)
+      .set('Authorization', `Bearer ${ownerB.token}`);
+    expect(contentB.status).toBe(200);
+    expect(Buffer.compare(contentB.body as Buffer, bytes)).toBe(0);
+    const downloadAUnref = await harness
+      .request()
+      .get(`/api/sync/v1/blobs/${sha}`)
+      .set('Authorization', `Bearer ${deviceA}`);
+    expect(downloadAUnref.status).toBe(404);
+  });
 });

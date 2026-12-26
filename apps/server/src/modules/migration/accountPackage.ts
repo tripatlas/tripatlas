@@ -75,6 +75,7 @@ type TableName =
   | 'sync_quota_limits'
   | 'plan_purge_tombstones'
   | 'sync_blobs'
+  | 'sync_blob_uploads'
   | 'sync_blob_refs';
 
 const USER_EXPORT_COLUMNS = [
@@ -325,6 +326,7 @@ const TABLE_COLUMNS: Record<Exclude<TableName, 'users'>, readonly string[]> = {
     'metadata_json',
   ],
   sync_blobs: ['sha256', 'byte_size', 'mime_type', 'storage_path', 'created_by_user_id', 'created_at'],
+  sync_blob_uploads: ['library_id', 'sha256', 'byte_size', 'mime_type', 'uploaded_by_user_id', 'created_at'],
   sync_blob_refs: ['ref_id', 'sha256', 'library_id', 'plan_id', 'attachment_id', 'expense_id', 'created_at'],
 };
 
@@ -352,6 +354,7 @@ const TABLE_ORDER: readonly TableName[] = [
   'sync_quota_limits',
   'plan_purge_tombstones',
   'sync_blobs',
+  'sync_blob_uploads',
   'sync_blob_refs',
 ];
 
@@ -648,11 +651,17 @@ export async function exportAccountPackage(
     sync_quota_limits: await collectInRows(deps.db, 'sync_quota_limits', 'library_id', libraryIds),
     plan_purge_tombstones: await collectInRows(deps.db, 'plan_purge_tombstones', 'library_id', libraryIds),
     sync_blobs: [],
+    sync_blob_uploads: await collectInRows(deps.db, 'sync_blob_uploads', 'library_id', libraryIds),
     sync_blob_refs: await collectInRows(deps.db, 'sync_blob_refs', 'library_id', libraryIds),
   };
 
   const blobRoot = blobRootForDataDir(deps.config.dataDir);
-  const blobShas = [...new Set(tables.sync_blob_refs.map((row) => String(row.sha256)).filter(Boolean))];
+  const blobShas = [
+    ...new Set([
+      ...tables.sync_blob_refs.map((row) => String(row.sha256)),
+      ...tables.sync_blob_uploads.map((row) => String(row.sha256)),
+    ].filter(Boolean)),
+  ];
   tables.sync_blobs = (await queryByIn(deps.db, 'sync_blobs', 'sha256', blobShas)).map((row) =>
     pickColumns(row, TABLE_COLUMNS.sync_blobs),
   );
@@ -809,6 +818,7 @@ const CONFLICT_SPECS: readonly ConflictSpec[] = [
   { table: 'sync_quota_limits', key: 'library_id', columns: ['library_id'] },
   { table: 'plan_purge_tombstones', key: 'plan_id', columns: ['plan_id'] },
   { table: 'sync_blobs', key: 'sha256', columns: ['sha256'] },
+  { table: 'sync_blob_uploads', key: 'library_id+sha256', columns: ['library_id', 'sha256'] },
   { table: 'sync_blob_refs', key: 'ref_id', columns: ['ref_id'] },
   { table: 'plan_members', key: 'plan_id+member_id', columns: ['plan_id', 'member_id'] },
   { table: 'plan_member_accounts', key: 'plan_id+member_id', columns: ['plan_id', 'member_id'] },
@@ -1139,6 +1149,9 @@ export async function importAccountPackage(
       ),
       plan_purge_tombstones: tombstones,
       sync_blobs: syncBlobs,
+      sync_blob_uploads: sourceTables.sync_blob_uploads.map((row) =>
+        pickColumns(row, TABLE_COLUMNS.sync_blob_uploads),
+      ),
       sync_blob_refs: sourceTables.sync_blob_refs.map((row) => pickColumns(row, TABLE_COLUMNS.sync_blob_refs)),
     };
   } catch (error) {

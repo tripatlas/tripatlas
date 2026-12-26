@@ -45,6 +45,7 @@ const TABLES = [
   'sync_quota_limits',
   'plan_purge_tombstones',
   'sync_blobs',
+  'sync_blob_uploads',
   'sync_blob_refs',
   'sync_binding_sessions', 'sync_binding_staged_blobs',
   'admin_break_glass_grants',

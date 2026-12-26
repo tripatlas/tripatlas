@@ -200,6 +200,7 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
       'sync_quota_limits',
       'plan_purge_tombstones',
       'sync_blobs',
+      'sync_blob_uploads',
       'sync_blob_refs',
       'sync_binding_sessions', 'sync_binding_staged_blobs',
       'admin_break_glass_grants',

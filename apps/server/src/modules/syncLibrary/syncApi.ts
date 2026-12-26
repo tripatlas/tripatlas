@@ -52,6 +52,7 @@ import {
   findLatestSnapshot,
   readQuotaLimits,
 } from './checkpoint.js';
+import { registerBlobUpload } from './blobOwnership.js';
 import { materializeServerPlanProjection } from './projectionMaterializer.js';
 import { assertProjectedEntityLimits } from './entityLimits.js';
 import { enrollExistingAccountPlans } from './autoEnroll.js';
@@ -1707,19 +1708,14 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       }
       const now = nowIso();
       await db.transaction(async (tx) => {
-        const inserted = await tx.exec(
-          `INSERT INTO sync_blobs (sha256, byte_size, mime_type, storage_path, created_by_user_id, created_at)
-           VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (sha256) DO NOTHING`,
-          [written.sha256, written.byteSize, mimeType, `blob:${written.sha256}`, actor.userId, now],
-        );
-        if (inserted > 0) {
-          await tx.exec(
-            `INSERT INTO sync_quota_usage (library_id, storage_bytes, op_count, snapshot_bytes, blob_count, updated_at)
-             VALUES (?, ?, 0, 0, 1, ?)
-             ON CONFLICT (library_id) DO UPDATE SET storage_bytes = sync_quota_usage.storage_bytes + excluded.storage_bytes, blob_count = sync_quota_usage.blob_count + 1, updated_at = excluded.updated_at`,
-            [library.id, written.byteSize, now],
-          );
-        }
+        await registerBlobUpload(tx, {
+          libraryId: library.id,
+          sha256: written.sha256,
+          byteSize: written.byteSize,
+          mimeType,
+          userId: actor.userId,
+          now,
+        });
       });
       res.status(201).json({ sha256: written.sha256, byte_size: written.byteSize, mime_type: mimeType });
     },
@@ -1737,7 +1733,8 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     const rows = await db.query<Row>(
       `SELECT b.sha256, b.byte_size, b.mime_type
        FROM sync_blobs b
-       JOIN sync_blob_refs r ON r.sha256 = b.sha256
+       JOIN sync_blob_uploads u ON u.sha256 = b.sha256
+       JOIN sync_blob_refs r ON r.sha256 = b.sha256 AND r.library_id = u.library_id
        JOIN plan_libraries l ON l.id = r.library_id
        WHERE b.sha256 = ? AND l.account_user_id = ?
          AND r.plan_id NOT IN (SELECT plan_id FROM plan_purge_tombstones)
