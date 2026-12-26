@@ -29,6 +29,7 @@ describe('设备冒烟脚本参数', () => {
       lifecycle: false,
       faults: false,
       lowStorage: false,
+      allowRealDevice: false,
     });
   });
 
@@ -44,6 +45,7 @@ describe('设备冒烟脚本参数', () => {
         '--lifecycle',
         '--faults',
         '--low-storage',
+        '--allow-real-device',
       ]),
     ).toMatchObject({
       serial: 'emulator-7400',
@@ -53,6 +55,7 @@ describe('设备冒烟脚本参数', () => {
       lifecycle: true,
       faults: true,
       lowStorage: true,
+      allowRealDevice: true,
     });
     expect(() => parseArgs(['--port', '0'])).toThrow('--port');
   });

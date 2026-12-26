@@ -6,7 +6,8 @@
  * --install、--write（通过系统文件选择器导出备份并注入恢复验证写入链路）、
  * --lifecycle（前后台切换与进程重启恢复）、
  * --faults（仅模拟器：升级失败与恢复事务失败故障注入）、
- * --low-storage（需同时给 --faults：填满 /data 验证写入失败与恢复）。
+ * --low-storage（需同时给 --faults：填满 /data 验证写入失败与恢复）、
+ * --allow-real-device（显式允许在真机执行安装、写入、清空与故障注入等破坏性操作）。
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { findSensitiveLogLeaks } from './check-release-secrets.mjs';
 import { SMOKE_SELECTORS } from './smokeSelectors.mjs';
+import { assertSmokeDeviceAllowed } from './smokeDeviceGuard.mjs';
 
 // Vite 5 会把静态 import 的 node:sqlite 当作未知模块，运行时用 require 加载。
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
@@ -43,6 +45,7 @@ export function parseArgs(argv) {
     lifecycle: false,
     faults: false,
     lowStorage: false,
+    allowRealDevice: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -54,6 +57,7 @@ export function parseArgs(argv) {
     else if (arg === '--lifecycle') options.lifecycle = true;
     else if (arg === '--faults') options.faults = true;
     else if (arg === '--low-storage') options.lowStorage = true;
+    else if (arg === '--allow-real-device') options.allowRealDevice = true;
   }
   if (!Number.isInteger(options.port) || options.port <= 0) {
     throw new Error('--port 必须是正整数');
@@ -151,6 +155,11 @@ function adb(serial, args, input) {
     stdio: input === undefined ? ['ignore', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
     ...(input === undefined ? {} : { input }),
   }).trim();
+}
+
+function requireSmokeDevice(serial, allowRealDevice, action) {
+  const qemu = adb(serial, ['shell', 'getprop', 'ro.kernel.qemu']);
+  assertSmokeDeviceAllowed({ serial, qemu, allowRealDevice, action });
 }
 
 function adbRaw(serial, args, input) {
@@ -725,7 +734,11 @@ async function runFaultChecks(options, check, existingTitle) {
     'ro.product.model': adb(serial, ['shell', 'getprop', 'ro.product.model']),
     'ro.hardware': adb(serial, ['shell', 'getprop', 'ro.hardware']),
   };
-  check('故障注入仅允许在模拟器执行', isEmulatorDevice(serial, props), serial || '未指定序列号');
+  check(
+    '故障注入仅允许在模拟器执行',
+    isEmulatorDevice(serial, props) || options.allowRealDevice === true,
+    `${serial || '未指定序列号'}${options.allowRealDevice === true ? ' · --allow-real-device' : ''}`,
+  );
 
   let planTitle = existingTitle;
   const app = await launchAndConnect(serial, port);
@@ -806,6 +819,7 @@ async function runFaultChecks(options, check, existingTitle) {
 
 export async function runDeviceSmoke(options) {
   const { serial, port } = options;
+  requireSmokeDevice(serial, options.allowRealDevice === true, '设备冒烟安装、写入与清空');
   const checks = [];
   const check = (name, ok, detail = '') => {
     checks.push({ name, ok: Boolean(ok), detail });

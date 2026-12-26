@@ -8,11 +8,14 @@
  * - 无外部地图凭证时行程页地图降级为示意图。
  *
  * 本脚本需要已启动的模拟器与 debug APK，不进入默认 `npm run verify`。
+ * 真机需要显式传入 `--allow-real-device`。
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { assertSmokeDeviceAllowed } from './smokeDeviceGuard.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '..', '..', '..');
@@ -29,13 +32,14 @@ const adbBin =
       )
     : 'adb';
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const options = {
     serial: 'emulator-5554',
     port: 9222,
     apk: resolve(repoRoot, 'apps', 'mobile', 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
     install: false,
     clear: false,
+    allowRealDevice: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -44,9 +48,10 @@ function parseArgs(argv) {
     else if (arg === '--apk') options.apk = resolve(argv[++i]);
     else if (arg === '--install') options.install = true;
     else if (arg === '--clear') options.clear = true;
+    else if (arg === '--allow-real-device') options.allowRealDevice = true;
     else if (arg === '--help' || arg === '-h') {
       console.log(
-        'Usage: node scripts/layout-smoke.mjs [--serial emulator-5554] [--port 9222] [--apk <path>] [--install] [--clear]',
+        'Usage: node scripts/layout-smoke.mjs [--serial emulator-5554] [--port 9222] [--apk <path>] [--install] [--clear] [--allow-real-device]',
       );
       process.exit(0);
     } else {
@@ -141,7 +146,13 @@ async function connectCdp(port, timeoutMs = 60000) {
   return { evaluate, send, close: () => ws.close() };
 }
 
+function requireSmokeDevice(serial, allowRealDevice, action) {
+  const qemu = adb(serial, ['shell', 'getprop', 'ro.kernel.qemu']).trim();
+  assertSmokeDeviceAllowed({ serial, qemu, allowRealDevice, action });
+}
+
 async function launchAndConnect(serial, port, options) {
+  requireSmokeDevice(serial, options.allowRealDevice === true, '布局冒烟安装、清空与应用写入');
   if (!existsSync(options.apk) && options.install) throw new Error(`APK 不存在：${options.apk}`);
   adb(serial, ['shell', 'am', 'force-stop', PACKAGE_NAME]);
   await sleep(500);
@@ -1026,13 +1037,12 @@ async function main() {
   const results = [];
   let cdp;
   let keyboardChanged = false;
+  let launched = false;
   try {
-    const qemu = adb(options.serial, ['shell', 'getprop', 'ro.kernel.qemu']).trim();
-    if (qemu !== '1') throw new Error(`布局冒烟仅允许在模拟器运行，当前设备 ${options.serial} ro.kernel.qemu=${qemu || '空'}`);
-
     console.log(`[1/3] 启动应用并连接 WebView（${options.serial} :${options.port}）`);
-    const launched = await launchAndConnect(options.serial, options.port, options);
-    cdp = launched.cdp;
+    const connected = await launchAndConnect(options.serial, options.port, options);
+    launched = true;
+    cdp = connected.cdp;
     const page = createPage(cdp);
     await page.waitFor(`document.readyState === 'complete'`, '页面加载完成', 60000);
     await page.waitFor(
@@ -1052,10 +1062,12 @@ async function main() {
 
     console.log(`\n全部通过：${results.length} 项布局检查`);
   } finally {
-    try {
-      setRotation(options.serial, 0);
-    } catch {
-      // 恢复旋转失败不覆盖主错误。
+    if (launched) {
+      try {
+        setRotation(options.serial, 0);
+      } catch {
+        // 恢复旋转失败不覆盖主错误。
+      }
     }
     if (keyboardChanged) {
       try {

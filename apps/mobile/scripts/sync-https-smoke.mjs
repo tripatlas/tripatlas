@@ -7,6 +7,7 @@
  * 备份恢复后为未绑定空间。
  *
  * 测试服务器地址只通过脚本参数传给模拟器界面，不写入正式包或源码常量。
+ * 冒烟默认只允许在模拟器执行安装、清空、写入等操作；真机需显式传入 `--allow-real-device`。
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import { startTestHttpsServer } from './sync-https-server.mjs';
 import { SMOKE_SELECTORS as SEL } from './smokeSelectors.mjs';
+import { assertSmokeDeviceAllowed } from './smokeDeviceGuard.mjs';
 
 function js(selector) {
   return JSON.stringify(selector);
@@ -31,7 +33,7 @@ function sleep(ms) {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const options = {
     serialA: 'emulator-5554',
     serialB: 'emulator-5556',
@@ -40,6 +42,7 @@ function parseArgs(argv) {
     apk: resolve(repoRoot, 'apps', 'mobile', 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
     install: false,
     clear: false,
+    allowRealDevice: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -50,8 +53,9 @@ function parseArgs(argv) {
     else if (arg === '--apk') options.apk = resolve(argv[++i]);
     else if (arg === '--install') options.install = true;
     else if (arg === '--clear') options.clear = true;
+    else if (arg === '--allow-real-device') options.allowRealDevice = true;
     else if (arg === '--help' || arg === '-h') {
-      console.log('Usage: node scripts/sync-https-smoke.mjs [--serial-a <id>] [--serial-b <id>] [--port-a 9222] [--port-b 9223] [--apk <path>] [--install] [--clear]');
+      console.log('Usage: node scripts/sync-https-smoke.mjs [--serial-a <id>] [--serial-b <id>] [--port-a 9222] [--port-b 9223] [--apk <path>] [--install] [--clear] [--allow-real-device]');
       process.exit(0);
     } else {
       throw new Error(`未知参数：${arg}`);
@@ -76,6 +80,11 @@ function adb(serial, args, timeout = 120000) {
     throw new Error(`adb ${args.join(' ')} 失败（${result.status}）：${(result.stderr || result.stdout || '').trim().slice(0, 500)}`);
   }
   return result.stdout ?? '';
+}
+
+function requireSmokeDevice(serial, allowRealDevice, action) {
+  const qemu = adb(serial, ['shell', 'getprop', 'ro.kernel.qemu']).trim();
+  assertSmokeDeviceAllowed({ serial, qemu, allowRealDevice, action });
 }
 
 function findAndroidNodeCenter(xml, resourceId) {
@@ -242,7 +251,7 @@ async function waitForServer(predicate, description, timeoutMs = 40000) {
   throw new Error(`等待服务端状态超时：${description}（最后结果：${last instanceof Error ? last.message : JSON.stringify(last)}）`);
 }
 
-function createDeviceDriver(serial, port, cdp, name) {
+function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
   const evaluate = (expression) => cdp.evaluate(expression);
 
   async function waitFor(expression, description, timeoutMs = 60000) {
@@ -847,6 +856,7 @@ function createDeviceDriver(serial, port, cdp, name) {
 
   async function restoreBackup(json) {
     await sleep(300);
+    requireSmokeDevice(serial, allowRealDevice, '备份文件恢复写入');
     const remoteName = 'tripatlas-smoke-restore.json';
     const tempPath = join(tmpdir(), `tripatlas-smoke-restore-${Date.now()}.json`);
     writeFileSync(tempPath, json, 'utf8');
@@ -915,7 +925,8 @@ function createDeviceDriver(serial, port, cdp, name) {
   };
 }
 
-async function launchApp(serial, port, { apk, install, clear }) {
+async function launchApp(serial, port, { apk, install, clear, allowRealDevice = false }) {
+  requireSmokeDevice(serial, allowRealDevice, 'HTTPS 同步冒烟安装、清空与应用写入');
   adb(serial, ['shell', 'am', 'force-stop', PACKAGE_NAME]);
   await sleep(500);
   if (install) {
@@ -977,6 +988,8 @@ async function launchApp(serial, port, { apk, install, clear }) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
+  requireSmokeDevice(options.serialA, options.allowRealDevice === true, 'HTTPS 同步冒烟安装、清空与应用写入');
+  requireSmokeDevice(options.serialB, options.allowRealDevice === true, 'HTTPS 同步冒烟安装、清空与应用写入');
   const results = [];
   const record = (name, ok, detail = '') => {
     results.push({ name, ok, detail });
@@ -1020,8 +1033,8 @@ async function main() {
     cdpA = launchedA.cdp;
     const launchedB = await launchApp(options.serialB, options.portB, options);
     cdpB = launchedB.cdp;
-    deviceA = createDeviceDriver(options.serialA, options.portA, cdpA, 'A');
-    deviceB = createDeviceDriver(options.serialB, options.portB, cdpB, 'B');
+    deviceA = createDeviceDriver(options.serialA, options.portA, cdpA, 'A', options.allowRealDevice === true);
+    deviceB = createDeviceDriver(options.serialB, options.portB, cdpB, 'B', options.allowRealDevice === true);
     await deviceA.waitText('TripAtlas', 120000);
     await deviceB.waitText('TripAtlas', 120000);
 
@@ -1246,7 +1259,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error?.stack || String(error));
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(error?.stack || String(error));
+    process.exitCode = 1;
+  });
+}
