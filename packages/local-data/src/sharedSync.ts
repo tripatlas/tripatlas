@@ -35,7 +35,7 @@ import {
 } from '@tripatlas/sync';
 
 import type { SqliteDriver, SqliteExecutor } from './driver.js';
-import { BoundSyncError, dependsOnOrigin, isMaintenanceActive } from './boundSyncState.js';
+import { BoundSyncError, defaultGenerateReplicaId, dependsOnOrigin, isMaintenanceActive } from './boundSyncState.js';
 import { preApplyDedupe } from './remoteApply.js';
 import { materializePlanProjection } from './projectionMaterializer.js';
 import { assertSnapshotShape, buildHydratedState, type SyncSnapshotWrapper } from './snapshotBootstrap.js';
@@ -1031,6 +1031,7 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
         changed.add(plan.planId);
       }
       const activeCopy = copy;
+      let replicaRotated = false;
 
       // 推送待发操作（循环批量直到清空或遇到重试类）。
       for (let batch = 0; batch < MAX_PUSH_BATCHES; batch += 1) {
@@ -1041,11 +1042,26 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
           try {
             ops.push(parseJsonObject<SyncOp>(row.envelope_json));
           } catch {
-            // 损坏信封隔离。
+            // 损坏信封隔离；若属于本副本，终止旧副本序号并换用新副本继续本地写入。
             await driver.execute(
               "UPDATE sync_shared_outbox SET state = 'quarantined', quarantine_code = 'INVALID_ENVELOPE' WHERE op_id = ?",
               [row.op_id],
             );
+            if (!replicaRotated) {
+              const currentCopy = await readSharedCopy(driver, plan.planId);
+              if (currentCopy && row.replica_id === currentCopy.replica_id) {
+                let nextReplicaId = deps.generateReplicaId();
+                if (!nextReplicaId || nextReplicaId === currentCopy.replica_id) {
+                  nextReplicaId = defaultGenerateReplicaId();
+                }
+                await driver.execute(
+                  'UPDATE sync_shared_copies SET replica_id = ?, replica_seq = 0, updated_at = ? WHERE plan_id = ?',
+                  [nextReplicaId, clock.nowIso(), plan.planId],
+                );
+                copy = await readSharedCopy(driver, plan.planId);
+                replicaRotated = true;
+              }
+            }
           }
         }
         if (ops.length === 0) continue;
@@ -1098,6 +1114,7 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
           results,
           opsByOpId: byOpId,
           now: pushNow,
+          generateReplicaId: deps.generateReplicaId,
         });
         result.pushedOps += ops.length;
         result.acceptedAcks += results.filter((item) => item['status'] === 'accepted' || item['status'] === 'duplicate').length;
@@ -1223,6 +1240,7 @@ async function applySharedPushResults(
     results: Array<Record<string, unknown>>;
     opsByOpId: Map<string, SyncOp>;
     now: string;
+    generateReplicaId: () => string;
   },
 ): Promise<void> {
   await driver.transaction(async (tx) => {
@@ -1232,6 +1250,7 @@ async function applySharedPushResults(
     const pendingRows = await listSharedOutbox(tx, input.planId);
     const pendingByOpId = new Map(pendingRows.map((row) => [row.op_id, row]));
     const blockers: Array<{ opId: string; origin: OpOrigin }> = [];
+    const quarantinedReplicaIds = new Set<string>();
 
     for (const item of input.results) {
       const opId = typeof item['op_id'] === 'string' ? item['op_id'] : '';
@@ -1256,6 +1275,7 @@ async function applySharedPushResults(
             [code, opId],
           );
           blockers.push({ opId, origin: { replicaId: op.replicaId, replicaSeq: op.replicaSeq } });
+          quarantinedReplicaIds.add(op.replicaId);
           continue;
         }
         const seq = typeof item['library_seq'] === 'number' ? item['library_seq'] : 0;
@@ -1275,6 +1295,7 @@ async function applySharedPushResults(
           [code, opId],
         );
         blockers.push({ opId, origin: { replicaId: op.replicaId, replicaSeq: op.replicaSeq } });
+        quarantinedReplicaIds.add(op.replicaId);
       } else if (status === 'rejected_retryable') {
         // 保留 pending 等待下一次推送。
       }
@@ -1304,14 +1325,26 @@ async function applySharedPushResults(
           opId: row.op_id,
           origin: { replicaId: row.replica_id, replicaSeq: Number(row.replica_seq) },
         });
+        quarantinedReplicaIds.add(row.replica_id);
         changed = true;
       }
     }
 
-    await tx.execute(
-      'UPDATE sync_shared_copies SET state_json = ?, updated_at = ? WHERE plan_id = ?',
-      [JSON.stringify(state), input.now, input.planId],
-    );
+    const rotateReplica = quarantinedReplicaIds.has(copy.replica_id);
+    if (rotateReplica) {
+      let nextReplicaId = input.generateReplicaId();
+      if (!nextReplicaId || nextReplicaId === copy.replica_id) nextReplicaId = defaultGenerateReplicaId();
+      // 本副本被隔离后旧序号链已无法满足因果覆盖：换新副本并从 1 重新编号。
+      await tx.execute(
+        'UPDATE sync_shared_copies SET state_json = ?, replica_id = ?, replica_seq = 0, updated_at = ? WHERE plan_id = ?',
+        [JSON.stringify(state), nextReplicaId, input.now, input.planId],
+      );
+    } else {
+      await tx.execute(
+        'UPDATE sync_shared_copies SET state_json = ?, updated_at = ? WHERE plan_id = ?',
+        [JSON.stringify(state), input.now, input.planId],
+      );
+    }
     const updatedCopy = (await readSharedCopy(tx, input.planId))!;
     const { overlay } = await loadSharedOverlay(tx, updatedCopy, state);
     const accountLinks = await sharedAccountLinksFor(tx, input.planId, updatedCopy);

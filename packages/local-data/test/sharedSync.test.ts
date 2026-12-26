@@ -351,6 +351,91 @@ describe('共享计划本地副本同步', () => {
     expect(quarantined).toEqual([{ state: 'quarantined', quarantine_code: 'FORBIDDEN' }]);
     const summary = await readSharedSyncSummary(driver, NOW);
     expect(summary.quarantinedCount).toBe(1);
+
+    const rotated = (await listSharedCopies(driver)).find((item) => item.plan_id === 'plan-b')!;
+    expect(rotated.replica_id).not.toBe('shared-replica-seed');
+    expect(rotated.replica_seq).toBe(0);
+    const store3 = createSqliteSyncedWorkspaceStore(driver, { now: () => NOW });
+    const current3 = await store3.plans.findById('plan-b');
+    expect(current3).toBeTruthy();
+    await store3.plans.update({ ...current3!, title: '计划B-隔离后继续修改' });
+    const resumed = await driver.query<Row>(
+      "SELECT replica_id, replica_seq, state FROM sync_shared_outbox WHERE plan_id = 'plan-b' AND state = 'pending'",
+    );
+    expect(resumed).toEqual([{ replica_id: rotated.replica_id, replica_seq: 1, state: 'pending' }]);
+  });
+
+  it('损坏信封隔离后轮换共享副本并允许继续本地写入', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-c', 'lib-c', '计划C');
+    await bootstrapSharedCopy(driver, {
+      planId: 'plan-c',
+      accountId: 'acct-1',
+      memberId: 'part-plan-c',
+      role: 'participant',
+      libraryId: 'lib-c',
+      epoch: 2,
+      librarySeq: plan.ops.length,
+      snapshot: plan.snapshot,
+      now: NOW,
+      replicaId: 'shared-replica-broken',
+    });
+    await driver.execute(
+      `INSERT INTO sync_shared_outbox (op_id, plan_id, library_id, replica_id, replica_seq, lamport,
+         envelope_json, state, quarantine_code, created_at)
+       VALUES ('broken-op', 'plan-c', 'lib-c', 'shared-replica-broken', 1, 1, '{broken', 'pending', NULL, ?)`,
+      [NOW],
+    );
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/shared/plans', () => ({
+      status: 200,
+      json: {
+        plans: [
+          {
+            plan_id: 'plan-c',
+            library_id: 'lib-c',
+            epoch: 2,
+            library_seq: plan.ops.length,
+            role: 'participant',
+            member_id: 'part-plan-c',
+          },
+        ],
+      },
+    }));
+    transport.onGet('/api/sync/v1/shared/plans/plan-c/ops', (req) => {
+      const since = Number(req.query?.['since'] ?? 0);
+      return {
+        status: 200,
+        json: {
+          plan_id: 'plan-c',
+          library_id: 'lib-c',
+          epoch: 2,
+          library_seq: plan.ops.length,
+          ops: [],
+          next_cursor: since,
+          has_more: false,
+        },
+      };
+    });
+
+    const pass = await runSharedSyncPass(deps(driver, transport));
+    expect(pass.failure).toBeNull();
+    const outbox = await driver.query<Row>(
+      "SELECT state, quarantine_code FROM sync_shared_outbox WHERE op_id = 'broken-op'",
+    );
+    expect(outbox).toEqual([{ state: 'quarantined', quarantine_code: 'INVALID_ENVELOPE' }]);
+    const copy = (await listSharedCopies(driver)).find((item) => item.plan_id === 'plan-c')!;
+    expect(copy.replica_id).not.toBe('shared-replica-broken');
+    expect(copy.replica_seq).toBe(0);
+
+    const store = createSqliteSyncedWorkspaceStore(driver, { now: () => NOW });
+    const current = await store.plans.findById('plan-c');
+    expect(current).toBeTruthy();
+    await store.plans.update({ ...current!, title: '损坏隔离后继续修改' });
+    const resumed = await driver.query<Row>(
+      "SELECT replica_id, replica_seq, state FROM sync_shared_outbox WHERE plan_id = 'plan-c' AND state = 'pending'",
+    );
+    expect(resumed).toEqual([{ replica_id: copy.replica_id, replica_seq: 1, state: 'pending' }]);
   });
 
   it('推送 accepted 但本地应用 deferred：整批回滚，发件箱保留待重试且状态不落盘', async () => {

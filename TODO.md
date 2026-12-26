@@ -8,7 +8,6 @@
 
 ### 同步与本地数据
 
-- [ ] `[P0]` 操作被隔离后本地写入不再永久失败：隔离后归零序号并轮换 `replicaId`（绑定空间与共享副本分别更新），或按计划维护独立副本：`packages/local-data/src/boundSyncState.ts`、`boundCommands.ts`、`sharedSync.ts`、`packages/sync/src/merge.ts`；补“隔离后继续写入成功”测试。
 - [ ] `[P0]` 共享计划同步仅对成员被移除/计划清除类错误清理本地副本，`DEVICE_REVOKED`/`ACCOUNT_BANNED` 等其余 403 走失败分类并保留本地数据：`packages/local-data/src/sharedSync.ts`。
 - [ ] `[P0]` 绑定确认前重新导出本地寄存器并比对 `manifestHash`，不一致返回 `PREVIEW_STALE`（或预览期阻止写入），避免预览后的本地修改被快照静默覆盖：`packages/local-data/src/syncPort.ts`。
 - [ ] `[P2]` 冲突 `resolvable` 基于完整 `projectPlan` 投影判定，`resolveConflict` 本地先做授权校验，覆盖 lifecycle/附件冲突：`packages/local-data/src/syncPort.ts`、`sharedSync.ts`、`packages/core/src/sync/registerAuthorization.ts`。

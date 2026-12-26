@@ -344,6 +344,15 @@ export async function ensureReplica(tx: SqliteExecutor, replicaId: string, now: 
   return 0;
 }
 
+export function defaultGenerateReplicaId(): string {
+  const cryptoApi = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  const random =
+    cryptoApi && typeof cryptoApi.randomUUID === 'function'
+      ? cryptoApi.randomUUID()
+      : `${Math.random().toString(36).slice(2, 12)}-${Date.now().toString(36)}`;
+  return `replica-${random}`;
+}
+
 function readEpoch(raw: unknown): number | null {
   if (raw === null || raw === undefined) return null;
   const value = Number(raw);
@@ -360,7 +369,12 @@ function readEpoch(raw: unknown): number | null {
  *
  * `now` 由调用方在事务外取得（事务内不读时钟）。
  */
-export async function applyAckInTx(tx: SqliteExecutor, ack: SyncAck, now: string): Promise<SyncAckResult> {
+export async function applyAckInTx(
+  tx: SqliteExecutor,
+  ack: SyncAck,
+  now: string,
+  generateReplicaId: () => string = defaultGenerateReplicaId,
+): Promise<SyncAckResult> {
   const existingReceipt = await tx.query<Row>('SELECT op_id, epoch FROM sync_ack_receipts WHERE op_id = ?', [ack.opId]);
   let reEval = false;
   if (existingReceipt[0]) {
@@ -418,6 +432,7 @@ export async function applyAckInTx(tx: SqliteExecutor, ack: SyncAck, now: string
   let outcome: SyncAckOutcome;
   let quarantinedDependents: string[] = [];
   const affectedPlanIds = new Set<string>();
+  const quarantinedReplicaIds = new Set<string>();
 
   if (ack.status === 'accepted' || ack.status === 'duplicate') {
     const appliedResult = applyOp(baseline, op);
@@ -449,6 +464,7 @@ export async function applyAckInTx(tx: SqliteExecutor, ack: SyncAck, now: string
     );
     await writeReceipt(ack.status);
     affectedPlanIds.add(outboxRow.plan_id);
+    quarantinedReplicaIds.add(op.replicaId);
 
     // 因果依赖被拒绝/隔离操作的待发操作一并隔离（传递闭包），不影响其他操作。
     const blockers: Array<{ opId: string; origin: OpOrigin }> = [
@@ -475,6 +491,7 @@ export async function applyAckInTx(tx: SqliteExecutor, ack: SyncAck, now: string
         );
         quarantined.push(row.op_id);
         affectedPlanIds.add(row.plan_id);
+        quarantinedReplicaIds.add(otherOp.replicaId);
         blockers.push({
           opId: otherOp.opId,
           origin: { replicaId: otherOp.replicaId, replicaSeq: otherOp.replicaSeq },
@@ -485,6 +502,19 @@ export async function applyAckInTx(tx: SqliteExecutor, ack: SyncAck, now: string
     quarantined.sort();
     quarantinedDependents = quarantined;
     outcome = 'quarantined';
+
+    // 被隔离的操作已进入终态且不再参与基线，继续沿用原副本序号会让后续写入
+    // 缺少本地因果覆盖而被拒；轮换副本标识并从 1 重新开始分配序号。
+    if (quarantinedReplicaIds.has(binding.replica_id)) {
+      let nextReplicaId = generateReplicaId();
+      if (!nextReplicaId || nextReplicaId === binding.replica_id) nextReplicaId = defaultGenerateReplicaId();
+      await tx.execute('UPDATE sync_binding SET replica_id = ?, updated_at = ? WHERE id = 1', [
+        nextReplicaId,
+        receivedAt,
+      ]);
+      await ensureReplica(tx, nextReplicaId, receivedAt);
+      binding.replica_id = nextReplicaId;
+    }
   } else {
     // rejected_retryable：保留在发件箱等待重试，不写终态回执（仅返回重试结果）。
     return {
@@ -519,10 +549,11 @@ export async function applyAcksInTx(
   tx: SqliteExecutor,
   acks: readonly SyncAck[],
   now: string,
+  generateReplicaId: () => string = defaultGenerateReplicaId,
 ): Promise<SyncAckResult[]> {
   const results: SyncAckResult[] = [];
   for (const ack of acks) {
-    results.push(await applyAckInTx(tx, ack, now));
+    results.push(await applyAckInTx(tx, ack, now, generateReplicaId));
   }
   return results;
 }

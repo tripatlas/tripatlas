@@ -113,6 +113,7 @@ export interface BoundCommandRunInput {
 export interface BoundCommandRunnerOptions {
   now?: () => string;
   owner?: string;
+  generateReplicaId?: () => string;
 }
 
 export interface BoundCommandRunner extends LocalSyncReadModelPort {
@@ -318,14 +319,14 @@ export function createSqliteBoundCommandRunner(
 
   async function applyAck(ack: SyncAck): Promise<SyncAckResult> {
     const now = clock();
-    return driver.transaction((tx) => applyAckInTx(tx, ack, now));
+    return driver.transaction((tx) => applyAckInTx(tx, ack, now, options.generateReplicaId));
   }
 
   async function applyAcks(acks: readonly SyncAck[]): Promise<SyncAckResult[]> {
     if (acks.length === 0) return [];
     const now = clock();
     // 单事务批量：任一条抛错整批回滚。
-    return driver.transaction((tx) => applyAcksInTx(tx, acks, now));
+    return driver.transaction((tx) => applyAcksInTx(tx, acks, now, options.generateReplicaId));
   }
 
   async function readModel(): Promise<LocalSyncReadModel> {

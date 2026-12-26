@@ -50,7 +50,7 @@ const NOW = '2026-06-01T00:00:00.000Z';
 
 type Row = Record<string, unknown>;
 
-async function setup() {
+async function setup(options: { generateReplicaId?: () => string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-bound-'));
   tempDirs.push(dir);
   const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
@@ -104,7 +104,10 @@ async function setup() {
     );
   };
   await bind();
-  const runner = createSqliteBoundCommandRunner(driver, { now: () => NOW });
+  const runner = createSqliteBoundCommandRunner(driver, {
+    now: () => NOW,
+    ...(options.generateReplicaId ? { generateReplicaId: options.generateReplicaId } : {}),
+  });
   return { driver, store, app, plan, runner, bind };
 }
 
@@ -356,6 +359,46 @@ describe('bound command runner', () => {
     expect(await countOutbox(driver, "WHERE op_id = 'op-remote-c-1' AND state = 'pending'")).toBe(1);
     const retryReceipt = await driver.query<Row>('SELECT * FROM sync_ack_receipts WHERE op_id = ?', [independent.opId]);
     expect(retryReceipt).toHaveLength(0);
+  });
+
+  it('轮换被隔离操作的副本标识并从新副本序号继续本地写入', async () => {
+    const { driver, runner, plan } = await setup({ generateReplicaId: () => 'replica-rotated-b' });
+    const rejectedOp = await runner.run({ planId: plan.id, actorMemberId: 'mem-owner' }, async (ctx) =>
+      ctx.author([{ register: 'plan/title', value: '将被永久拒绝' }]),
+    );
+    expect(rejectedOp.replicaId).toBe(REPLICA_ID);
+
+    const rejected = await runner.applyAck({
+      opId: rejectedOp.opId,
+      status: 'rejected_permanent',
+      code: 'INVALID_REGISTER_VALUE',
+      receivedAt: NOW,
+    });
+    expect(rejected.outcome).toBe('quarantined');
+
+    const bindings = await driver.query<Row>('SELECT replica_id FROM sync_binding WHERE id = 1');
+    expect(bindings[0]?.['replica_id']).toBe('replica-rotated-b');
+    const freshReplica = await driver.query<Row>('SELECT last_seq FROM sync_replica WHERE replica_id = ?', [
+      'replica-rotated-b',
+    ]);
+    expect(freshReplica).toHaveLength(1);
+    expect(Number(freshReplica[0]?.['last_seq'])).toBe(0);
+
+    const next = await runner.run({ planId: plan.id, actorMemberId: 'mem-owner' }, async (ctx) =>
+      ctx.author([{ register: 'plan/title', value: '隔离后继续写' }]),
+    );
+    expect(next.replicaId).toBe('replica-rotated-b');
+    expect(next.replicaSeq).toBe(1);
+    const outbox = await driver.query<Row>('SELECT replica_id, replica_seq, state FROM sync_outbox WHERE op_id = ?', [
+      next.opId,
+    ]);
+    expect(outbox[0]).toMatchObject({ replica_id: 'replica-rotated-b', replica_seq: 1, state: 'pending' });
+    const seqRow = await driver.query<Row>('SELECT last_seq FROM sync_replica WHERE replica_id = ?', [
+      'replica-rotated-b',
+    ]);
+    expect(Number(seqRow[0]?.['last_seq'])).toBe(1);
+    const titles = await driver.query<Row>('SELECT title FROM plans WHERE id = ?', [plan.id]);
+    expect(titles[0]?.['title']).toBe('隔离后继续写');
   });
 
   it('keeps orphaned/invalid acks idempotent and reports status transitions including read-only and quarantined', async () => {
