@@ -268,6 +268,18 @@ async function loadSharedOverlay(
   return { overlay, pendingOps };
 }
 
+/** 读取单个共享计划副本的完整投影（基线 + 本地待发操作覆盖层）。 */
+export async function readSharedPlanProjection(
+  executor: SqliteExecutor,
+  planId: string,
+): Promise<PlanProjection | null> {
+  const copy = await readSharedCopy(executor, planId);
+  if (!copy) return null;
+  const baseline = restoreSharedState(copy);
+  const { overlay } = await loadSharedOverlay(executor, copy, baseline);
+  return projectPlan(overlay, planId);
+}
+
 export async function refreshSharedConflicts(
   tx: SqliteExecutor,
   planId: string,

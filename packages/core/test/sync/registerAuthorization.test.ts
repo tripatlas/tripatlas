@@ -86,6 +86,92 @@ describe('register authorization pure rules', () => {
     expect(canResolveRegisterAsRole({ role: 'admin', actorMemberId, register: 'plan/lifecycle' })).toMatchObject({ allowed: false, reason: 'capability_denied' });
   });
 
+  it('covers lifecycle and attachment conflicts using the full expense revision projection', () => {
+    const actorMemberId = 'm-participant';
+    const ownExpense = { payerId: actorMemberId, attachmentIds: ['a1'] };
+    const otherExpense = { payerId: 'm-other', attachmentIds: ['a1', 'a2'] };
+
+    const resolvedOther = projection({
+      'expense/e1/revision': { status: 'resolved', value: otherExpense },
+    });
+    expect(
+      canResolveRegisterAsRole({ role: 'participant', actorMemberId, register: 'expense/e1/lifecycle', projection: resolvedOther }),
+    ).toMatchObject({ allowed: false, reason: 'expense_not_own', capability: 'expense:delete' });
+    expect(
+      canResolveRegisterAsRole({ role: 'participant', actorMemberId, register: 'attachment/a1/meta', projection: resolvedOther }),
+    ).toMatchObject({ allowed: false, reason: 'expense_not_own', capability: 'expense:update' });
+    expect(
+      canResolveRegisterAsRole({ role: 'owner', actorMemberId, register: 'expense/e1/lifecycle', projection: resolvedOther }),
+    ).toMatchObject({ allowed: true });
+
+    const resolvedOwn = projection({
+      'expense/e1/revision': { status: 'resolved', value: ownExpense },
+    });
+    expect(
+      canResolveRegisterAsRole({ role: 'participant', actorMemberId, register: 'expense/e1/lifecycle', projection: resolvedOwn }),
+    ).toMatchObject({ allowed: true });
+    expect(
+      canResolveRegisterAsRole({ role: 'participant', actorMemberId, register: 'attachment/a1/meta', projection: resolvedOwn }),
+    ).toMatchObject({ allowed: true });
+
+    const conflictAllOther = projection({
+      'expense/e1/revision': {
+        status: 'conflict',
+        candidates: [
+          { value: { payerId: 'm-other', attachmentIds: ['a1'] } },
+          { value: { payerId: 'm-admin', attachmentIds: ['a1'] } },
+        ],
+      },
+    });
+    expect(
+      canResolveRegisterAsRole({ role: 'participant', actorMemberId, register: 'expense/e1/lifecycle', projection: conflictAllOther }),
+    ).toMatchObject({ allowed: false, reason: 'expense_not_own' });
+    expect(
+      canResolveRegisterAsRole({ role: 'participant', actorMemberId, register: 'attachment/a1/meta', projection: conflictAllOther }),
+    ).toMatchObject({ allowed: false, reason: 'expense_not_own' });
+
+    const conflictMixed = projection({
+      'expense/e1/revision': {
+        status: 'conflict',
+        candidates: [
+          { value: { payerId: 'm-other', attachmentIds: ['a1'] } },
+          { value: { payerId: actorMemberId, attachmentIds: ['a1'] } },
+        ],
+      },
+    });
+    expect(
+      canResolveRegisterAsRole({ role: 'participant', actorMemberId, register: 'expense/e1/lifecycle', projection: conflictMixed }),
+    ).toMatchObject({ allowed: true });
+    // 附件同时可能属于他人付款的候选时保守拒绝，避免参与者改写他人账单的附件。
+    expect(
+      canResolveRegisterAsRole({ role: 'participant', actorMemberId, register: 'attachment/a1/meta', projection: conflictMixed }),
+    ).toMatchObject({ allowed: false, reason: 'expense_not_own' });
+
+    const conflictOwn = projection({
+      'expense/e1/revision': {
+        status: 'conflict',
+        candidates: [
+          { value: { payerId: actorMemberId, attachmentIds: ['a1'] } },
+          { value: { payerId: actorMemberId, attachmentIds: ['a1'] } },
+        ],
+      },
+    });
+    expect(
+      canResolveRegisterAsRole({ role: 'participant', actorMemberId, register: 'attachment/a1/meta', projection: conflictOwn }),
+    ).toMatchObject({ allowed: true });
+
+    // 冲突解决写入值同样受参与者归属约束；附件写入本身不携带账单信息，依赖投影中的付款人。
+    expect(
+      authorizeRegisterWriteForRole({
+        role: 'participant',
+        actorMemberId,
+        register: 'attachment/a1/meta',
+        value: { fileName: 'a.jpg' },
+        projection: resolvedOther,
+      }),
+    ).toMatchObject({ allowed: false, reason: 'expense_not_own' });
+  });
+
   it('produces readable reasons for unresolvable conflicts', () => {
     expect(unresolvableReasonText('expense_not_own')).toContain('付款');
     expect(unresolvableReasonText('capability_denied')).toContain('无权');

@@ -163,6 +163,7 @@ export {
   purgeSharedCopy,
   purgeSharedCopyInTx,
   readSharedCopy,
+  readSharedPlanProjection,
   readSharedSyncSummary,
   refreshSharedConflicts,
   resolveSharedConflict,

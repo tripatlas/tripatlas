@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { sha256Hex } from '@tripatlas/core/contract';
 import type { SyncChangeEvent, SyncPort } from '@tripatlas/core';
-import { SYNC_MERGE_RULES_VERSION, SYNC_PROTOCOL_VERSION, authorOp, createMergeState, exportSnapshot } from '@tripatlas/sync';
+import { SYNC_MERGE_RULES_VERSION, SYNC_PROTOCOL_VERSION, applyOp, authorOp, createMergeState, exportSnapshot, type SyncOp } from '@tripatlas/sync';
 
 import {
   createDefaultBoundCommands,
@@ -866,6 +866,10 @@ describe('操作者成员、真实 blob、清空复用与设备契约', () => {
     const h = await createHarness();
     await h.seed('plan-a');
     await h.bindBound('plan-a');
+    // 操作者成员须存在于本地成员表；旧夹具只留有未映射的 m-owner。
+    await h.driver.execute(
+      "UPDATE plan_members SET member_id = 'm1', role = 'owner' WHERE plan_id = 'plan-a' AND member_id = 'm-owner'",
+    );
     await h.driver.execute(
       "INSERT INTO sync_member_links (plan_id, member_id, account_id) VALUES ('plan-a','m1','acct-1')",
     );
@@ -896,6 +900,140 @@ describe('操作者成员、真实 blob、清空复用与设备契约', () => {
     const rows = await h.driver.query<Row>('SELECT envelope_json FROM sync_outbox WHERE op_id = ?', [result.opId]);
     const envelope = JSON.parse(String(rows[0]?.['envelope_json'])) as { actorMemberId?: string };
     expect(envelope.actorMemberId).toBe('m1');
+  });
+
+  it('listConflicts 与 resolveConflict 使用完整投影校验 lifecycle/附件冲突权限', async () => {
+    const h = await createHarness();
+    await h.seed('plan-auth');
+    await h.bindBound('plan-auth');
+    await h.driver.execute(
+      `INSERT INTO plan_members (plan_id, member_id, role, display_name, joined_at, seq, status)
+       VALUES ('plan-auth', 'm-part', 'participant', '参与者', ?, 2, 'active')`,
+      [NOW],
+    );
+    await h.driver.execute(
+      "INSERT INTO sync_member_links (plan_id, member_id, account_id) VALUES ('plan-auth','m-part','acct-1')",
+    );
+
+    const baseState = createMergeState({ libraryId: 'lib-1' });
+    const baseOp = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: 'lib-1',
+      planId: 'plan-auth',
+      replicaId: 'base-replica',
+      replicaSeq: 1,
+      actorMemberId: 'm-owner',
+      writes: [
+        { register: 'plan/title', value: '权限测试' },
+        {
+          register: 'expense/e1/revision',
+          value: {
+            occurredOn: '2026-05-01',
+            phaseId: null,
+            phaseAuto: true,
+            category: '餐饮',
+            paymentMethod: '微信',
+            payerId: 'm-other',
+            amountCents: 1000,
+            amountCnyCents: 1000,
+            currency: 'CNY',
+            fxRate: null,
+            unitBasis: 'per_group',
+            unitPriceCents: null,
+            quantity: null,
+            splitMode: 'equal',
+            participants: ['m-other'],
+            shares: { 'm-other': 1000 },
+            note: null,
+            attachmentIds: ['att-1'],
+            relatedExpenseId: null,
+            budgetItemId: null,
+            nodeKey: null,
+            createdAt: NOW,
+          },
+        },
+      ],
+      knowledge: baseState.knowledge,
+      maxLamport: baseState.maxLamport,
+    });
+    expect(applyOp(baseState, baseOp).status).toBe('applied');
+    await h.driver.execute(
+      'INSERT INTO sync_merge_state (id, library_id, state_json, updated_at) VALUES (1, ?, ?, ?)',
+      ['lib-1', JSON.stringify(baseState), NOW],
+    );
+
+    const makePending = (replicaId: string, register: string, value: unknown): SyncOp =>
+      authorOp({
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        libraryId: 'lib-1',
+        planId: 'plan-auth',
+        replicaId,
+        replicaSeq: 1,
+        actorMemberId: 'm-other',
+        writes: [{ register, value }],
+        knowledge: baseState.knowledge,
+        maxLamport: baseState.maxLamport,
+      });
+    const pending = [
+      makePending('life-a', 'expense/e1/lifecycle', { deleted: false, deletedAt: null }),
+      makePending('life-b', 'expense/e1/lifecycle', { deleted: true, deletedAt: NOW }),
+      makePending('att-a', 'attachment/att-1/meta', {
+        fileName: 'a.txt', mimeType: 'text/plain', byteSize: 3, sha256: sha256Hex('abc'), createdAt: NOW,
+      }),
+      makePending('att-b', 'attachment/att-1/meta', {
+        fileName: 'b.txt', mimeType: 'text/plain', byteSize: 3, sha256: sha256Hex('abc'), createdAt: NOW,
+      }),
+    ];
+    for (const op of pending) {
+      await h.driver.execute(
+        `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport, envelope_json, state, depends_on_json, quarantine_code, created_at)
+         VALUES (?, 'lib-1', 'plan-auth', ?, ?, ?, ?, 'pending', NULL, NULL, ?)`,
+        [op.opId, op.replicaId, op.replicaSeq, op.lamport, JSON.stringify(op), NOW],
+      );
+    }
+
+    const conflicts = await h.port.listConflicts();
+    const lifecycle = conflicts.find((item) => item.register === 'expense/e1/lifecycle');
+    const attachment = conflicts.find((item) => item.register === 'attachment/att-1/meta');
+    expect(lifecycle).toBeDefined();
+    expect(attachment).toBeDefined();
+    expect(lifecycle).toMatchObject({ canResolve: false });
+    expect(lifecycle?.resolutionHint).toContain('其他成员付款');
+    expect(attachment).toMatchObject({ canResolve: false });
+    expect(attachment?.resolutionHint).toContain('其他成员付款');
+
+    for (const conflict of [lifecycle!, attachment!]) {
+      await expect(
+        h.port.resolveConflict({
+          planId: 'plan-auth',
+          register: conflict.register,
+          conflictId: conflict.conflictId,
+          resolvedCandidateIds: conflict.candidates.map((candidate) => candidate.opId),
+          chosen: { candidateId: conflict.candidates[0]!.opId },
+        }),
+      ).rejects.toMatchObject({
+        code: 'CONFLICT_NOT_RESOLVABLE',
+        details: { planId: 'plan-auth', reason: 'expense_not_own' },
+      });
+    }
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(4);
+
+    await h.driver.execute(
+      "UPDATE plan_members SET role = 'owner' WHERE plan_id = 'plan-auth' AND member_id = 'm-part'",
+    );
+    const afterPromote = await h.port.listConflicts();
+    expect(afterPromote.every((item) => item.canResolve)).toBe(true);
+    const resolved = await h.port.resolveConflict({
+      planId: 'plan-auth',
+      register: lifecycle!.register,
+      conflictId: lifecycle!.conflictId,
+      resolvedCandidateIds: lifecycle!.candidates.map((candidate) => candidate.opId),
+      chosen: { candidateId: lifecycle!.candidates[0]!.opId },
+    });
+    expect(resolved.opId).toBeTruthy();
+    expect(resolved.planId).toBe('plan-auth');
   });
 
   it('confirmBind 上传真实字节，请求体字节与 sha256 与本地附件一致', async () => {

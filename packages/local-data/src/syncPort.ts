@@ -29,6 +29,7 @@ import { sha256Bytes } from '@tripatlas/core/contract';
 import {
   buildSyncBindConfirmationCopy,
   buildSyncConflictViews,
+  authorizeRegisterWriteForRole,
   canResolveRegisterAsRole,
   describeSyncError,
   resolveSyncFailureCopy,
@@ -39,14 +40,26 @@ import {
   type SyncFailureCode,
 } from '@tripatlas/core/sync';
 import {
+  applyOp,
   compareClientVersions,
+  createMergeState,
+  projectPlan,
   SYNC_PROTOCOL_VERSION,
   SYNC_MERGE_RULES_VERSION,
+  type MergeState,
+  type PlanProjection,
 } from '@tripatlas/sync';
 
 import type { SqliteDriver } from './driver.js';
 import { createSqliteBoundCommandRunner } from './boundCommands.js';
 import type { BoundCommandRunner } from './boundCommands.js';
+import {
+  assertBoundBinding,
+  listOutbox,
+  loadBaselineState,
+  parseOutboxEnvelope,
+  readBinding,
+} from './boundSyncState.js';
 import type { MaintenanceCoordinator } from './maintenance.js';
 import { collectAttachmentGarbage } from './attachmentGc.js';
 import type { SyncCoordinator, SyncPassResult } from './syncCoordinator.js';
@@ -57,6 +70,7 @@ import {
   hasSharedCopies,
   listSharedCopies,
   readSharedCopy,
+  readSharedPlanProjection,
   readSharedSyncSummary,
   resolveSharedConflict,
   runSharedSyncPass,
@@ -119,7 +133,8 @@ export type SyncPortErrorCode =
   | 'BLOB_BYTES_MISSING'
   | 'BLOB_INTEGRITY_MISMATCH'
   | 'ACCOUNT_SWITCH_BLOCKED'
-  | 'ACCOUNT_BOUND_IN_OTHER_SPACE';
+  | 'ACCOUNT_BOUND_IN_OTHER_SPACE'
+  | 'CONFLICT_NOT_RESOLVABLE';
 
 export class SyncPortError extends Error {
   constructor(
@@ -266,6 +281,71 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       });
     }
     return memberId;
+  }
+
+  type ConflictActorRole = 'owner' | 'admin' | 'participant';
+
+  /** 解析计划冲突的操作者成员与角色：共享副本优先使用服务端下发的成员身份。 */
+  async function resolvePlanActor(
+    planId: string,
+  ): Promise<{ role: ConflictActorRole | null; memberId: string }> {
+    const sharedCopy = await readSharedCopy(driver, planId);
+    if (sharedCopy) {
+      const role: ConflictActorRole | null =
+        sharedCopy.role === 'owner' || sharedCopy.role === 'admin' || sharedCopy.role === 'participant'
+          ? sharedCopy.role
+          : null;
+      return { role, memberId: sharedCopy.member_id };
+    }
+    const binding = operatorBinding ? await operatorBinding() : null;
+    const mapped = binding?.sharedMemberIdByPlan?.[planId] ?? binding?.memberIdByPlan?.[planId] ?? '';
+    let members: Array<{ id: string; userId?: string; role: string; status?: string }> = [];
+    try {
+      members = await store.members.listByPlan(planId);
+    } catch {
+      members = [];
+    }
+    let member = mapped ? members.find((item) => item.id === mapped && item.status === 'active') : undefined;
+    if (!member && (!binding || binding.state === 'unbound')) {
+      member = members.find((item) => item.userId === 'local-owner' && item.status === 'active');
+    }
+    const role: ConflictActorRole | null =
+      member?.role === 'owner' || member?.role === 'admin' || member?.role === 'participant'
+        ? member.role
+        : null;
+    return { role, memberId: member?.id ?? mapped };
+  }
+
+  /** 读取计划完整合并投影（共享副本或已绑定自有库的基线 + 待发覆盖层）。 */
+  async function loadPlanProjection(planId: string): Promise<PlanProjection | null> {
+    const shared = await readSharedPlanProjection(driver, planId);
+    if (shared) return shared;
+    const rawBinding = await readBinding(driver);
+    if (!rawBinding || rawBinding.state !== 'bound') return null;
+    let binding: ReturnType<typeof assertBoundBinding>;
+    try {
+      binding = assertBoundBinding(rawBinding);
+    } catch {
+      return null;
+    }
+    let baseline: MergeState;
+    try {
+      baseline = await loadBaselineState(driver, binding.library_id);
+    } catch {
+      baseline = createMergeState({ libraryId: binding.library_id });
+    }
+    const overlay = JSON.parse(JSON.stringify(baseline)) as MergeState;
+    for (const row of await listOutbox(driver)) {
+      if (row.state !== 'pending') continue;
+      try {
+        const op = parseOutboxEnvelope(row);
+        if (op.libraryId !== binding.library_id) continue;
+        applyOp(overlay, op);
+      } catch {
+        // 损坏或无法应用的待发操作不参与投影，与本地同步读模型保持一致。
+      }
+    }
+    return projectPlan(overlay, planId);
   }
 
   /** 规范化 sha256（去掉 `sha256:` 前缀并小写）用于比对与请求头。 */
@@ -1726,51 +1806,30 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
 
     async listConflicts(): Promise<SyncConflictView[]> {
       const model = await readModel();
-      const binding = operatorBinding ? await operatorBinding() : null;
-      const roleByPlan = new Map<string, { role: 'owner' | 'admin' | 'participant' | null; memberId: string }>();
-      async function actorForPlan(planId: string): Promise<{ role: 'owner' | 'admin' | 'participant' | null; memberId: string }> {
-        const cached = roleByPlan.get(planId);
+      const actorByPlan = new Map<string, { role: ConflictActorRole | null; memberId: string }>();
+      const projectionByPlan = new Map<string, PlanProjection | null>();
+      const actorForPlan = async (planId: string) => {
+        const cached = actorByPlan.get(planId);
         if (cached) return cached;
-        const mapped = binding?.sharedMemberIdByPlan?.[planId] ?? binding?.memberIdByPlan?.[planId] ?? '';
-        let members: Array<{ id: string; userId?: string; role: string; status?: string }> = [];
-        try {
-          members = await store.members.listByPlan(planId);
-        } catch {
-          members = [];
+        const actor = await resolvePlanActor(planId);
+        actorByPlan.set(planId, actor);
+        return actor;
+      };
+      const projectionForPlan = async (planId: string): Promise<PlanProjection | null> => {
+        if (!projectionByPlan.has(planId)) {
+          projectionByPlan.set(planId, await loadPlanProjection(planId));
         }
-        let member = mapped ? members.find((item) => item.id === mapped && item.status === 'active') : undefined;
-        if (!member && (!binding || binding.state === 'unbound')) {
-          member = members.find((item) => item.userId === 'local-owner' && item.status === 'active');
-        }
-        const role =
-          member?.role === 'owner' || member?.role === 'admin' || member?.role === 'participant'
-            ? member.role
-            : null;
-        const result: { role: 'owner' | 'admin' | 'participant' | null; memberId: string } = {
-          role,
-          memberId: member?.id ?? mapped,
-        };
-        roleByPlan.set(planId, result);
-        return result;
-      }
+        return projectionByPlan.get(planId) ?? null;
+      };
       const inputs: SyncConflictInput[] = [];
       for (const conflict of model.conflicts) {
         const actor = await actorForPlan(conflict.planId);
-        const registers: Record<string, { status: string; candidates: Array<{ value: unknown }> }> = {};
-        if (conflict.register.startsWith('expense/')) {
-          const revisionRegister = conflict.register.endsWith('/revision')
-            ? conflict.register
-            : conflict.register.replace(/\/lifecycle$/, '/revision');
-          registers[revisionRegister] = {
-            status: 'conflict',
-            candidates: conflict.candidates.map((candidate) => ({ value: candidate.value })),
-          };
-        }
+        const projection = await projectionForPlan(conflict.planId);
         const auth = canResolveRegisterAsRole({
           role: actor.role,
           actorMemberId: actor.memberId,
           register: conflict.register,
-          projection: { registers },
+          projection: projection ?? undefined,
         });
         inputs.push({
           conflictId: conflict.conflictId,
@@ -1805,6 +1864,43 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         });
       }
       const actorMemberId = await resolveActorMemberId(input.planId);
+      const actor = await resolvePlanActor(input.planId);
+      const projection = await loadPlanProjection(input.planId);
+      let chosenValue: unknown;
+      if ('candidateId' in input.chosen) {
+        const candidateId = input.chosen.candidateId;
+        const candidate = conflict.candidates.find((item) => item.opId === candidateId);
+        if (!candidate) {
+          throw new SyncPortError('INVALID_STATE', '冲突候选不存在或已失效', {
+            conflictId: input.conflictId,
+            candidateId,
+            planId: input.planId,
+            register: input.register,
+          });
+        }
+        chosenValue = candidate.value;
+      } else {
+        chosenValue = input.chosen.value;
+      }
+      const authorization = authorizeRegisterWriteForRole({
+        role: actor.role,
+        actorMemberId,
+        register: input.register,
+        value: chosenValue,
+        projection: projection ?? undefined,
+      });
+      if (!authorization.allowed) {
+        throw new SyncPortError(
+          'CONFLICT_NOT_RESOLVABLE',
+          `无法解决此冲突：${unresolvableReasonText(authorization.reason)}`,
+          {
+            conflictId: input.conflictId,
+            planId: input.planId,
+            register: input.register,
+            reason: authorization.reason ?? 'capability_denied',
+          },
+        );
+      }
       const chosen =
         'candidateId' in input.chosen ? { chosenCandidateId: input.chosen.candidateId } : { chosenValue: input.chosen.value };
       const sharedCopy = await readSharedCopy(driver, input.planId);

@@ -8,7 +8,6 @@
 
 ### 同步与本地数据
 
-- [ ] `[P2]` 冲突 `resolvable` 基于完整 `projectPlan` 投影判定，`resolveConflict` 本地先做授权校验，覆盖 lifecycle/附件冲突：`packages/local-data/src/syncPort.ts`、`sharedSync.ts`、`packages/core/src/sync/registerAuthorization.ts`。
 - [ ] `[P2]` 快照水合后 Lamport 单调性校验修复（纳入 `maxLamport` 或按未知历史处理）：`packages/sync/src/merge.ts`、`packages/local-data/src/snapshotBootstrap.ts`。
 - [ ] `[P2]` 快照摘要/候选 `valueHash` 校验落地，否则移除不可达的 `SNAPSHOT_HASH_MISMATCH` 错误码与分支：`apps/server`、`packages/local-data/src/snapshotBootstrap.ts`、`packages/sync/src/syncErrors.ts`。
 - [ ] `[P2]` 维护闸门修复 TOCTOU、独占回调重入死锁与多实例不互斥：`packages/local-data/src/maintenance.ts`，补并发测试。

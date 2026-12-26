@@ -965,7 +965,7 @@ describe('SyncPort 共享计划集成', () => {
     const plan = seedPlanState('plan-s', 'lib-s', '共享集成');
     const transport = new FakeSyncServerTransport();
     const plansPayload = [
-      { plan_id: 'plan-s', library_id: 'lib-s', epoch: 1, library_seq: 10, role: 'participant', member_id: 'part-plan-s' },
+      { plan_id: 'plan-s', library_id: 'lib-s', epoch: 1, library_seq: 10, role: 'owner', member_id: 'part-plan-s' },
     ];
     transport.onGet('/api/sync/v1/shared/plans', () => ({ status: 200, json: { plans: plansPayload } }));
     transport.onGet('/api/sync/v1/shared/plans/plan-s/snapshot', () =>

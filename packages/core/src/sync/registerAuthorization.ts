@@ -119,30 +119,34 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function findAttachmentOwner(
+function findAttachmentOwners(
   projection: RegisterAuthorizationProjection | undefined,
   writes: ReadonlyArray<{ register: string; value: unknown }>,
   attachmentId: string,
-): { payerId?: unknown } | null {
+): string[] {
   const registers = projection?.registers ?? {};
+  const owners = new Set<string>();
+  const collect = (candidateValue: unknown): void => {
+    const value = asRecord(candidateValue);
+    if (!Array.isArray(value?.['attachmentIds']) || !value['attachmentIds'].includes(attachmentId)) return;
+    const payerId = value['payerId'];
+    owners.add(typeof payerId === 'string' ? payerId : '');
+  };
   for (const [register, projected] of Object.entries(registers)) {
-    if (projected?.status !== 'resolved') continue;
     const match = /^expense\/([^/]+)\/revision$/.exec(register);
-    if (!match) continue;
-    const value = asRecord(projected.value);
-    if (Array.isArray(value?.['attachmentIds']) && value['attachmentIds'].includes(attachmentId)) {
-      return { payerId: value['payerId'] };
+    if (!match || !projected) continue;
+    if (projected.status === 'resolved') {
+      collect(projected.value);
+    } else if (projected.status === 'conflict' && Array.isArray(projected.candidates)) {
+      for (const candidate of projected.candidates) collect(candidate?.value);
     }
   }
   for (const write of writes) {
     const descriptor = parseCoreRegisterPath(write.register);
     if (descriptor?.kind !== 'expense' || descriptor.field !== 'revision') continue;
-    const value = asRecord(write.value);
-    if (Array.isArray(value?.['attachmentIds']) && value['attachmentIds'].includes(attachmentId)) {
-      return { payerId: value['payerId'] };
-    }
+    collect(write.value);
   }
-  return null;
+  return [...owners];
 }
 
 function capabilityFor(kind: RegisterAuthorizationKind, field: string): Capability {
@@ -213,8 +217,8 @@ export function authorizeRegisterWriteForRole(input: RegisterAuthorizationInput)
       return { allowed: false, reason: 'capability_denied', capability: 'expense:update', role };
     }
     if (role === 'participant') {
-      const owner = findAttachmentOwner(input.projection, input.writes ?? [], descriptor.entityId!);
-      if (owner && owner.payerId !== input.actorMemberId) {
+      const owners = findAttachmentOwners(input.projection, input.writes ?? [], descriptor.entityId!);
+      if (owners.some((payerId) => payerId !== input.actorMemberId)) {
         return { allowed: false, reason: 'expense_not_own', capability: 'expense:update', role };
       }
     }
