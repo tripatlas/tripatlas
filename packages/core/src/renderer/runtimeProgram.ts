@@ -64,7 +64,7 @@ import {
   timeOfText,
   transitRef,
 } from '../live/index.js';
-import { escapeHtml, formatYuan } from './format.js';
+import { escapeHtml, formatYuan, sanitizeHttpUrl } from './format.js';
 import { RUNTIME_CTX_PLACEHOLDER } from './runtimeCtx.js';
 import {
   actualSumForCategory,
@@ -146,6 +146,7 @@ const INLINE_RENDERERS = [
 /** 需要内联的引擎函数（来自 money / budget —— 口径只有这一份实现）。 */
 const INLINE_ENGINE = [
   escapeHtml,
+  sanitizeHttpUrl,
   formatYuan,
   formatCents,
   // 入参与**运算中间结果**的安全整数护栏是同一个函数（assertIntegerAmount），

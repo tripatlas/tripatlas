@@ -9,6 +9,7 @@
  */
 
 import { formatYuan } from '../money/index.js';
+import { sanitizeHttpUrl } from '../format/index.js';
 
 /**
  * HTML 转义。
@@ -24,4 +25,4 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export { formatYuan };
+export { formatYuan, sanitizeHttpUrl };

@@ -24,6 +24,7 @@ import {
 } from '../../constants/enums.js';
 import { ISSUE_CODES, locate, makeIssue } from './issues.js';
 import type { ContentDimension, ViewIssue } from './types.js';
+import { sanitizeHttpUrl } from '../../format/index.js';
 
 /** 校验选项。 */
 export interface ValidateOptions {
@@ -164,6 +165,26 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
         }),
       );
     }
+  }
+  for (const [key, info] of Object.entries(data.place_infos ?? {})) {
+    if (!info?.guide_url) continue;
+    if (sanitizeHttpUrl(info.guide_url) !== undefined) continue;
+    const place = (data.places ?? []).find((item) => item.key === key);
+    const name = place?.name ?? key;
+    issues.push(
+      makeIssue({
+        code: ISSUE_CODES.STRUCT_INVALID_GUIDE_URL,
+        severity: 'warn',
+        category: 'structure',
+        message: `地点「${name}」的攻略链接不是 http/https 地址，将被丢弃`,
+        location: locate(`/trip/place_infos/${key}/guide_url`, `地点详情 · ${name} · 攻略链接`, {
+          place_key: key,
+          entity: 'place',
+        }),
+        impact: '该链接不会出现在行程页、分享页与地图看板中',
+        autoFix: { actionId: 'ignore_reference', label: '丢弃该链接' },
+      }),
+    );
   }
   for (const [key, rating] of Object.entries(data.ratings ?? {})) {
     if (rating.verdict !== undefined && !isVerdict(rating.verdict)) {

@@ -67,7 +67,6 @@
 
 ### 渲染器、分享与导出
 
-- [ ] `[P0]` `guide_url` 在行程校验、公开 DTO、核心渲染器、运行时与 Web/移动端地点卡片统一只允许 `http:`/`https:`，非法 scheme 丢弃；补 `javascript:` 被剔除与渲染测试：`packages/core/src/trip/validate.ts`、`validation/validate.ts`、`renderer/content.ts`、`runtimeProgram.ts`、`apps/server/src/modules/share/publicDto.ts`、`packages/ui/src/online/components/MapView.tsx`。
 - [ ] `[P2]` 样式令牌值做 CSS 白名单/转义与长度限制，防止闭合 `<style>` 注入：`packages/core/src/styles/tokens.ts`、`renderer/index.ts`、`skeleton.ts`。
 
 ### 移动端与原生

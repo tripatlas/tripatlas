@@ -22,7 +22,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { CSSProperties } from 'react';
 import type { MapPayload } from '@tripatlas/core/renderer';
 import type { PlaceCard, PopupPosition } from '@tripatlas/core/renderer';
-import { positionMapPopup } from '@tripatlas/core/renderer';
+import { positionMapPopup, sanitizeHttpUrl } from '@tripatlas/core/renderer';
 import {
   getMapAdapter,
   isMapConfigured,
@@ -380,6 +380,9 @@ export function MapView({
       ? positionMapPopup(anchor, rootSize, popupSize)
       : null;
 
+  /** 看板链接只允许 http/https：即便上游传入非法 scheme，这里也不生成可点击链接。 */
+  const safeLinkHref = placeCard?.link ? sanitizeHttpUrl(placeCard.link.href) : undefined;
+
   /** 地图点击看板：文案由共享渲染器 buildPlaceCard 产出，这里只摆纯文本节点。 */
   const infoCard = spotKey && placeCard?.title ? (
     <div
@@ -413,9 +416,9 @@ export function MapView({
           {line}
         </div>
       ))}
-      {placeCard.link ? (
+      {placeCard.link && safeLinkHref ? (
         <div className="ta-map-popup__row">
-          <a href={placeCard.link.href} target="_blank" rel="noreferrer">
+          <a href={safeLinkHref} target="_blank" rel="noreferrer">
             {placeCard.link.label}
           </a>
         </div>

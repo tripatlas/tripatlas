@@ -22,7 +22,7 @@
  */
 
 import type { CostCategory, Place, Segment, SegmentMode, TripData } from '../types/index.js';
-import { escapeHtml, formatYuan } from './format.js';
+import { escapeHtml, formatYuan, sanitizeHttpUrl } from './format.js';
 // 金额展示口径只有 money 一份实现（`¥1,234` / `¥1,234.50`）。
 import { avgOf, formatCents } from '../money/index.js';
 // 这三个函数在渲染器运行时脚本里以"自由变量"形式被内联（同一份实现），此处显式导入。
@@ -328,8 +328,9 @@ export function renderLiveNode(
     const meta = metaParts.length > 0 ? `<div class="meta2">${metaParts.join('')}</div>` : '';
     const notes = placeNotes(data, placeKey);
     const info = data.place_infos[placeKey];
-    const guide = info?.guide_url
-      ? `<li><a class="livedetail-link" href="${escapeHtml(info.guide_url)}" target="_blank" rel="noopener noreferrer">详细攻略 ↗</a></li>`
+    const guideUrl = sanitizeHttpUrl(info?.guide_url);
+    const guide = guideUrl
+      ? `<li><a class="livedetail-link" href="${escapeHtml(guideUrl)}" target="_blank" rel="noopener noreferrer">详细攻略 ↗</a></li>`
       : '';
     // 看点与贴士分开呈现：无前缀说明是看点，带出行/实用前缀的归入贴士；攻略链接随贴士展示。
     const highlightLines: string[] = [];
@@ -494,6 +495,7 @@ export function buildPlaceCard(data: TripData, key: string): PlaceCard {
   const place = data.places.find((item) => item.key === key);
   if (!place) return { title: '', lines: [] };
   const info = data.place_infos[key];
+  const guideUrl = sanitizeHttpUrl(info?.guide_url);
   const rating = data.ratings[key];
   const lines: string[] = [];
   const ratingParts: string[] = [];
@@ -506,7 +508,7 @@ export function buildPlaceCard(data: TripData, key: string): PlaceCard {
   return {
     title: place.name,
     lines,
-    ...(info?.guide_url ? { link: { label: '详细攻略 ↗', href: info.guide_url } } : {}),
+    ...(guideUrl ? { link: { label: '详细攻略 ↗', href: guideUrl } } : {}),
   };
 }
 

@@ -17,6 +17,7 @@ import {
   type TripPlace,
 } from './types.js';
 import { normalizePlaceCrs } from '../geo/crs.js';
+import { sanitizeHttpUrl } from '../format/index.js';
 
 export interface TripIssue {
   severity: 'blocking' | 'warn';
@@ -347,6 +348,22 @@ export function validateTrip(
         path: `${path}.name`,
         message: `酒店名「${place['name']}」是占位名；只写真实有把握的酒店，否则删除该 hotel 地点、只保留片区 night.area`,
       });
+    }
+    const rawTips = asRecord(place['tips']);
+    const guideFields: Array<[string, unknown]> = [
+      [`${path}.guide_url`, place['guide_url']],
+      [`${path}.tips.guide_url`, rawTips?.['guide_url']],
+    ];
+    for (const [guidePath, rawGuide] of guideFields) {
+      if (rawGuide === undefined || rawGuide === null || rawGuide === '') continue;
+      if (sanitizeHttpUrl(rawGuide) === undefined) {
+        issues.push({
+          severity: 'warn',
+          code: 'TRIP_PLACE_GUIDE_URL',
+          path: guidePath,
+          message: '攻略链接只允许 http/https 地址，非法链接会被丢弃',
+        });
+      }
     }
   }
 
@@ -751,6 +768,14 @@ export function validateTrip(
 export function normalizePlace(place: TripPlace): TripPlace {
   const rawCoords = (place as unknown as { coords?: unknown }).coords;
   const coords = normalizeTripCoords(rawCoords);
+  const rawTips = asRecord((place as unknown as { tips?: unknown }).tips);
+  let tips = place.tips;
+  if (rawTips && 'guide_url' in rawTips) {
+    const { guide_url: rawGuide, ...rest } = rawTips;
+    const safeGuide = sanitizeHttpUrl(rawGuide);
+    const next = safeGuide ? { ...rest, guide_url: safeGuide } : rest;
+    tips = Object.keys(next).length > 0 ? (next as TripPlace['tips']) : undefined;
+  }
   return {
     name: place.name.trim(),
     type: place.type,
@@ -760,7 +785,7 @@ export function normalizePlace(place: TripPlace): TripPlace {
     ...(place.open_note?.trim() ? { open_note: place.open_note.trim() } : {}),
     ...(place.ticket ? { ticket: place.ticket } : {}),
     ...(place.rating ? { rating: place.rating } : {}),
-    ...(place.tips ? { tips: place.tips } : {}),
+    ...(tips ? { tips } : {}),
   };
 }
 

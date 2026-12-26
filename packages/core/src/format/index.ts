@@ -20,6 +20,31 @@ export { formatCents as money } from '../money/index.js';
 export { formatYuan as yuan } from '../money/index.js';
 
 /**
+ * 归一外部超链接：只接受绝对 `http:` / `https:` 地址，其余一律丢弃。
+ *
+ * 仅靠 HTML 转义挡不住 `javascript:` / `data:` / `vbscript:` 等伪协议，
+ * 因此链接在进入 `href` 前必须经过这里的协议白名单（含相对地址与含控制字符的
+ * 混淆写法一律拒绝）。返回去首尾空白后的原地址，非法输入返回 `undefined`。
+ *
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须自包含：
+ * 正则写成函数内字面量，不得引用模块级标识符。
+ *
+ * @param value 原始链接
+ * @returns 可安全写入 `href` 的 http/https 地址，或 `undefined`
+ */
+export function sanitizeHttpUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  // 浏览器解析 URL 前会剥离制表符/换行等控制字符，`java\nscript:` 这类写法必须先拒绝。
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return undefined;
+  }
+  const trimmed = value.trim();
+  if (!/^https?:\/\/[^/\s?#]+(?:[/?#][^\s]*)?$/i.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+/**
  * 生成一个本地唯一 id。
  *
  * 不依赖 `crypto.randomUUID`（非安全上下文/旧 WebView 上不存在）。
