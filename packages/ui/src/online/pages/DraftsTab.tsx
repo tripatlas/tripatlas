@@ -10,6 +10,8 @@ import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
+import { isTripV1, type Trip } from '@tripatlas/core';
+import { prepareStoredTrip, tripPlanContextFromTrip } from '@tripatlas/core/trip';
 import { DraftPrivacyHint } from '../components/DraftPrivacyHint.js';
 import { Icon, type IconName } from '../components/Icon.js';
 import { formatDateTime } from '../lib/date.js';
@@ -45,6 +47,34 @@ function statusChip(draft: DraftSummary): { label: string; className: string } {
   return { label: '待应用', className: 'ta-chip ta-chip--on' };
 }
 
+type DraftsErrorKind = 'load' | 'read' | 'validate' | 'discard' | 'create';
+
+interface DraftsError {
+  kind: DraftsErrorKind;
+  message: string;
+}
+
+function errorMessage(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/**
+ * 校验当前行程可作为新草稿内容：必须是有效 v1 作者态且通过写入前校验。
+ * 在丢弃旧草稿前调用，避免校验失败时旧草稿已被丢弃。
+ */
+function validateDraftSourceTrip(trip: Trip): Trip {
+  if (!isTripV1(trip)) throw new Error('当前行程内容无效，无法创建草稿');
+  if (trip.days.length === 0 || Object.keys(trip.places ?? {}).length === 0) {
+    throw new Error('当前行程还没有内容，无法创建草稿');
+  }
+  try {
+    prepareStoredTrip(trip, tripPlanContextFromTrip(trip));
+  } catch (cause) {
+    throw new Error(`当前行程内容校验未通过，无法创建草稿：${errorMessage(cause)}`);
+  }
+  return trip;
+}
+
 /** 来源的卡片展示：短标签 + 图标块配色（不暴露内部通道名）。 */
 function sourceMeta(channel: DraftSummary['source_channel']): {
   label: string;
@@ -62,7 +92,7 @@ export function DraftsTab({ planId, onPendingCountChange, active = true }: Draft
   const location = useLocation();
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DraftsError | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [discardTarget, setDiscardTarget] = useState<DraftSummary | null>(null);
   const [creating, setCreating] = useState(false);
@@ -78,7 +108,7 @@ export function DraftsTab({ planId, onPendingCountChange, active = true }: Draft
       setDrafts(list);
       pendingCallbackRef.current?.(list.filter(isActionablePending).length);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError({ kind: 'load', message: errorMessage(cause) });
     } finally {
       setLoading(false);
     }
@@ -118,19 +148,22 @@ export function DraftsTab({ planId, onPendingCountChange, active = true }: Draft
   const doCreateFromCurrent = useCallback(async (replacePending: boolean): Promise<void> => {
     setCreating(true);
     setError(null);
+    let stage: 'read' | 'validate' | 'discard' | 'create' = 'read';
     try {
       const pending = drafts.filter(isActionablePending);
+      const active = await services.itinerary.getActiveItinerary(planId);
+      stage = 'validate';
+      if (!active || !active.trip) throw new Error('当前行程还没有内容，无法创建草稿');
+      const trip = validateDraftSourceTrip(active.trip);
       if (replacePending && pending.length > 0) {
+        stage = 'discard';
         for (const old of pending) {
           await services.drafts.discardDraft(old.id);
         }
       }
-      const active = await services.itinerary.getActiveItinerary(planId);
-      if (!active) {
-        throw new Error('当前行程还没有内容，无法创建草稿');
-      }
+      stage = 'create';
       const created = await services.drafts.createDraft(planId, {
-        trip: active.trip,
+        trip,
         source_channel: 'manual',
         base_version_id: active.id,
       });
@@ -139,7 +172,7 @@ export function DraftsTab({ planId, onPendingCountChange, active = true }: Draft
         navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${created.id}`);
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError({ kind: stage, message: errorMessage(cause) });
     } finally {
       setCreating(false);
       setReplaceConfirmOpen(false);
@@ -170,7 +203,7 @@ export function DraftsTab({ planId, onPendingCountChange, active = true }: Draft
       setDiscardTarget(null);
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError({ kind: 'discard', message: errorMessage(cause) });
       setDiscardTarget(null);
     } finally {
       setBusyId(null);
@@ -277,16 +310,26 @@ export function DraftsTab({ planId, onPendingCountChange, active = true }: Draft
 
       {error ? (
         <div className="ta-notice ta-notice--danger" data-testid="drafts-error" style={{ marginTop: 12 }}>
-          草稿读取失败：{error}
-          <Button
-            size="small"
-            variant="outlined"
-            style={{ marginLeft: 10 }}
-            onClick={() => void load()}
-            data-testid="drafts-retry"
-          >
-            重试
-          </Button>
+          {error.kind === 'load'
+            ? `草稿读取失败：${error.message}`
+            : error.kind === 'read'
+              ? `读取当前行程失败：${error.message}`
+              : error.kind === 'discard'
+                ? `丢弃草稿失败：${error.message}`
+                : error.kind === 'create'
+                  ? `创建草稿失败：${error.message}`
+                  : error.message}
+          {error.kind === 'load' ? (
+            <Button
+              size="small"
+              variant="outlined"
+              style={{ marginLeft: 10 }}
+              onClick={() => void load()}
+              data-testid="drafts-retry"
+            >
+              重试
+            </Button>
+          ) : null}
         </div>
       ) : null}
 

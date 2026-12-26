@@ -2,6 +2,7 @@
  * 计划页「草稿」Tab：
  * - 待应用与折叠的「已处理」分组、状态文案、基准文案与摘要；
  * - 从当前行程创建草稿（已有待应用草稿时确认替换）；
+ * - 替换前先读取并校验当前行程，读取/校验失败不丢弃旧草稿，丢弃失败不创建新草稿；
  * - 丢弃确认、空状态与进入草稿工作台。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -285,7 +286,7 @@ describe('草稿 Tab', () => {
     expect(vi.mocked(draftsApi.list).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('已有待应用草稿时创建需确认替换：取消不动作，确认丢弃旧草稿并创建新草稿', async () => {
+  it('已有待应用草稿时创建需确认替换：取消不动作，确认后先校验当前行程再丢弃并创建', async () => {
     vi.mocked(draftsApi.list).mockResolvedValue([
       summary({ id: 'draft_pending', title: '待应用草稿' }),
     ]);
@@ -311,8 +312,87 @@ describe('草稿 Tab', () => {
     fireEvent.click(await screen.findByTestId('draft-replace-confirm'));
     await waitFor(() => expect(draftsApi.discard).toHaveBeenCalledWith('draft_pending'));
     await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
+    const readOrder = vi.mocked(getActiveItinerary).mock.invocationCallOrder[0] ?? 0;
+    const discardOrder = vi.mocked(draftsApi.discard).mock.invocationCallOrder[0] ?? 0;
+    const createOrder = vi.mocked(draftsApi.create).mock.invocationCallOrder[0] ?? 0;
+    expect(readOrder).toBeLessThan(discardOrder);
+    expect(discardOrder).toBeLessThan(createOrder);
+    expect(draftsApi.create).toHaveBeenCalledWith('plan_1', {
+      trip: TRIP,
+      source_channel: 'manual',
+      base_version_id: 'iv_5',
+    });
     const route = await screen.findByTestId('draft-detail-route');
     expect(route.getAttribute('data-draft-id')).toBe('draft_new');
+  });
+
+  it('读取当前行程失败时旧草稿保留，不丢弃也不创建', async () => {
+    vi.mocked(draftsApi.list).mockResolvedValue([
+      summary({ id: 'draft_pending', title: '待应用草稿' }),
+    ]);
+    vi.mocked(getActiveItinerary).mockRejectedValue(new Error('网络中断'));
+    renderTab();
+    await screen.findByTestId('drafts-section-pending');
+
+    fireEvent.click(screen.getByTestId('drafts-create-from-current'));
+    fireEvent.click(await screen.findByTestId('draft-replace-confirm'));
+
+    const error = await screen.findByTestId('drafts-error');
+    expect(error.textContent).toContain('读取当前行程失败');
+    expect(error.textContent).toContain('网络中断');
+    expect(draftsApi.discard).not.toHaveBeenCalled();
+    expect(draftsApi.create).not.toHaveBeenCalled();
+    expect(
+      within(screen.getByTestId('drafts-section-pending')).getByTestId('draft-card-draft_pending'),
+    ).toBeTruthy();
+    expect(screen.queryByTestId('draft-detail-route')).toBeNull();
+  });
+
+  it('当前行程内容校验失败时旧草稿保留，不丢弃也不创建', async () => {
+    vi.mocked(draftsApi.list).mockResolvedValue([
+      summary({ id: 'draft_pending', title: '待应用草稿' }),
+    ]);
+    vi.mocked(getActiveItinerary).mockResolvedValue({
+      ...activeVersion(),
+      trip: { ...TRIP, title: '' } as Trip,
+    });
+    renderTab();
+    await screen.findByTestId('drafts-section-pending');
+
+    fireEvent.click(screen.getByTestId('drafts-create-from-current'));
+    fireEvent.click(await screen.findByTestId('draft-replace-confirm'));
+
+    const error = await screen.findByTestId('drafts-error');
+    expect(error.textContent).toContain('当前行程内容校验未通过');
+    expect(error.textContent).toContain('无法创建草稿');
+    expect(draftsApi.discard).not.toHaveBeenCalled();
+    expect(draftsApi.create).not.toHaveBeenCalled();
+    expect(
+      within(screen.getByTestId('drafts-section-pending')).getByTestId('draft-card-draft_pending'),
+    ).toBeTruthy();
+  });
+
+  it('丢弃旧草稿失败时保留旧草稿、不创建新草稿并提示错误', async () => {
+    vi.mocked(draftsApi.list).mockResolvedValue([
+      summary({ id: 'draft_pending', title: '待应用草稿' }),
+    ]);
+    vi.mocked(getActiveItinerary).mockResolvedValue(activeVersion());
+    vi.mocked(draftsApi.discard).mockRejectedValue(new Error('丢弃接口失败'));
+    renderTab();
+    await screen.findByTestId('drafts-section-pending');
+
+    fireEvent.click(screen.getByTestId('drafts-create-from-current'));
+    fireEvent.click(await screen.findByTestId('draft-replace-confirm'));
+
+    const error = await screen.findByTestId('drafts-error');
+    expect(error.textContent).toContain('丢弃草稿失败');
+    expect(error.textContent).toContain('丢弃接口失败');
+    expect(draftsApi.discard).toHaveBeenCalledWith('draft_pending');
+    expect(draftsApi.create).not.toHaveBeenCalled();
+    expect(
+      within(screen.getByTestId('drafts-section-pending')).getByTestId('draft-card-draft_pending'),
+    ).toBeTruthy();
+    expect(screen.queryByTestId('draft-detail-route')).toBeNull();
   });
 
   it('当前行程为空时创建草稿给出错误且不写入', async () => {
