@@ -339,8 +339,8 @@ jobs:
           TAG: ${{ needs.verify.outputs.tag }}
         run: |
           set -euo pipefail
-          # Release Please 在推送 main 时先创建 tag 再创建 GitHub Release；release.yml 由同一 tag 推送触发，
-          # 创建兜底 Release 前等待该提交上仍在运行或排队的 Release Please 结束，避免双方同时创建。
+          # Release Please 在推送 main 时先创建 tag 再创建草稿（Draft）GitHub Release；release.yml 由同一 tag 推送触发，
+          # 创建兜底草稿前等待该提交上仍在运行或排队的 Release Please 结束，避免双方同时创建。
           for _ in $(seq 1 30); do
             if gh release view "$TAG" >/dev/null 2>&1; then
               echo "Release $TAG 已由 Release Please 创建"
@@ -353,7 +353,7 @@ jobs:
             sleep 10
           done
           echo "::warning::等待 Release Please 超时，将按手动 tag 流程兜底处理 Release $TAG"
-      - name: 验证并上传 GitHub Release
+      - name: 上传产物并正式发布 GitHub Release
         if: needs.verify.outputs.publish == 'true'
         shell: bash
         env:
@@ -363,22 +363,32 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t ASSETS < <(find release-assets -maxdepth 1 -type f | sort)
-          # 正常发布流程中 Release Please 已创建 Release 并保留 CHANGELOG 正文，此处只补充产物；
-          # 仅手动 tag 缺少 Release 时由 --generate-notes 生成说明兜底；创建冲突时改为补传产物。
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
-          else
-            CREATE_ARGS=(--title "$TAG" --generate-notes)
+          # 正常流程下 Release Please 已创建草稿 Release 并保留 CHANGELOG 正文，草稿对外不可见也不进入 /releases/latest。
+          # 先把全部产物上传到草稿，全部上传成功后再一次性公开，消除“Release 已公开但安装包尚未上传”的 404 窗口。
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            # 仅手动 tag 缺少 Release 时先建草稿并由 --generate-notes 生成说明兜底；创建冲突时回落到补传产物。
+            CREATE_ARGS=(--title "$TAG" --generate-notes --draft)
             if [[ "$VERSION" == *-* ]]; then
               CREATE_ARGS+=(--prerelease)
             fi
-            if ! gh release create "$TAG" "${ASSETS[@]}" "${CREATE_ARGS[@]}"; then
-              if gh release view "$TAG" >/dev/null 2>&1; then
-                gh release upload "$TAG" "${ASSETS[@]}" --clobber
-              else
-                exit 1
-              fi
-            fi
+            gh release create "$TAG" "${CREATE_ARGS[@]}" || true
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::找不到 Release $TAG，且兜底草稿创建失败"
+            exit 1
+          fi
+
+          gh release upload "$TAG" "${ASSETS[@]}" --clobber
+
+          # 全部产物上传完毕后原子发布：稳定版用 make_latest=legacy 由 GitHub 按语义化版本判定 Latest（重跑旧 tag 不抢新版 Latest），
+          # 含 - 的版本保持 Pre-release 且不占用 /releases/latest。
+          RELEASE_ID="$(gh release view "$TAG" --json databaseId --jq '.databaseId')"
+          if [[ "$VERSION" == *-* ]]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+              -F draft=false -F prerelease=true -f make_latest=false >/dev/null
+          else
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+              -F draft=false -F prerelease=false -f make_latest=legacy >/dev/null
           fi
       - name: 上传演练产物
         if: needs.verify.outputs.publish != 'true'

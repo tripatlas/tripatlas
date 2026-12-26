@@ -73,6 +73,22 @@ test('发布 job 等待 Release Please 完成创建 Release 并允许冲突后�
   assert.match(publish, /gh release upload "\$TAG" "\$\{ASSETS\[@\]\}" --clobber/);
 });
 
+test('正式发布采用草稿先行，全部产物上传完成后才公开且草稿模式立即建 tag', () => {
+  const publish = jobBlock(readWorkflow('release.yml'), 'publish');
+  const uploadPos = publish.indexOf('gh release upload "$TAG" "${ASSETS[@]}" --clobber');
+  const undraftPos = publish.indexOf('-F draft=false');
+  assert.notEqual(uploadPos, -1, '缺少上传草稿产物步骤');
+  assert.notEqual(undraftPos, -1, '缺少取消草稿发布步骤');
+  assert.ok(uploadPos < undraftPos, '必须先上传全部产物再公开 Release');
+  assert.match(publish, /CREATE_ARGS=\(--title "\$TAG" --generate-notes --draft\)/);
+  assert.match(publish, /make_latest=legacy/);
+  assert.match(publish, /make_latest=false/);
+
+  const config = JSON.parse(readFileSync(path.join(repoRoot, 'release-please-config.json'), 'utf8'));
+  assert.equal(config.draft, true, 'Release Please 应创建草稿 Release，避免提前进入 /releases/latest');
+  assert.equal(config['force-tag-creation'], true, '草稿模式必须立即创建 tag 以触发 release.yml');
+});
+
 test('Dependabot 覆盖 github-actions 与分组后的 npm 更新', () => {
   const dependabot = readFileSync(path.join(repoRoot, '.github', 'dependabot.yml'), 'utf8');
   assert.match(dependabot, /^version:\s*2\s*$/m);
