@@ -134,6 +134,39 @@ describe('卫生门禁自测', () => {
     assert.ok(hits.some((item) => item.includes('[private-key-block]')));
   });
 
+  it('拒绝受版本控制的签名材料与私钥，并放行白名单夹具', () => {
+    const root = makeRoot();
+    initGit(root);
+    write(root, 'android/keystore.properties', 'storePassword=fixture\n');
+    write(root, 'keys/release.jks', 'binary-fixture\n');
+    write(root, 'certs/server.pem', 'not-a-real-key\n');
+    write(root, 'certs/server.key', `-----BEGIN ${'PRIVATE KEY-----'}\n`);
+    write(root, 'certs/server.crt', 'certificate\n');
+    write(root, 'apps/mobile/scripts/fixtures/sync-smoke-tls/ca.key', `-----BEGIN ${'PRIVATE KEY-----'}\n`);
+    write(root, 'apps/mobile/scripts/fixtures/sync-smoke-tls/ca.crt', 'certificate\n');
+    write(root, 'apps/mobile/android/app/src/debug/res/raw/sync_smoke_ca.pem', 'certificate\n');
+    const add = spawnSync('git', ['add', '-f', '.'], { cwd: root, encoding: 'utf8' });
+    assert.equal(add.status, 0, add.stderr || add.stdout);
+
+    const hits = checkHygiene(root);
+    for (const path of ['android/keystore.properties', 'keys/release.jks', 'certs/server.pem', 'certs/server.key']) {
+      assert.ok(hits.some((item) => item === `${path} [sensitive-file]`), `应拦截 ${path}: ${hits.join(', ')}`);
+    }
+    assert.ok(!hits.some((item) => item.includes('apps/mobile/scripts/fixtures/sync-smoke-tls/')));
+    assert.ok(!hits.some((item) => item.includes('sync_smoke_ca.pem')));
+  });
+
+  it('扩展扫描脚本、SQL、Swift、Kotlin、Rust 与证书文本中的泄漏', () => {
+    const root = makeRoot();
+    for (const file of ['ops/deploy.sh', 'db/schema.sql', 'ios/App.swift', 'android/Main.kt', 'src/util.rs', 'certs/ca.crt']) {
+      write(root, file, `${LEAK}`);
+    }
+    const hits = checkHygiene(root);
+    for (const file of ['ops/deploy.sh', 'db/schema.sql', 'ios/App.swift', 'android/Main.kt', 'src/util.rs', 'certs/ca.crt']) {
+      assert.ok(hits.some((item) => item.startsWith(`${file}:1`)), `应扫描 ${file}`);
+    }
+  });
+
   it('忽略构建产物目录与被排除的锁文件', () => {
     const root = makeRoot();
     write(root, 'dist/bundle.js', "const p = 'C:\\Users\\alice\\Desktop\\a.txt';\n");
@@ -179,23 +212,33 @@ describe('流水线配置一致性', () => {
     assert.deepEqual(ciTypes, releaseTypes);
   });
 
-  it('工作流引用的 Repository Secrets 与 README 发布密钥表一致', () => {
+  it('工作流引用的 Repository Secrets 与 Variables 与 README 发布配置表一致', () => {
     const workflowsDir = join(repoRoot, '.github/workflows');
     const referenced = new Set();
+    const referencedVars = new Set();
     for (const file of readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(name))) {
       const text = readFileSync(join(workflowsDir, file), 'utf8');
       for (const match of text.matchAll(/secrets\.([A-Z][A-Z0-9_]*)/g)) {
         if (match[1] !== 'GITHUB_TOKEN') referenced.add(match[1]);
       }
+      for (const match of text.matchAll(/vars\.([A-Z][A-Z0-9_]*)/g)) referencedVars.add(match[1]);
     }
     const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
     const marker = '发布所需 Repository Secrets';
     const start = readme.indexOf(marker);
     assert.notEqual(start, -1, 'README 应包含发布所需 Repository Secrets 表');
+    const variablesMarker = '发布所需 Repository Variables';
+    const variablesStart = readme.indexOf(variablesMarker, start);
+    assert.notEqual(variablesStart, -1, 'README 应包含发布所需 Repository Variables 说明');
     const documented = new Set();
-    for (const match of readme.slice(start).matchAll(/`([A-Z][A-Z0-9_]*)`/g)) {
+    for (const match of readme.slice(start, variablesStart).matchAll(/`([A-Z][A-Z0-9_]*)`/g)) {
       if (match[1] !== 'GITHUB_TOKEN') documented.add(match[1]);
     }
     assert.deepEqual([...referenced].sort(), [...documented].sort());
+    const documentedVars = new Set();
+    for (const match of readme.slice(variablesStart).matchAll(/`([A-Z][A-Z0-9_]*)`/g)) {
+      documentedVars.add(match[1]);
+    }
+    assert.deepEqual([...referencedVars].sort(), [...documentedVars].sort());
   });
 });

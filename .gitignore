@@ -6,10 +6,22 @@ coverage/
 .idea/
 .vscode/
 
-# 本地环境与密钥（绝不入库）
+# 本地环境与签名密钥（绝不入库；保留示例模板）
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.jks
+*.p12
+*.pfx
+*.keystore
+*.pem
+*.key
+keystore.properties
+
+# 测试夹具中的本机冒烟 TLS 固定证书/密钥与调试 CA 允许入库
+!apps/mobile/scripts/fixtures/sync-smoke-tls/
+!apps/mobile/scripts/fixtures/sync-smoke-tls/**
+!apps/mobile/android/app/src/debug/res/raw/sync_smoke_ca.pem
 
 # 服务端本机运行数据（数据库、密钥、上传与日志）
 apps/server/data/

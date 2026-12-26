@@ -7,9 +7,21 @@ import { pathToFileURL } from 'node:url';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage', '.gradle', '.idea', 'build']);
 const SKIP_FILES = new Set(['package-lock.json', 'local.properties', '.env.local']);
-const TEXT_EXT = /\.(ts|tsx|js|mjs|json|md|html|css|java|xml|gradle|properties|yml|yaml|txt)$/i;
+const TEXT_EXT = /\.(ts|tsx|js|mjs|json|md|html|css|java|xml|gradle|properties|yml|yaml|txt|sh|sql|swift|kt|kts|toml|rs|pem|crt)$/i;
 // 构建期由 Capacitor 从 dist 复制的 Web 产物（已 gitignore），不是受版本控制的源码。
 const GENERATED_DIRS = ['apps/mobile/android/app/src/main/assets'];
+// 仓库内确实需要入库的测试用证书/密钥（仅限本机冒烟固定夹具与调试 CA）；其余同名文件一律拦截。
+const SENSITIVE_FILE_ALLOWLIST = [
+  'apps/mobile/scripts/fixtures/sync-smoke-tls/',
+  'apps/mobile/android/app/src/debug/res/raw/sync_smoke_ca.pem',
+];
+const SENSITIVE_FILE = /(?:^|\/)(?:keystore\.properties|.+\.(?:jks|p12|pfx|keystore|pem|key))$/i;
+
+function isAllowlistedSensitiveFixture(normalized) {
+  return SENSITIVE_FILE_ALLOWLIST.some((prefix) =>
+    prefix.endsWith('/') ? normalized.startsWith(prefix) : normalized === prefix,
+  );
+}
 
 function isGenerated(root, fullPath) {
   const rel = relative(root, fullPath).replace(/\\/g, '/');
@@ -55,6 +67,11 @@ function scanFile(root, relPath, hits) {
   if (!base || SKIP_FILES.has(base)) return;
   const full = join(root, relPath);
   if (isGenerated(root, full)) return;
+  const allowlistedFixture = isAllowlistedSensitiveFixture(normalized);
+  if (SENSITIVE_FILE.test(normalized) && !allowlistedFixture) {
+    hits.push(`${normalized} [sensitive-file]`);
+    return;
+  }
   if (!TEXT_EXT.test(normalized)) return;
   let stat;
   try {
@@ -67,6 +84,7 @@ function scanFile(root, relPath, hits) {
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     for (const rule of HYGIENE_RULES) {
+      if (allowlistedFixture && rule.name === 'private-key-block') continue;
       if (rule.re.test(lines[i])) {
         hits.push(`${normalized}:${i + 1} [${rule.name}]`);
       }

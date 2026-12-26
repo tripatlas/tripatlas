@@ -25,6 +25,19 @@
 !.env.example
 *.pem
 *.key
+*.crt
+*.jks
+*.p12
+*.pfx
+*.keystore
+**/keystore.properties
+
+# ── 非服务端应用源码与本地工具（镜像构建不需要）──────────────────────────
+# 仅保留 apps/ios/package.json 供 npm workspace 解析 lockfile。
+apps/ios/*
+!apps/ios/package.json
+tools
+apps/mobile/android
 
 # ── 版本控制与编辑器 ──────────────────────────────────────────────────────
 .git
