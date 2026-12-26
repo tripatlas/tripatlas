@@ -99,4 +99,19 @@ describe('BackOverlays 返回层注册', () => {
     );
     expect(controller.openLayerCount()).toBe(0);
   });
+
+  it('Dialog 打开首帧不做整层透明度过渡（不先透出底下的行程页）', async () => {
+    installController();
+    render(
+      <BackDialog open onClose={() => undefined}>
+        <div data-testid="dialog-body">正文</div>
+      </BackDialog>,
+    );
+    expect(await screen.findByTestId('dialog-body')).toBeTruthy();
+    const dialog = screen.getByRole('dialog');
+    const container = dialog.parentElement as HTMLElement;
+    // MUI 默认 Fade 会在容器上留下 opacity / transition 的入场样式，中途透出底层页面。
+    expect(container.style.opacity).toBe('');
+    expect(container.style.transition).toBe('');
+  });
 });

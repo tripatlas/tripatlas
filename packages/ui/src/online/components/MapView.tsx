@@ -107,6 +107,8 @@ export function MapView({
   const [instanceNonce, setInstanceNonce] = useState(0);
   /** 在线地图实例是否已就绪（false 且未降级 = 正在加载）。 */
   const [online, setOnline] = useState(false);
+  /** 初始就判明不可用在线底图时直接进入示意图，首帧不再先画一张空白地图画布。 */
+  const initialDegraded = !enableMap || !isMapConfigured();
   /** 当前拾取会话（退出拾取模式 / 重挂地图时关闭并清理临时标记）。 */
   const pickSessionRef = useRef<MapPickSession | null>(null);
   /** 回调与拾取参数走 ref：effect 不因回调换身份重跑。 */
@@ -133,8 +135,8 @@ export function MapView({
     if (segmentKeys.length > 0) return segmentKeys;
     return focusKeys;
   };
-  const [degraded, setDegraded] = useState(false);
-  const [reason, setReason] = useState('');
+  const [degraded, setDegraded] = useState(initialDegraded);
+  const [reason, setReason] = useState(initialDegraded ? '示意图' : '');
   /**
    * 重试计数器（**唯一**的重建图触发口）。
    *
@@ -470,12 +472,28 @@ export function MapView({
         aria-hidden={degraded ? true : undefined}
         style={{
           display: degraded ? 'none' : 'block',
+          position: 'relative',
+          zIndex: 1,
           width: '100%',
           height: '100%',
           minHeight: 240,
-          background: 'var(--bg)',
+          background: online ? 'var(--surface-2)' : 'transparent',
         }}
       />
+      {!degraded && !online ? (
+        <div className="ta-map-pending-viz" aria-hidden="true">
+          <SketchMap
+            payload={payload}
+            focusKeys={focusKeys}
+            segmentKeys={segmentKeys}
+            {...(filter ? { filter } : {})}
+            {...(spotKey ? { spotKey } : {})}
+            {...(onClearSpot ? { onClearSpot } : {})}
+            onSelectPlace={selectPlace}
+            onAnchorChange={handleAnchorChange}
+          />
+        </div>
+      ) : null}
       {/* 重试期间：降级条浮在底图上方（`#map` 是 position:relative），只换按钮文案与可点状态 */}
       {retrying && !degraded ? (
         <div

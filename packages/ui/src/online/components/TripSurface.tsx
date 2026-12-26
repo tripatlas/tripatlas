@@ -99,6 +99,12 @@ export interface TripSurfaceProps {
    * 让左栏吃满整行，并且**不挂载** `MapView`（不做无意义的地图请求）。
    */
   showMapArea?: boolean;
+  /**
+   * 窄屏且当前有全屏地图入口时，页内地图列从首帧起隐藏：
+   * 入口按钮由 React Portal 在后续渲染才挂进 `#trip-actions`，不能等 CSS 的 `:has` 再隐藏，
+   * 否则打开行程/草稿会先闪出一张空白地图卡再塌缩。
+   */
+  inlineMapHidden?: boolean;
   /** 外部可用的宿主元素引用（用于驱动渲染器筛选）。 */
   hostRef?: RefObject<HTMLDivElement>;
   /** 高度样式。 */
@@ -220,6 +226,7 @@ export function TripSurface({
   focusKeys = [],
   enableMap = true,
   showMapArea = true,
+  inlineMapHidden = false,
   hostRef,
   height,
   layout = 'embedded',
@@ -490,7 +497,15 @@ export function TripSurface({
     const mapContainer = host.querySelector<HTMLElement>('#map');
     if (mapContainer && showMapArea) {
       mapContainer.innerHTML = '';
-      setMapElement(mapContainer);
+      if (narrow && inlineMapHidden) {
+        // 窄屏由全屏地图浮层承接：同步隐藏并不要再挂第二个隐藏的 MapView。
+        mapContainer.style.display = 'none';
+        mapContainer.style.background = '';
+        setMapElement(null);
+      } else {
+        mapContainer.style.background = 'var(--surface-2)';
+        setMapElement(mapContainer);
+      }
     } else {
       // 分享链接关掉「在地图上看」：收起地图列，让左栏吃满整行，且不挂载 MapView。
       if (mapContainer) {
@@ -519,7 +534,16 @@ export function TripSurface({
       setMapElement(null);
     };
     // actuals 不进依赖：它是「数据更新」而不是「重新挂载」的触发条件（见下方 effect）。
-  }, [artifacts.fragment, targetRef, showMapArea, isStatic, renderStateScope, userId]);
+  }, [
+    artifacts.fragment,
+    targetRef,
+    showMapArea,
+    inlineMapHidden,
+    narrow,
+    isStatic,
+    renderStateScope,
+    userId,
+  ]);
   // isStatic 固定时该 effect 直接返回；切换模式会重建产物并重新执行。
 
   /** 实际记账数据变化：只换列数据，不重挂行程（重挂会丢滚动位置与就地编辑焦点）。 */

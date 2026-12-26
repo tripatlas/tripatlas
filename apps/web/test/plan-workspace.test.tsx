@@ -814,4 +814,22 @@ describe('进入计划前的预取', () => {
       expect(document.querySelector('[data-testid="trip-render-host"] #app')).toBeTruthy(),
     );
   });
+
+  it('窄屏打开行程：页内地图列首帧直接隐藏，不先挂空白地图卡再塌缩', async () => {
+    const restoreViewport = setMobileViewport();
+    try {
+      renderWorkspace(makeServices());
+      await waitFor(() =>
+        expect(document.querySelector('[data-testid="trip-render-host"] #app')).toBeTruthy(),
+      );
+      const map = document.querySelector<HTMLElement>('[data-testid="trip-render-host"] #map');
+      expect(map).not.toBeNull();
+      expect(map!.style.display).toBe('none');
+      // 窄屏由全屏地图浮层承接：页内不再挂一个隐藏的 MapView 实例。
+      expect(map!.querySelector('.ta-mapview')).toBeNull();
+      await waitFor(() => expect(screen.getByTestId('itinerary-map-toggle')).toBeTruthy());
+    } finally {
+      restoreViewport();
+    }
+  });
 });

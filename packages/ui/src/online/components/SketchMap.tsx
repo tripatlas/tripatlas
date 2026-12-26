@@ -16,7 +16,7 @@
  * 【文案】用户只看到「示意图 · N 个地点」；技术细节（供应商 / 坐标系 / 凭证）写在代码注释里。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
@@ -266,8 +266,8 @@ export function SketchMap({
     ? payload.places.find((place) => place.key === spotKey && place.lat !== undefined)
     : undefined;
 
-  /** 容器尺寸变化时记录实际像素尺寸。 */
-  useEffect(() => {
+  /** 容器尺寸变化时记录实际像素尺寸；在浏览器绘制前量好，首帧即画出完整点线。 */
+  useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return undefined;
     const measure = (): void => {

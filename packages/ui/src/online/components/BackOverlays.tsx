@@ -7,13 +7,17 @@
  * - 地图全屏浮层仍走 OverlayHistoryPort，不注册本层；SyncChangeNotice 等非模态 toast 也不注册。
  */
 import {
+  cloneElement,
+  forwardRef,
   useEffect,
   useId,
   useRef,
   type ComponentProps,
+  type ForwardedRef,
   type ReactElement,
 } from 'react';
 import MuiDialog from '@mui/material/Dialog';
+import type { TransitionProps } from '@mui/material/transitions';
 import MuiDrawer from '@mui/material/Drawer';
 import MuiMenu from '@mui/material/Menu';
 import MuiPopover from '@mui/material/Popover';
@@ -42,11 +46,32 @@ export function useBackOverlay(
 
 type MuiDialogProps = ComponentProps<typeof MuiDialog>;
 
+/**
+ * 对话框内容不做 MUI 默认 Fade：首帧就是完全不透明的模态，避免打开资料/面板时
+ * 整层从 opacity:0 淡入、中途透出底下的行程页面。Backdrop 仍可按现有样式呈现。
+ */
+const ImmediateDialogTransition = forwardRef<
+  HTMLDivElement,
+  TransitionProps & { children: ReactElement }
+>(function ImmediateDialogTransition({ children }, ref) {
+  return cloneElement(
+    children as ReactElement<{ ref?: ForwardedRef<HTMLDivElement> }>,
+    { ref },
+  );
+});
+
 /** MUI Dialog 的返回层包装。 */
 export function BackDialog(props: MuiDialogProps): ReactElement {
-  const { open, onClose, ...rest } = props;
+  const { open, onClose, TransitionComponent, ...rest } = props;
   useBackOverlay(Boolean(open), onClose ? () => (onClose as () => void)() : undefined);
-  return <MuiDialog open={open} {...(onClose ? { onClose } : {})} {...rest} />;
+  return (
+    <MuiDialog
+      open={open}
+      {...(onClose ? { onClose } : {})}
+      TransitionComponent={TransitionComponent ?? ImmediateDialogTransition}
+      {...rest}
+    />
+  );
 }
 
 type MuiDrawerProps = ComponentProps<typeof MuiDrawer>;
