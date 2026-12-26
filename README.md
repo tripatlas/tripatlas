@@ -170,6 +170,7 @@ POSTGRES_PASSWORD=<强口令> POSTGRES_PASSWORD_ENCODED=<URL编码后的口令> 
 
 - 生产环境对全部 `/api` 接口强制 HTTPS（仅 `GET`/`HEAD /api/health` 探针除外）；默认编排只把服务端口发布到宿主机回环地址，必须按 [docs/sync-deployment.md](docs/sync-deployment.md) 配置 HTTPS 反向代理（设置 `TRUST_PROXY=true`、`TRUSTED_PROXY_COUNT` 与 `CORS_ORIGINS`）后再对外提供访问，不要把 8080 端口直接暴露到公网。
 - 容器健康检查使用 `/readyz`，就绪表示数据库连通且迁移完成；`/healthz` 为存活探针。
+- 容器入口在等待数据库与迁移阶段会转发 `SIGTERM`/`SIGINT` 并中止启动；服务启动后由服务端直接处理优雅停机（`SHUTDOWN_GRACE_MS` 默认 `30000`）。Compose 两服务 `stop_grace_period` 默认取 `STOP_GRACE_PERIOD`（`45s`），必须严格大于 `SHUTDOWN_GRACE_MS`，调大后者时需同步调大 `STOP_GRACE_PERIOD`。
 - 容器内不内置自动备份定时器；请在宿主机或编排层定时调用备份脚本。默认 SQLite 形态可在运行中的容器内直接执行 `docker compose exec server /usr/local/bin/backup.sh`（或 `docker compose exec server node apps/server/dist/backup/cli.js create`），备份写入 `tripbackups` 卷；校验用 `docker compose exec server node apps/server/dist/backup/cli.js verify /app/backups/<备份目录名>`。`docker/backup.sh` 调用服务端备份 CLI，生成包含数据库一致性副本（SQLite `VACUUM INTO` / PostgreSQL `pg_dump -Fc`）、`uploads` 票据与 blob、`secrets` 密钥、实例控制元数据与 `manifest.json`（大小与 SHA-256）的备份目录，并在发布前校验完整性。
 - 备份保留天数由 `BACKUP_RETENTION_DAYS` 控制（默认 `7` 天，`0` 关闭自动清理）：Compose 会把它透传到容器，备份 CLI 创建成功后清理 `BACKUP_DIR` 下超过该天数的 `trip-*` 备份目录；可在根 `.env` 或运行时环境中覆盖，并按需在宿主机/编排层另行归档。
 - 数据卷 `tripdata` 持久化数据库、票据、实例控制文件与自动生成的密钥，`tripbackups` 持久化备份。

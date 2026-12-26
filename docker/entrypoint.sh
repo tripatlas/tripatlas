@@ -13,8 +13,9 @@
 # 【PUID/PGID】默认 1000:1000（镜像内 node 用户），必须为非 root 的有效 UID/GID；
 #   Unraid / 群晖用户可设 99:100（nobody:users）并直接 bind mount。
 # 【迁移失败即启动失败】迁移非零退出 → 容器退出（不写入半迁移状态、不接流量）。
-# 【优雅停机】`exec node …` 让 node 成为 PID 1，直接收到 SIGTERM；
-#   服务端自己完成「停止接新请求 → 等在途请求 → 关连接池 → 退出」（优雅停机约定）。
+# 【优雅停机】等待数据库与迁移期间由入口脚本转发 SIGTERM/SIGINT，收到信号即终止
+#   当前阶段且不再继续后续步骤；服务启动用 `exec node …` 让 node 直接收到信号，
+#   完成「停止接新请求 → 等在途请求 → 关连接池 → 退出」（优雅停机约定）。
 # ============================================================================
 set -eu
 
@@ -76,11 +77,58 @@ if [ "$(id -u)" -eq 0 ]; then
 fi
 
 echo "[entrypoint] effective uid: $(id -u):$(id -g)"
-echo "[entrypoint] waiting for database..."
-node apps/server/dist/db/wait-for-db.js
 
-echo "[entrypoint] running migrations..."
-node apps/server/dist/db/migrate-cli.js
+child_pid=""
+received_signal=""
+signal_exit_code=0
 
+forward_signal() {
+  signal_exit_code="$2"
+  if [ -n "$child_pid" ]; then
+    received_signal="$1"
+    echo "[entrypoint] received SIG$1, forwarding to pid $child_pid" >&2
+    kill "-$1" "$child_pid" 2>/dev/null || true
+  else
+    # 阶段之间或即将 exec 服务前收到信号：直接退出，绝不继续启动后续阶段。
+    echo "[entrypoint] received SIG$1 before server start, exiting" >&2
+    exit "$signal_exit_code"
+  fi
+}
+
+trap 'forward_signal TERM 143' TERM
+trap 'forward_signal INT 130' INT
+
+run_phase() {
+  phase_label="$1"
+  shift
+  if [ -n "$received_signal" ]; then
+    exit "$signal_exit_code"
+  fi
+  echo "[entrypoint] $phase_label"
+  "$@" &
+  child_pid=$!
+  set +e
+  wait "$child_pid"
+  status=$?
+  # 信号打断 wait 后子进程可能仍在清理；继续等待它真正退出，避免遗留孤儿进程。
+  while kill -0 "$child_pid" 2>/dev/null; do
+    wait "$child_pid"
+    status=$?
+  done
+  set -e
+  child_pid=""
+  if [ -n "$received_signal" ]; then
+    echo "[entrypoint] stopped during $phase_label (SIG$received_signal)" >&2
+    exit "$signal_exit_code"
+  fi
+  return "$status"
+}
+
+run_phase "waiting for database..." node apps/server/dist/db/wait-for-db.js
+run_phase "running migrations..." node apps/server/dist/db/migrate-cli.js
+
+if [ -n "$received_signal" ]; then
+  exit "$signal_exit_code"
+fi
 echo "[entrypoint] starting server..."
 exec node apps/server/dist/index.js

@@ -105,7 +105,8 @@ services:
     ports:
       - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8080}:8080"
     restart: unless-stopped
-    stop_grace_period: 30s
+    # 必须严格大于 SHUTDOWN_GRACE_MS（默认 30000ms）；调大后者时同步调大 STOP_GRACE_PERIOD。
+    stop_grace_period: ${STOP_GRACE_PERIOD:-45s}
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: ${HEALTHCHECK_INTERVAL:-30s}
@@ -149,7 +150,8 @@ services:
     ports:
       - "${HOST_BIND:-127.0.0.1}:${HOST_PORT_PG:-8081}:8080"
     restart: unless-stopped
-    stop_grace_period: 30s
+    # 必须严格大于 SHUTDOWN_GRACE_MS（默认 30000ms）；调大后者时同步调大 STOP_GRACE_PERIOD。
+    stop_grace_period: ${STOP_GRACE_PERIOD:-45s}
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: ${HEALTHCHECK_INTERVAL:-30s}

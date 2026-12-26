@@ -40,7 +40,6 @@
 ### 发布、部署与 CI
 
 - [ ] `[P2]` 视觉回归 Docker 固定镜像 digest、`--user/--init/--cap-drop`、超时与信号清理：`tools/visual/docker.mjs`、`run.mjs`。
-- [ ] `[P2]` entrypoint 等待/迁移阶段转发信号，`stop_grace_period` 大于 `SHUTDOWN_GRACE_MS`：`docker/entrypoint.sh`、`docker-compose.yml`。
 - [ ] `[P2]` 固定基础镜像 digest、runtime 补 `postgresql-client`（或文档说明），compose 增加 `no-new-privileges`/能力收敛：`Dockerfile`、`docker-compose.yml`。
 - [ ] `[P2]` 服务端补安全响应头（CSP/`frame-ancestors`/`Referrer-Policy`/nosniff，HTTPS 下 HSTS），评估现有内联脚本/样式与地图 SDK 兼容：`apps/server/src/app.ts`、`modules/share/prerender.ts`。
 
