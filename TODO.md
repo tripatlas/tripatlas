@@ -18,7 +18,6 @@
 
 ### 共享 UI 与 Web
 
-- [ ] `[P2]` 团队页邀请/创建分享的进行中与错误提示移入各自弹窗，提交期间禁用按钮避免重复创建链接：`packages/ui/src/online/pages/TeamTab.tsx`。
 - [ ] `[P2]` 票据预览增加请求序号/`AbortController`，关闭/卸载取消并回收 object URL，仅最新响应生效：`packages/ui/src/online/components/ReceiptDialog.tsx`。
 - [ ] `[P2]` 全屏地图浮层实现焦点进入/圈定/归还与背景 `inert`，失活/路由切换关闭并清理 `__taMapOverlay` 历史状态：`components/TripMapOverlay.tsx`、`TripSurface.tsx`、`pages/ItineraryTab.tsx`。
 - [ ] `[P2]` 统一手工坐标弹层与地图浮层的 Esc/返回处理，一次 Esc 只关闭最上层：`components/coords/CoordinatePickerDialog.tsx`、`TripMapOverlay.tsx`、`DraftGeometryMapPicker.tsx`。

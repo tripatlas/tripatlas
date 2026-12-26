@@ -108,7 +108,12 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
   /** 邀请链接生成结果（提交后展示、可复制；受邀者接受后才成为成员）。 */
   const [inviteResult, setInviteResult] = useState<InvitationResult | null>(null);
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const inviteBusyRef = useRef(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const shareBusyRef = useRef(false);
   const [shareOptions, setShareOptions] = useState<{
     include_budget: boolean;
     show_members: boolean;
@@ -178,14 +183,18 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
 
   /** 邀请成员：生成邀请链接（不发昵称、不立刻加人）。 */
   const handleInvite = async (): Promise<void> => {
+    if (inviteBusyRef.current) return;
+    inviteBusyRef.current = true;
     setInviteBusy(true);
+    setInviteError(null);
     setInviteResult(null);
     try {
       const result = await services.members.inviteMember(planId, inviteRole);
       setInviteResult(result);
     } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : '生成邀请链接失败');
+      setInviteError(cause instanceof Error ? cause.message : '生成邀请链接失败');
     } finally {
+      inviteBusyRef.current = false;
       setInviteBusy(false);
     }
   };
@@ -401,11 +410,16 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
       expires_date: defaultShareExpiryDate(),
       mode: 'latest',
     });
+    setShareError(null);
     setShareOpen(true);
   };
 
   /** 创建分享链接：成功后只刷新列表并标记新行，不再额外展示重复的链接框。 */
   const handleCreateLink = async (): Promise<void> => {
+    if (shareBusyRef.current) return;
+    shareBusyRef.current = true;
+    setShareBusy(true);
+    setShareError(null);
     try {
       const created = await services.share.createShareLink(planId, {
         include_budget: shareOptions.include_budget,
@@ -420,7 +434,10 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
       setNotice('分享链接已创建');
       await reloadLinks();
     } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : '创建分享链接失败');
+      setShareError(cause instanceof Error ? cause.message : '创建分享链接失败');
+    } finally {
+      shareBusyRef.current = false;
+      setShareBusy(false);
     }
   };
 
@@ -489,6 +506,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
               variant="contained"
               onClick={() => {
                 setInviteResult(null);
+                setInviteError(null);
                 setInviteOpen(true);
               }}
               data-testid="invite-member"
@@ -867,7 +885,14 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
       </Dialog>
 
       {/* 邀请成员：选角色 → 生成邀请链接 → 复制发送（对方登录后通过链接加入） */}
-      <Dialog open={inviteOpen} onClose={() => setInviteOpen(false)} maxWidth="xs" fullWidth>
+      <Dialog
+        open={inviteOpen}
+        onClose={() => {
+          if (!inviteBusy) setInviteOpen(false);
+        }}
+        maxWidth="xs"
+        fullWidth
+      >
         <DialogTitle>邀请成员</DialogTitle>
         <DialogContent>
           <div style={{ display: 'grid', gap: 12, marginTop: 8 }}>
@@ -877,6 +902,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
               value={inviteRole}
               onChange={(event) => setInviteRole(event.target.value as MemberRole)}
               fullWidth
+              disabled={inviteBusy}
               data-testid="invite-role"
             >
               {ASSIGNABLE_ROLES.map((role) => (
@@ -889,6 +915,15 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
               点击「生成邀请链接」后会得到一条链接。对方在自己的账号里登录后打开该链接即可加入本计划
               —— 这里**不会**立刻多出一个成员。
             </div>
+            {inviteError ? (
+              <div
+                className="ta-notice ta-notice--danger"
+                role="alert"
+                data-testid="invite-error"
+              >
+                {inviteError}
+              </div>
+            ) : null}
             {inviteResult ? (
               <div className="ta-notice ta-notice--info ta-notice--stack" data-testid="invite-link">
                 <div className="ta-notice__body" style={{ wordBreak: 'break-all' }}>
@@ -909,7 +944,9 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
           </div>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setInviteOpen(false)}>关闭</Button>
+          <Button onClick={() => setInviteOpen(false)} disabled={inviteBusy} data-testid="invite-close">
+            关闭
+          </Button>
           <Button
             variant="contained"
             onClick={() => void handleInvite()}
@@ -1143,10 +1180,13 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
       {/* 创建分享链接 */}
       <Dialog
         open={shareOpen}
-        onClose={() => setShareOpen(false)}
+        onClose={() => {
+          if (!shareBusy) setShareOpen(false);
+        }}
         maxWidth="xs"
         fullWidth
         fullScreen={isMobile}
+        data-testid="share-link-dialog"
       >
         <DialogTitle>创建分享链接</DialogTitle>
         <DialogContent>
@@ -1249,12 +1289,32 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
                 </Button>
               ) : null}
             </div>
+            {shareError ? (
+              <div
+                className="ta-notice ta-notice--danger"
+                role="alert"
+                data-testid="share-create-error"
+              >
+                {shareError}
+              </div>
+            ) : null}
           </div>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setShareOpen(false)}>取消</Button>
-          <Button variant="contained" onClick={() => void handleCreateLink()}>
-            创建
+          <Button
+            onClick={() => setShareOpen(false)}
+            disabled={shareBusy}
+            data-testid="share-cancel"
+          >
+            取消
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => void handleCreateLink()}
+            disabled={shareBusy}
+            data-testid="share-submit"
+          >
+            {shareBusy ? '创建中…' : '创建'}
           </Button>
         </DialogActions>
       </Dialog>

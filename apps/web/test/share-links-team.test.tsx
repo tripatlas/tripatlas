@@ -137,6 +137,35 @@ function renderTeam(role: 'owner' | 'participant'): void {
   );
 }
 
+/** 让匹配 POST 的请求挂起直到 release()，用于验证提交中的禁用态与防重入。 */
+function gateNextPost(pathSuffix: string): { release: () => void; count: () => number } {
+  const baseFetch = globalThis.fetch;
+  let releaseGate!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve;
+  });
+  let activations = 0;
+  globalThis.fetch = (async (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (method === 'POST' && url.includes(pathSuffix)) {
+      activations += 1;
+      await gate;
+    }
+    return baseFetch(input, init);
+  }) as typeof globalThis.fetch;
+  return {
+    release: () => {
+      globalThis.fetch = baseFetch;
+      releaseGate();
+    },
+    count: () => activations,
+  };
+}
+
 describe('团队页 · 分享链接权限与配置展示', () => {
   beforeEach(() => {
     fakeServer.install();
@@ -292,5 +321,118 @@ describe('团队页 · 分享链接权限与配置展示', () => {
       (request) => request.method === 'POST' && request.path === `/api/plans/${PLAN_ID}/share-links`,
     );
     expect(post?.body).toMatchObject({ expires_at: null });
+  });
+
+  it('生成邀请失败时在弹窗内提示，不写入页面级通知', async () => {
+    seedBase();
+    signIn('owner@share.local');
+    renderTeam('owner');
+    await screen.findByTestId(`member-row-${OWNER_ID}`);
+
+    fireEvent.click(screen.getByTestId('invite-member'));
+    fakeServer.failNext(
+      (request) =>
+        request.method === 'POST' &&
+        request.path === `/api/plans/${PLAN_ID}/members/invitations`,
+      { status: 500, code: 'INTERNAL_ERROR', message: '生成邀请失败' },
+    );
+    fireEvent.click(screen.getByTestId('generate-invite-link'));
+
+    const error = await screen.findByTestId('invite-error');
+    expect(error.textContent).toContain('生成邀请失败');
+    expect(screen.queryByTestId('team-notice')).toBeNull();
+    expect(screen.queryByTestId('invite-link')).toBeNull();
+    expect((screen.getByTestId('generate-invite-link') as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId('invite-close') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('生成邀请进行中禁用关闭与重复提交，完成后展示链接', async () => {
+    seedBase();
+    signIn('owner@share.local');
+    renderTeam('owner');
+    await screen.findByTestId(`member-row-${OWNER_ID}`);
+
+    const gate = gateNextPost(`/api/plans/${PLAN_ID}/members/invitations`);
+    try {
+      fireEvent.click(screen.getByTestId('invite-member'));
+      const submit = screen.getByTestId('generate-invite-link') as HTMLButtonElement;
+      fireEvent.click(submit);
+      await waitFor(() => expect(gate.count()).toBe(1));
+
+      expect(submit.disabled).toBe(true);
+      expect(submit.textContent).toContain('生成中…');
+      expect((screen.getByTestId('invite-close') as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(submit);
+      fireEvent.click(submit);
+      expect(gate.count()).toBe(1);
+
+      gate.release();
+      await screen.findByTestId('invite-link');
+      await waitFor(() => {
+        expect((screen.getByTestId('generate-invite-link') as HTMLButtonElement).disabled).toBe(false);
+        expect((screen.getByTestId('invite-close') as HTMLButtonElement).disabled).toBe(false);
+      });
+      expect(gate.count()).toBe(1);
+    } finally {
+      gate.release();
+    }
+  });
+
+  it('创建分享失败时在弹窗内提示、保留弹窗，重新打开后清空错误', async () => {
+    seedBase();
+    signIn('owner@share.local');
+    renderTeam('owner');
+    await screen.findByTestId(`member-row-${OWNER_ID}`);
+
+    fireEvent.click(await screen.findByTestId('create-share-link'));
+    fakeServer.failNext(
+      (request) =>
+        request.method === 'POST' && request.path === `/api/plans/${PLAN_ID}/share-links`,
+      { status: 403, code: 'FORBIDDEN', message: '没有权限创建分享链接' },
+    );
+    fireEvent.click(screen.getByTestId('share-submit'));
+
+    const error = await screen.findByTestId('share-create-error');
+    expect(error.textContent).toContain('没有权限创建分享链接');
+    expect(screen.queryByTestId('team-notice')).toBeNull();
+    expect(fakeServer.state.shareLinks.length).toBe(0);
+    expect(screen.getByTestId('share-link-dialog')).toBeTruthy();
+    expect((screen.getByTestId('share-cancel') as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(screen.getByTestId('share-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('share-link-dialog')).toBeNull());
+    fireEvent.click(screen.getByTestId('create-share-link'));
+    expect(screen.queryByTestId('share-create-error')).toBeNull();
+  });
+
+  it('创建分享进行中禁用取消与提交，重复点击只创建一个链接', async () => {
+    seedBase();
+    signIn('owner@share.local');
+    renderTeam('owner');
+    await screen.findByTestId(`member-row-${OWNER_ID}`);
+
+    const gate = gateNextPost(`/api/plans/${PLAN_ID}/share-links`);
+    try {
+      fireEvent.click(await screen.findByTestId('create-share-link'));
+      const submit = screen.getByTestId('share-submit') as HTMLButtonElement;
+      fireEvent.click(submit);
+      await waitFor(() => expect(gate.count()).toBe(1));
+
+      expect(submit.disabled).toBe(true);
+      expect(submit.textContent).toContain('创建中…');
+      expect((screen.getByTestId('share-cancel') as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(submit);
+      fireEvent.click(submit);
+      expect(gate.count()).toBe(1);
+      expect(fakeServer.state.shareLinks.length).toBe(0);
+
+      gate.release();
+      await waitFor(() => expect(fakeServer.state.shareLinks.length).toBe(1));
+      await waitFor(() => expect(screen.queryByTestId('share-link-dialog')).toBeNull());
+      expect((await screen.findByTestId('team-notice')).textContent).toContain('分享链接已创建');
+      expect(gate.count()).toBe(1);
+    } finally {
+      gate.release();
+    }
   });
 });
