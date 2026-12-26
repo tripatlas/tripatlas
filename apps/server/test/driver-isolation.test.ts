@@ -118,12 +118,12 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
     expect(generic).toEqual([...generic].sort());
   });
 
-  it('迁移目录仅保留两份完整初始化基线，方言文件按驱动覆盖同名通用基线', () => {
-    expect([...migrationFiles].sort()).toEqual(['001_init.pg.sql', '001_init.sql']);
+  it('迁移目录仅保留通用基线与 PostgreSQL 搜索索引增量，方言文件按驱动覆盖同名通用基线', () => {
+    expect([...migrationFiles].sort()).toEqual(['001_init.sql', '002_plan_search_trgm.pg.sql']);
     const sqliteFiles = selectMigrationFiles(migrationFiles, 'sqlite');
     const postgresFiles = selectMigrationFiles(migrationFiles, 'postgres');
     expect(sqliteFiles).toEqual(['001_init.sql']);
-    expect(postgresFiles).toEqual(['001_init.pg.sql']);
+    expect(postgresFiles).toEqual(['001_init.sql', '002_plan_search_trgm.pg.sql']);
 
     const synthetic = ['001_init.sql', '001_init.pg.sql', '002_fork.pg.sql'];
     expect(selectMigrationFiles(synthetic, 'sqlite')).toEqual(['001_init.sql']);

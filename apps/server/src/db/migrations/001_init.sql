@@ -7,7 +7,7 @@
 -- - 布尔一律用 INTEGER 0/1；时间一律为 ISO 8601 UTC 文本；金额一律为整数（分）
 -- - revision 使用 BIGINT，确保 52 位确定性哈希修订号在两种数据库上都能保存
 --
--- PostgreSQL 使用完整基线 001_init.pg.sql（同基名覆盖本文件，并追加 pg_trgm 搜索索引）。
+-- PostgreSQL 专属的 trigram 搜索索引与扩展位于 002_plan_search_trgm.pg.sql。
 -- ============================================================================
 
 CREATE TABLE users (

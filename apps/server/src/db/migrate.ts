@@ -2,7 +2,7 @@
  * 迁移执行器：双库同源约定与失败回滚。
  *
  * 规则：
- * 1. 文件命名 `NNN_name.sql`，按**文件名**升序执行；SQLite 使用通用结构基线 `001_init.sql`，PostgreSQL 使用完整基线 `001_init.pg.sql`（同基名覆盖通用文件）；
+ * 1. 文件命名 `NNN_name.sql`，按**文件名**升序执行；SQLite 与 PostgreSQL 共用通用结构基线 `001_init.sql`，PostgreSQL 专属增量（搜索索引等）使用 `.pg.sql` 后缀且只在 PostgreSQL 执行（同基名 `.pg.sql` 覆盖通用文件）；
  * 2. **同一套 `.sql` 在 SQLite 与 PostgreSQL 上执行** —— 方言差异通过
  * `NNN_name.pg.sql` / `NNN_name.sqlite.sql` 表达：
  * - 存在同基名的通用文件时，driver 专属文件**覆盖**通用文件；
