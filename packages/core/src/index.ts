@@ -146,8 +146,23 @@ export {
   MEMBER_DISPLAY_NAME_MAX_LENGTH,
   normalizeMemberDisplayName,
   normalizeMemberContact,
+  canViewMemberContact,
+  buildMemberDirectoryView,
   type AssignableMemberRole,
+  type MemberDirectoryView,
+  type MemberDirectoryViewInput,
 } from './services/memberRules.js';
+export {
+  buildItineraryVersionSummary,
+  type ItineraryVersionSummaryInput,
+  type ItineraryVersionSummaryWire,
+} from './services/itineraryVersionRules.js';
+export {
+  buildPublicPlanDTO,
+  type BuildPublicPlanDTOInput,
+  type PublicPlanDTO,
+  type PublicStay,
+} from './services/publicPlanDto.js';
 export type { ItineraryService } from './services/itineraryService.js';
 export {
   validateExpenseBaseFields,

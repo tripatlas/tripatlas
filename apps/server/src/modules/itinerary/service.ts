@@ -9,6 +9,7 @@ import {
   compileStoredTrip,
   computeDraftPlanSync,
   fingerprintTripData,
+  buildItineraryVersionSummary,
   isTripV1,
   mergeTripIssues,
   planDayCount,
@@ -124,40 +125,26 @@ export interface ItineraryView {
  *
  * @param row 版本行。
  */
-function asArchiveKind(value: string | null | undefined): ItineraryArchiveKind | null {
-  return value === 'named' || value === 'auto' ? value : null;
-}
-
-function asArchiveTrigger(value: string | null | undefined): ItineraryArchiveTrigger | null {
-  return value === 'draft_apply' ||
-    value === 'archive_restore' ||
-    value === 'import_overwrite' ||
-    value === 'ai_direct_write' ||
-    value === 'mcp_direct_write'
-    ? value
-    : null;
-}
-
 export function toVersionSummary(row: ItineraryVersionRow): ItineraryVersionSummary {
-  return {
+  return buildItineraryVersionSummary({
     id: row.id,
     kind: row.kind ?? 'version',
-    archive_kind: asArchiveKind(row.archive_kind),
-    archive_name: row.archive_name ?? null,
-    archive_trigger: asArchiveTrigger(row.archive_trigger),
-    version_no: row.version_no ?? 0,
-    display_order: row.display_order ?? row.version_no ?? 0,
+    archiveKind: row.archive_kind,
+    archiveName: row.archive_name,
+    archiveTrigger: row.archive_trigger,
+    versionNo: row.version_no,
+    displayOrder: row.display_order,
     source: row.source,
-    import_level: row.import_level,
-    derived_from_version_id: row.derived_from_version_id ?? null,
-    note: row.note ?? null,
+    importLevel: row.import_level,
+    derivedFromVersionId: row.derived_from_version_id,
+    note: row.note,
     fingerprint: row.fingerprint,
-    contract_version: row.contract_version,
-    renderer_version: row.renderer_version,
-    is_active: row.is_active === 1,
-    created_by: row.created_by,
-    created_at: row.created_at,
-  };
+    contractVersion: row.contract_version,
+    rendererVersion: row.renderer_version,
+    isActive: row.is_active === 1,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+  });
 }
 
 /**

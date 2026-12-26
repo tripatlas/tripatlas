@@ -7,7 +7,7 @@
  * 【公开花名册】每次成员增删改都会重写 `plans.public_roster_json`
  * —— 分享模块只读这一列，从而在数据访问层也保持与成员域的物理隔离。
  */
-import { normalizeMemberDisplayName } from '@tripatlas/core';
+import { buildMemberDirectoryView, canViewMemberContact, normalizeMemberDisplayName } from '@tripatlas/core';
 import { formatCents } from '@tripatlas/core/money';
 import { escapePathSegment, derivePublicRosterJson } from '@tripatlas/sync';
 
@@ -99,20 +99,23 @@ export interface CreatedInvitation {
 
 /** 行 → 视图。 */
 function toView(row: MemberRow, selfMemberId: string | null, canSeeContact: boolean): MemberView {
-  return {
-    id: row.member_id,
-    plan_id: row.plan_id,
-    display_name: row.display_name,
-    role: row.role,
-    avatar: row.avatar_url,
-    contact: row.contact_type,
-    contact_value: canSeeContact ? row.contact_value : null,
-    joined_at: row.joined_at,
-    status: row.status,
-    seq: row.seq,
-    is_me: row.member_id === selfMemberId,
-    is_anonymous: row.user_id === null,
-  };
+  return buildMemberDirectoryView(
+    {
+      id: row.member_id,
+      planId: row.plan_id,
+      displayName: row.display_name,
+      role: row.role,
+      avatar: row.avatar_url,
+      contact: row.contact_type,
+      contactValue: row.contact_value,
+      joinedAt: row.joined_at,
+      status: row.status,
+      seq: row.seq,
+      userId: row.user_id,
+    },
+    selfMemberId,
+    canSeeContact,
+  );
 }
 
 /** 重写公开花名册冗余列（共享投影规则：仅 active 成员、seq 升序、memberId 次序稳定）。 */
@@ -147,7 +150,7 @@ export async function listMembers(
   selfMemberId: string,
 ): Promise<MemberView[]> {
   const rows = await deps.members.listByPlan(planId);
-  const canSeeContact = role === 'owner';
+  const canSeeContact = canViewMemberContact(role);
   return rows.map((row) => toView(row, selfMemberId, canSeeContact));
 }
 

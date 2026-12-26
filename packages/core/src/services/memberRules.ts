@@ -31,3 +31,62 @@ export function normalizeMemberContact(
     ? { contactType, contactValue: value }
     : { contactType };
 }
+
+/** 成员目录列表的可见联系方式规则：仅计划所有者可查看成员联系方式。 */
+export function canViewMemberContact(role: string): boolean {
+  return role === 'owner';
+}
+
+/** 成员目录视图输入（服务端数据库行或测试桩行归一后）。 */
+export interface MemberDirectoryViewInput {
+  id: string;
+  planId: string;
+  displayName: string;
+  role: MemberRole;
+  avatar?: string | null;
+  contact: 'phone' | 'email' | 'none';
+  contactValue?: string | null;
+  joinedAt: string;
+  status: string;
+  seq: number;
+  /** 未绑定账号的匿名成员为 null。 */
+  userId: string | null;
+}
+
+/** 成员目录视图（wire 形状）；联系方式按调用方角色可见性裁剪。 */
+export interface MemberDirectoryView {
+  id: string;
+  plan_id: string;
+  display_name: string;
+  role: MemberRole;
+  avatar: string | null;
+  contact: 'phone' | 'email' | 'none';
+  contact_value: string | null;
+  joined_at: string;
+  status: string;
+  seq: number;
+  is_me: boolean;
+  is_anonymous: boolean;
+}
+
+/** 构造成员目录视图：字段白名单 + 本人标记 + 匿名标记 + 联系方式可见性。 */
+export function buildMemberDirectoryView(
+  input: MemberDirectoryViewInput,
+  selfMemberId: string | null,
+  canSeeContact: boolean,
+): MemberDirectoryView {
+  return {
+    id: input.id,
+    plan_id: input.planId,
+    display_name: input.displayName,
+    role: input.role,
+    avatar: input.avatar ?? null,
+    contact: input.contact,
+    contact_value: canSeeContact ? (input.contactValue ?? null) : null,
+    joined_at: input.joinedAt,
+    status: input.status,
+    seq: input.seq,
+    is_me: input.id === selfMemberId,
+    is_anonymous: input.userId === null,
+  };
+}

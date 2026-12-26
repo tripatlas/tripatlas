@@ -263,8 +263,12 @@ describe('分享模块的物理隔离（分享域的模块图禁令 / 分享域�
     expect(offenders).toEqual([]);
   });
 
-  it('分享模块的 publicDto 是白名单构造：顶层字段恰好 4 个', () => {
-    const content = readFileSync(join(MODULES_ROOT, 'share', 'publicDto.ts'), 'utf8');
+  it('分享模块的 publicDto 委托共享白名单构造，顶层字段恰好 4 个', () => {
+    const shim = readFileSync(join(MODULES_ROOT, 'share', 'publicDto.ts'), 'utf8');
+    expect(shim).toContain("from '@tripatlas/core'");
+    expect(shim).not.toContain('...');
+    const sharedPath = resolve(process.cwd(), '../../packages/core/src/services/publicPlanDto.ts');
+    const content = readFileSync(sharedPath, 'utf8');
     expect(content).toContain('plan_public');
     expect(content).toContain('itinerary');
     expect(content).toContain('budget_items');

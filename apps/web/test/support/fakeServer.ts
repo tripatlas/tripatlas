@@ -12,11 +12,17 @@
 
 import {
   applyTripOps,
+  buildDraftConflict,
+  buildItineraryVersionSummary,
+  buildMemberDirectoryView,
+  buildPublicPlanDTO,
+  canViewMemberContact,
   compileStoredTrip,
   fingerprintTripData,
   isTripV1,
   tripPlanContextFromPlan,
   TripOpError,
+  type Phase,
   type Trip,
   type TripMove,
   type TripOp,
@@ -87,6 +93,10 @@ export interface FakeVersion {
  is_active: boolean;
  /** 行种类：编号版本（缺省）或未封存快照。 */
  kind?: 'version' | 'snapshot';
+ archive_kind?: 'named' | 'auto' | null;
+ archive_name?: string | null;
+ archive_trigger?: 'draft_apply' | 'archive_restore' | 'import_overwrite' | 'ai_direct_write' | 'mcp_direct_write' | null;
+ display_order?: number;
  /** 派生来源版本（快照指向基线编号版本）。 */
  derived_from_version_id?: string | null;
  created_by?: string | null;
@@ -354,43 +364,55 @@ function compileForPlan(trip: Trip, plan: FakePlan) {
 }
 
 /** 成员视图。 */
-function memberView(m: FakeMember, selfId: string | null): Record<string, unknown> {
- const isMe = m.id === selfId;
- return {
- id: m.id,
- plan_id: m.plan_id,
- display_name: m.display_name,
- role: m.role,
- avatar: m.avatar ?? null,
- contact: m.contact,
- contact_value: m.contact_value ?? null,
- joined_at: m.joined_at,
- status: m.status,
- seq: m.seq,
- is_me: isMe,
- };
+/** 成员视图。 */
+function memberView(
+ m: FakeMember,
+ selfId: string | null,
+ canSeeContact: boolean,
+) {
+ return buildMemberDirectoryView(
+  {
+   id: m.id,
+   planId: m.plan_id,
+   displayName: m.display_name,
+   role: m.role,
+   avatar: m.avatar,
+   contact: m.contact,
+   contactValue: m.contact_value,
+   joinedAt: m.joined_at,
+   status: m.status,
+   seq: m.seq,
+   userId: m.user_id === '' ? null : m.user_id,
+  },
+  selfId,
+  canSeeContact,
+ );
 }
 
 /** 版本列表与当前生效版本。 */
-function versionSummary(v: FakeVersion): Record<string, unknown> {
- return {
- id: v.id,
- version_no: v.version_no,
- source: v.source,
- import_level: v.import_level ?? null,
- note: v.note ?? null,
- fingerprint: v.fingerprint,
- contract_version: v.contract_version,
- renderer_version: v.renderer_version,
- is_active: v.is_active,
- kind: v.kind ?? 'version',
- derived_from_version_id: v.derived_from_version_id ?? null,
- created_by: v.created_by ?? null,
- created_at: v.created_at,
- };
+function versionSummary(v: FakeVersion) {
+ return buildItineraryVersionSummary({
+  id: v.id,
+  kind: v.kind,
+  archiveKind: v.archive_kind,
+  archiveName: v.archive_name,
+  archiveTrigger: v.archive_trigger,
+  versionNo: v.version_no,
+  displayOrder: v.display_order,
+  source: v.source,
+  importLevel: v.import_level ?? 'L0',
+  derivedFromVersionId: v.derived_from_version_id,
+  note: v.note,
+  fingerprint: v.fingerprint,
+  contractVersion: v.contract_version,
+  rendererVersion: v.renderer_version,
+  isActive: v.is_active,
+  createdBy: v.created_by,
+  createdAt: v.created_at,
+ });
 }
 
-/** 版本详情与当前版本。 */
+
 function versionDetail(v: FakeVersion): Record<string, unknown> {
  return { ...versionSummary(v), data: v.data, trip: v.trip, phases: v.phases, import_report: {} };
 }
@@ -499,138 +521,42 @@ function shareLinkView(link: FakeShareLink): Record<string, unknown> {
  };
 }
 
-/** 公开分享 DTO（物理隔离：仅行程域）。 */
+/** 公开分享 DTO（与真实服务端共用同一份白名单构造器）。 */
 function publicDto(plan: FakePlan, link: FakeShareLink): Record<string, unknown> {
- const frozen = link.mode === 'frozen' && link.frozen_version_id
- ? state.versions.find((v) => v.id === link.frozen_version_id)
- : undefined;
- const v = frozen ?? activeVersion(plan.id) ?? state.versions.find((x) => x.plan_id === plan.id);
- const trip = (v?.data ?? {}) as Record<string, unknown>;
- const meta = (trip['meta'] as Record<string, unknown>) ?? {};
- const includeNotes = link.include_notes;
- const stripNote = <T extends Record<string, unknown>>(arr: T[]): T[] =>
- includeNotes ? arr : arr.map((item) => {
- const copy = { ...item };
- delete copy['note'];
- return copy;
- });
- const includeBudget = link.include_budget;
- const days = Array.isArray(trip['days']) ? (trip['days'] as Array<Record<string, unknown>>) : [];
- const budget = Array.isArray(trip['budget_items'])
- ? (trip['budget_items'] as Array<Record<string, unknown>>)
- : [];
- const overviewRaw = (trip['overview'] as Record<string, unknown> | undefined) ?? { kpis: [], route: [], decisions: [] };
- const overview = includeBudget
- ? overviewRaw
- : {
- ...overviewRaw,
- kpis: Array.isArray(overviewRaw['kpis'])
- ? (overviewRaw['kpis'] as Array<Record<string, unknown>>).filter((kpi) => kpi['label'] !== '预算估算')
- : [],
- };
- const staysRaw = Array.isArray(trip['stays']) ? (trip['stays'] as Array<Record<string, unknown>>) : [];
- const stays = includeBudget
- ? staysRaw
- : staysRaw.map((stay) => {
- const copy = { ...stay };
- delete copy['price_range'];
- return copy;
- });
- const placeInfosRaw = (trip['place_infos'] as Record<string, Record<string, unknown>> | undefined) ?? {};
- const placeInfos = includeBudget
- ? placeInfosRaw
- : Object.fromEntries(
- Object.entries(placeInfosRaw).map(([key, info]) => {
- const copy = { ...info };
- if (typeof copy['ticket_note'] === 'string') {
- const note = copy['ticket_note']
- .split('；')
- .filter((part) => !/^门票约\s/.test(part.trim()))
- .join('；');
- if (note) copy['ticket_note'] = note;
- else delete copy['ticket_note'];
- }
- return [key, copy];
- }),
- );
- const ratingsRaw = (trip['ratings'] as Record<string, Record<string, unknown>> | undefined) ?? {};
- const ratings = includeBudget
- ? ratingsRaw
- : Object.fromEntries(
- Object.entries(ratingsRaw).map(([key, rating]) => {
- const copy = { ...rating };
- delete copy['ticket'];
- return [key, copy];
- }),
- );
- const segmentsRaw = Array.isArray(trip['segments']) ? (trip['segments'] as Array<Record<string, unknown>>) : [];
- const segments = includeBudget
- ? segmentsRaw
- : segmentsRaw.map((segment) => {
- const copy = { ...segment };
- delete copy['cost_text'];
- return copy;
- });
- const phasesRaw = Array.isArray(v?.phases) ? (v!.phases as Array<Record<string, unknown>>) : [];
- const phases = includeBudget
- ? phasesRaw
- : phasesRaw.map((phase) => {
- const copy = { ...phase };
- delete copy['budget_total_low'];
- delete copy['budget_total_high'];
- return copy;
- });
- const dto: Record<string, unknown> = {
- plan_public: {
- title: (trip['title'] as string) ?? plan.name,
- meta: {
- headcount: (meta['travelers'] as number) ?? plan.headcount,
- origin: (meta['origin'] as string) ?? plan.origin,
- destinations: (meta['destinations'] as string[]) ?? plan.destinations,
- ...(typeof meta['date_from'] === 'string' ? { start_date: meta['date_from'] } : {}),
- ...(typeof meta['date_to'] === 'string' ? { end_date: meta['date_to'] } : {}),
- days: (meta['days'] as number) ?? days.length,
- nights: (meta['nights'] as number) ?? Math.max(0, days.length - 1),
- },
- ...(link.show_members
- ? {
- members: state.members
- .filter((m) => m.plan_id === plan.id && m.status === 'active')
- .map((m) => ({ display_name: m.display_name })),
- }
- : {}),
- },
- itinerary: {
- contract_version: (trip['contract_version'] as string) ?? '2.0',
- renderer_version: (trip['renderer_version'] as string) ?? '1.3',
- title: (trip['title'] as string) ?? plan.name,
- meta: trip['meta'] ?? {},
- overview,
- stays,
- reminders: trip['reminders'] ?? [],
- days: stripNote(days),
- places: trip['places'] ?? [],
- place_infos: placeInfos,
- ratings,
- meals: trip['meals'] ?? {},
- segments,
- transit_details: trip['transit_details'] ?? {},
- phases,
- },
- public_meta: {
- share_id: link.id,
- generated_at: now(),
- includes_budget: link.include_budget,
- show_members: link.show_members,
- include_notes: includeNotes,
- show_map: link.show_map,
- renderer_version: (trip['renderer_version'] as string) ?? '1.3',
- contract_version: (trip['contract_version'] as string) ?? '2.0',
- read_only: true,
- },
- };
- if (link.include_budget) dto['budget_items'] = stripNote(budget);
- return dto;
+  const v =
+    link.mode === 'frozen' && link.frozen_version_id
+      ? state.versions.find((x) => x.id === link.frozen_version_id && x.plan_id === plan.id)
+      : activeVersion(plan.id);
+  const dto = buildPublicPlanDTO({
+    shareId: link.id,
+    includeBudget: link.include_budget,
+    showMembers: link.show_members,
+    includeNotes: link.include_notes,
+    showMap: link.show_map,
+    generatedAt: now(),
+    plan: {
+      name: plan.name,
+      subtitle: plan.subtitle ?? null,
+      origin: plan.origin,
+      destinations: plan.destinations,
+      headcount: plan.headcount,
+      start_date: plan.start_date ?? null,
+      end_date: plan.end_date ?? null,
+      days: null,
+      publicRoster: state.members
+        .filter((m) => m.plan_id === plan.id && m.status === 'active')
+        .map((m) => m.display_name),
+    },
+    itinerary: v
+      ? {
+          data: (v.data ?? {}) as Record<string, unknown>,
+          phases: (v.phases ?? []) as Phase[],
+          contractVersion: v.contract_version,
+          rendererVersion: v.renderer_version,
+        }
+      : null,
+  });
+  return dto as unknown as Record<string, unknown>;
 }
 
 /** 账单视图。 */
@@ -645,15 +571,13 @@ function draftView(d: FakeDraft): Record<string, unknown> {
    (latest, v) => (!latest || v.version_no > latest.version_no ? v : latest),
    undefined,
  );
- const conflict =
-   d.base_version_id !== null && currentRow && d.base_version_id !== currentRow.id
-     ? {
-         base_version_id: d.base_version_id,
-         current_version_id: currentRow.id,
-         base_version_no: d.base_version_no,
-         current_version_no: currentRow.version_no,
-       }
-     : null;
+ const conflict = buildDraftConflict(
+  d.base_version_id,
+  currentRow?.id ?? null,
+  d.base_version_no,
+  currentRow?.version_no ?? 0,
+ );
+
  const baseRow = d.base_version_id
    ? versions.find((v) => v.id === d.base_version_id)
    : undefined;
@@ -1388,7 +1312,11 @@ async function route(ctx: Ctx): Promise<Response> {
  const rows = state.members
  .filter((m) => m.plan_id === planId)
  .sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : a.seq - b.seq));
- return json(rows.map((m) => memberView(m, selfMember?.id ?? null)));
+ return json(rows.map((m) => memberView(
+   m,
+   selfMember?.id ?? null,
+   canViewMemberContact(selfMember?.role ?? ''),
+ )));
  }
  const inviteCreate = /^\/api\/plans\/([^/]+)\/members\/invitations$/.exec(path);
  if (inviteCreate && method === 'POST') {
@@ -1408,7 +1336,8 @@ async function route(ctx: Ctx): Promise<Response> {
  const m = state.members.find((x) => x.plan_id === memberPatch[1] && x.id === memberPatch[2]);
  if (!m) return errorRes(404, 'NOT_FOUND', '成员不存在');
  m.role = (body['role'] as FakeMember['role']) ?? m.role;
- return json(memberView(m, memberOf(m.plan_id, userId)?.id ?? null));
+ const actor = memberOf(m.plan_id, userId);
+ return json(memberView(m, actor?.id ?? null, canViewMemberContact(actor?.role ?? '')));
  }
  if (memberPatch && method === 'DELETE') {
  const m = state.members.find((x) => x.plan_id === memberPatch[1] && x.id === memberPatch[2]);
