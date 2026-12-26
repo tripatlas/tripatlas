@@ -136,9 +136,55 @@ export function sanitizeExpensePatch(patch: Record<string, unknown>): Record<str
   return clean;
 }
 
+interface DecimalFraction {
+  numerator: bigint;
+  denominator: bigint;
+}
+
+/** 把 JS 数字的最短十进制表示（含指数形式）拆成精确分数，避免二进制浮点舍入误差。 */
+function decimalFraction(value: number): DecimalFraction {
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(value));
+  if (!match) {
+    throw new ExpenseRuleError('VALIDATION', { fields: { fx_rate: '汇率必须为正数' } }, '汇率必须为正数');
+  }
+  const whole = match[1] ?? '0';
+  const fraction = match[2] ?? '';
+  const exponent = Number(match[3] ?? '0');
+  const numerator = BigInt(`${whole}${fraction}`);
+  const scale = fraction.length - exponent;
+  if (scale <= 0) {
+    return { numerator: numerator * 10n ** BigInt(-scale), denominator: 1n };
+  }
+  return { numerator, denominator: 10n ** BigInt(scale) };
+}
+
+/** 对精确分数按 Math.round 语义取整：四舍五入，恰好一半时向正无穷方向取整。 */
+function roundHalfUp(numerator: bigint, denominator: bigint): bigint {
+  const scaled = numerator * 2n + denominator;
+  const divisor = denominator * 2n;
+  let quotient = scaled / divisor;
+  if (scaled < 0n && scaled % divisor !== 0n) quotient -= 1n;
+  return quotient;
+}
+
 /** 按快照汇率计算人民币金额，并保证不超出安全整数范围。 */
 export function computeExpenseAmountCny(amount: number, fxRate: number | null): number {
-  const value = fxRate ? Math.round(amount * fxRate) : amount;
+  if (!Number.isSafeInteger(amount)) {
+    throw new ExpenseRuleError(
+      'VALIDATION',
+      { fields: { amount: '金额必须是安全整数（单位：分）' } },
+      '金额必须是安全整数（单位：分）',
+    );
+  }
+  let rounded = BigInt(amount);
+  if (fxRate !== null) {
+    if (!Number.isFinite(fxRate) || fxRate <= 0) {
+      throw new ExpenseRuleError('VALIDATION', { fields: { fx_rate: '汇率必须为正数' } }, '汇率必须为正数');
+    }
+    const rate = decimalFraction(fxRate);
+    rounded = roundHalfUp(BigInt(amount) * rate.numerator, rate.denominator);
+  }
+  const value = Number(rounded);
   if (!Number.isSafeInteger(value)) {
     throw new ExpenseRuleError('VALIDATION', { fields: { amount: '金额换算后超出可表示范围' } }, '金额过大');
   }

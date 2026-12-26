@@ -72,6 +72,24 @@ describe('expenses rules', () => {
     expect(error.message).toBe('金额过大');
   });
 
+  it('换汇金额按十进制整数缩放四舍五入，避免浮点舍入误差', () => {
+    expect(computeExpenseAmountCny(100, 1.005)).toBe(101);
+    expect(computeExpenseAmountCny(1000, 1.005)).toBe(1005);
+    expect(computeExpenseAmountCny(100, 0.29)).toBe(29);
+    expect(computeExpenseAmountCny(3, 0.5)).toBe(2);
+    expect(computeExpenseAmountCny(100, 1.005e2)).toBe(10050);
+    expect(computeExpenseAmountCny(1_000_000_000, 1e-7)).toBe(100);
+    expect(computeExpenseAmountCny(1_000_000_000, 0.0000001)).toBe(100);
+
+    const zeroRate = catchRuleError(() => computeExpenseAmountCny(100, 0));
+    expect(zeroRate.details).toEqual({ fields: { fx_rate: '汇率必须为正数' } });
+    expect(zeroRate.message).toBe('汇率必须为正数');
+    expect(catchRuleError(() => computeExpenseAmountCny(100, -1)).message).toBe('汇率必须为正数');
+    expect(catchRuleError(() => computeExpenseAmountCny(100, Number.NaN)).message).toBe('汇率必须为正数');
+    expect(catchRuleError(() => computeExpenseAmountCny(100, Number.POSITIVE_INFINITY)).message).toBe('汇率必须为正数');
+    expect(catchRuleError(() => computeExpenseAmountCny(1.5, null)).message).toBe('金额必须是安全整数（单位：分）');
+  });
+
   it('四种分摊方式都按共享引擎生成份额快照', () => {
     const members = ['a', 'b', 'c'];
     expect(computeExpenseShares({ amount: 100, split_mode: 'equal' }, ['a', 'b', 'c'], members, members)).toEqual({
