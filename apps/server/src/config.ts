@@ -376,8 +376,8 @@ function randomSecret(): string {
   return randomBytes(64).toString('hex');
 }
 
-/** 默认管理员口令的最短长度（与 `/api/auth/register` 的口令校验保持一致）。 */
-const MIN_ADMIN_PASSWORD_LENGTH = 8;
+/** 默认管理员口令的最短长度（超管账号，高于普通注册接口的 8 位下限）。 */
+const MIN_ADMIN_PASSWORD_LENGTH = 12;
 
 /** 默认管理员邮箱格式（只做「像邮箱」的基础校验，真正的规范化交给数据库与业务层）。 */
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -390,8 +390,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * - 只给口令 → 没有账号主体，口令无处落地。
  * 两种半截配置都在**启动时**失败，而不是让运维在登录页上反复试错。
  *
- * 【为什么口令有下限】注册接口要求 ≥ 8 位；默认管理员是**超管**，
- * 更不应该允许比普通注册更弱的口令。显式给错就失败，不静默截断/补位。
+ * 【为什么口令有下限】普通注册接口要求 ≥ 8 位；默认管理员是**超管**，
+ * 至少 12 位，且显式给错就失败，不静默截断/补位。
  *
  * @param env 环境变量集合。
  * @returns 未配置时返回 `{ email: null, password: null }`。

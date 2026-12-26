@@ -69,7 +69,6 @@
 
 ### 文档与仓库合规
 
-- [ ] `[P2]` 修正默认管理员与备份保留文档：`.env.example`/README 说明 DEFAULT_ADMIN/PASSWORD 为 env 唯一真相源且重启覆盖改密、口令 ≥12；`BACKUP_RETENTION_DAYS` 与 Compose 透传、容器内备份示例：`.env.example`、`README.md`、`docker-compose.yml`。
 
 ## 暂不纳入当前方案
 
