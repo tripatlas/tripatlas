@@ -16,6 +16,7 @@ import {
   derivePhases,
   deriveStayBases,
   findPhaseForDay,
+  projectExpensePhase,
 } from '../../src/phase/index.js';
 import type { Expense } from '../../src/types/index.js';
 import { loadReferenceTrip } from '../helpers/fixture.js';
@@ -141,5 +142,46 @@ describe('C · 账单阶段归属', () => {
     const attribution = attributeExpensePhase(baseExpense, phases, { dayNo: 99 });
     expect(attribution.phase_id).toBeUndefined();
     expect(attribution.out_of_trip).toBe(true);
+  });
+
+  it('自动归属在行程外或无法解析日期时清除历史 phase_id', () => {
+    const stale: Expense = { ...baseExpense, phase_id: 'phase-1', phase_auto: true };
+    const noDate = attributeExpensePhase(stale, phases, {});
+    expect(noDate.phase_id).toBeUndefined();
+    expect(noDate.out_of_trip).toBe(true);
+
+    const outside = attributeExpensePhase(stale, phases, { dayNo: 99 });
+    expect(outside.phase_id).toBeUndefined();
+    expect(outside.out_of_trip).toBe(true);
+  });
+
+  it('手动覆盖在行程外或无日期解析时仍保留指定阶段', () => {
+    const manual: Expense = { ...baseExpense, phase_id: 'phase-2', phase_auto: false };
+    const outside = attributeExpensePhase(manual, phases, { dayNo: 99 });
+    expect(outside.phase_id).toBe('phase-2');
+    expect(outside.phase_auto).toBe(false);
+    expect(outside.out_of_trip).toBeUndefined();
+  });
+
+  it('projectExpensePhase 统一投影自动归属与手动覆盖', () => {
+    const stale: Expense = { ...baseExpense, phase_id: 'phase-1', phase_auto: true };
+    expect(projectExpensePhase(stale, attributeExpensePhase(stale, phases, { dayNo: 99 }))).toEqual({
+      phase_auto: true,
+      is_cross_phase_day: false,
+      out_of_trip: true,
+    });
+    expect(projectExpensePhase(stale, attributeExpensePhase(stale, phases, { dayNo: 5 }))).toEqual({
+      phase_id: 'phase-1',
+      phase_auto: true,
+      is_cross_phase_day: true,
+      out_of_trip: false,
+    });
+    const manual: Expense = { ...baseExpense, phase_id: 'phase-2', phase_auto: false };
+    expect(projectExpensePhase(manual, attributeExpensePhase(manual, phases, { dayNo: 99 }))).toEqual({
+      phase_id: 'phase-2',
+      phase_auto: false,
+      is_cross_phase_day: false,
+      out_of_trip: false,
+    });
   });
 });

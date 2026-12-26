@@ -9,7 +9,12 @@ import {
   computeExpenseShares,
   ExpenseRuleError,
 } from '@tripatlas/core/expenses';
-import { attributeExpensePhase, buildDateToDayResolver } from '@tripatlas/core/phase';
+import {
+  attributeExpensePhase,
+  buildDateToDayResolver,
+  projectExpensePhase,
+  type PhaseAttribution,
+} from '@tripatlas/core/phase';
 import { settle, personalStats, type Share } from '@tripatlas/core/split';
 import type {
   Expense,
@@ -150,25 +155,21 @@ function calculatePhase(
   phaseId: string | null | undefined,
   phaseAuto: boolean,
   baseExpense: Expense,
-): { phase_id: string | null; phase_auto: boolean; is_cross_phase_day: boolean; out_of_trip: boolean } {
+): PhaseAttribution {
   if (!phaseAuto) {
-    return { phase_id: phaseId ?? null, phase_auto: false, is_cross_phase_day: false, out_of_trip: false };
+    return phaseId
+      ? { phase_id: phaseId, phase_auto: false, is_cross_phase_day: false }
+      : { phase_auto: false, is_cross_phase_day: false };
   }
-  if (!active || active.phases.length === 0) {
-    return { phase_id: null, phase_auto: true, is_cross_phase_day: false, out_of_trip: false };
+  if (!active) {
+    return { phase_auto: true, is_cross_phase_day: false, out_of_trip: true };
   }
   const dateToDayNo = buildDateToDayResolver(active.data.days);
-  const attribution = attributeExpensePhase(
+  return attributeExpensePhase(
     { ...baseExpense, occurred_on: occurredOn, phase_id: undefined, phase_auto: true },
     active.phases,
     { dateToDayNo },
   );
-  return {
-    phase_id: attribution.phase_id ?? null,
-    phase_auto: true,
-    is_cross_phase_day: attribution.is_cross_phase_day,
-    out_of_trip: attribution.out_of_trip === true,
-  };
 }
 
 export function validateExpenseBaseFields(fields: { occurred_on: string; amount: number; category: string; payment_method: string; unit_basis: string; split_mode: string; currency: string }): void {
@@ -183,8 +184,12 @@ export function validateExpenseBaseFields(fields: { occurred_on: string; amount:
   if (!/^[A-Z]{3}$/.test(fields.currency)) throw new AppError('VALIDATION', '货币代码应为三位大写字母');
 }
 
-function toRecordView(record: ExpenseRecord, attribution?: { is_cross_phase_day: boolean; out_of_trip: boolean }): ExpenseWithPhase {
-  return { ...record, ...(attribution ?? {}) };
+function toRecordView(record: ExpenseRecord, attribution?: PhaseAttribution): ExpenseWithPhase {
+  if (!attribution) return { ...record };
+  const projection = projectExpensePhase(record, attribution);
+  const view: ExpenseWithPhase = { ...record, ...projection };
+  if (!projection.phase_id) delete view.phase_id;
+  return view;
 }
 
 export function createExpenseService(deps: {
@@ -257,12 +262,8 @@ export function createExpenseService(deps: {
   }
 
   function decorate(record: ExpenseRecord, activeTrip: { data: TripData; phases: Phase[] } | null): ExpenseWithPhase {
-    if (!activeTrip || activeTrip.phases.length === 0) return toRecordView(record);
     const attribution = calculatePhase(activeTrip, record.occurred_on, record.phase_id, record.phase_auto, record);
-    return toRecordView(record, {
-      is_cross_phase_day: attribution.is_cross_phase_day,
-      out_of_trip: attribution.out_of_trip,
-    });
+    return toRecordView(record, attribution);
   }
 
   async function requireRecord(planId: string, expenseId: string): Promise<ExpenseRecord> {
@@ -389,22 +390,25 @@ export function createExpenseService(deps: {
         input.phase_auto ?? true,
         base,
       );
+      const phaseProjection = projectExpensePhase(
+        { phase_auto: input.phase_auto ?? true, phase_id: input.phase_id ?? undefined },
+        phase,
+      );
       const record: ExpenseRecord = {
         ...base,
-        phase_id: phase.phase_id ?? undefined,
-        phase_auto: phase.phase_auto,
+        ...(phaseProjection.phase_id ? { phase_id: phaseProjection.phase_id } : {}),
+        phase_auto: phaseProjection.phase_auto,
         planId,
         createdAt: now,
         updatedAt: now,
         revision: 0,
       };
-      if (!record.phase_id) delete record.phase_id;
       await store.transaction(async (tx) => {
         await tx.expenses.insert(record);
         const current = await tx.plans.findById(planId);
         if (current) await tx.plans.update({ ...current, updated_at: now, revision: current.revision + 1 });
       });
-      return toRecordView(record, { is_cross_phase_day: phase.is_cross_phase_day, out_of_trip: phase.out_of_trip });
+      return toRecordView(record, phase);
     },
 
     async update(planId: string, expenseId: string, patch: ExpensePatch): Promise<ExpenseWithPhase> {
@@ -487,22 +491,21 @@ export function createExpenseService(deps: {
         }),
       };
       const phaseAuto = patch.phase_auto ?? existing.phase_auto;
-      const phase = calculatePhase(
-        ctx.activeTrip,
-        occurredOn,
-        patch.phase_id !== undefined ? patch.phase_id : existing.phase_id,
-        phaseAuto,
-        base,
+      const phaseIdInput = patch.phase_id !== undefined ? patch.phase_id : existing.phase_id;
+      const phase = calculatePhase(ctx.activeTrip, occurredOn, phaseIdInput, phaseAuto, base);
+      const phaseProjection = projectExpensePhase(
+        { phase_auto: phaseAuto, phase_id: phaseIdInput ?? undefined },
+        phase,
       );
       const updated: ExpenseRecord = {
         ...existing,
         ...base,
-        phase_id: phase.phase_id ?? undefined,
-        phase_auto: phase.phase_auto,
+        ...(phaseProjection.phase_id ? { phase_id: phaseProjection.phase_id } : {}),
+        phase_auto: phaseProjection.phase_auto,
         updatedAt: clock.nowIso(),
         revision: existing.revision + 1,
       };
-      if (!updated.phase_id) delete updated.phase_id;
+      if (!phaseProjection.phase_id) delete updated.phase_id;
       if (patch.note !== undefined && !patch.note) delete updated.note;
       if (fxRate === null) delete updated.fx_rate;
       if (patch.unit_price === null) delete updated.unit_price;
@@ -515,7 +518,7 @@ export function createExpenseService(deps: {
         const current = await tx.plans.findById(planId);
         if (current) await tx.plans.update({ ...current, updated_at: updated.updatedAt, revision: current.revision + 1 });
       });
-      return toRecordView(updated, { is_cross_phase_day: phase.is_cross_phase_day, out_of_trip: phase.out_of_trip });
+      return toRecordView(updated, phase);
     },
 
     async delete(planId: string, expenseId: string): Promise<void> {

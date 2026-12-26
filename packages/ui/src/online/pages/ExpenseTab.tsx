@@ -38,9 +38,10 @@ import { useRefreshOnFocus, useSyncPortRefresh } from '../hooks/useRefreshOnFocu
 import { useTabSlide } from '../hooks/useTabSlide.js';
 import { buildReturnState } from '../lib/navigation.js';
 import {
-  computeExpensePhase,
+  OUT_OF_TRIP_PHASE_KEY,
   computePersonalStats,
   computeSettlement,
+  projectExpensePhaseView,
   safeTravelers,
 } from '../lib/expenseShares.js';
 import { useOnlineServices } from '../services.js';
@@ -160,6 +161,17 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     [version, plan.travelers],
   );
 
+  /** 账单的有效阶段键（自动推导的行程外账单一律归入 `OUT_OF_TRIP_PHASE_KEY`）：汇总与筛选共用。 */
+  const expensePhaseKeys = useMemo(() => {
+    const days = version?.data.days ?? [];
+    const keys = new Map<string, string>();
+    for (const expense of rows) {
+      const projection = projectExpensePhaseView(expense, phases, days);
+      keys.set(expense.id, projection.phase_id ?? OUT_OF_TRIP_PHASE_KEY);
+    }
+    return keys;
+  }, [rows, phases, version]);
+
   /** 按阶段汇总（估算 vs 实际）。 */
   const phaseSummary = useMemo(() => {
     const buckets = new Map<
@@ -175,8 +187,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     }
     let outside = 0;
     for (const expense of rows) {
-      const attribution = computeExpensePhase(expense, phases, version?.data.days ?? []);
-      const key = attribution.phase_id ?? '__outside__';
+      const key = expensePhaseKeys.get(expense.id) ?? OUT_OF_TRIP_PHASE_KEY;
       if (!buckets.has(key)) {
         buckets.set(key, { name: '行程外', actual: 0, estimated: 0 });
       }
@@ -184,10 +195,10 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
       if (bucket) bucket.actual += expense.amount_cny ?? expense.amount;
     }
     for (const [key, bucket] of buckets) {
-      if (key === '__outside__') outside = bucket.actual;
+      if (key === OUT_OF_TRIP_PHASE_KEY) outside = bucket.actual;
     }
     return { buckets: [...buckets.entries()].map(([id, bucket]) => ({ id, ...bucket })), outside };
-  }, [rows, phases, version]);
+  }, [expensePhaseKeys, rows, phases]);
 
   /** 当前视图可见的账单。 */
   const visibleExpenses = useMemo(() => {
@@ -196,10 +207,15 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
       // 参与角色看不到他人分摊明细 → 只看自己付款的。
       list = list.filter((expense) => expense.payer_id === permissions.myMemberId);
     }
-    if (phaseFilter) list = list.filter((expense) => expense.phase_id === phaseFilter);
+    if (phaseFilter) {
+      list = list.filter(
+        (expense) =>
+          (expensePhaseKeys.get(expense.id) ?? OUT_OF_TRIP_PHASE_KEY) === phaseFilter,
+      );
+    }
     if (categoryFilter) list = list.filter((expense) => expense.category === categoryFilter);
     return list;
-  }, [rows, permissions, phaseFilter, categoryFilter]);
+  }, [rows, permissions, phaseFilter, categoryFilter, expensePhaseKeys]);
 
   const canSeeTeam = permissions.can('expense:team_summary') && permissions.can('settlement:view');
   const effectiveView = canSeeTeam ? view : 'personal';
@@ -370,6 +386,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
             label="阶段"
             value={phaseFilter}
             onChange={(event) => setPhaseFilter(event.target.value)}
+            inputProps={{ 'data-testid': 'expense-phase-filter' }}
             sx={{ width: { xs: '100%', sm: 170 } }}
           >
             <MenuItem value="">全部</MenuItem>
@@ -648,8 +665,8 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
       />
 
       {isMobile ? (
-        /* 手机端「记一笔」：统一为底部抽屉（大号 bottom sheet）——与节点记一笔 / 编辑地点 / 添加地点同一交互语言：
-           顶部拖动条、左上返回、内容区滚动、底部固定操作条、点遮罩或系统返回关闭。 */
+        /* 手机端「记一笔」：底部抽屉顶部只保留拖动条，内容区单一滚动，底部操作条固定常驻；
+           关闭走遮罩/下滑/系统返回，标题只留给读屏（不再重复左上返回+标题整栏）。 */
         <Drawer
           anchor="bottom"
           open={formOpen}
@@ -662,20 +679,9 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
           }}
         >
           <div className="ta-sheet-handle" aria-hidden="true" />
-          <DialogTitle className="ta-expense-dialog__title">
-            <IconButton
-              className="ta-expense-dialog__close"
-              aria-label={editing ? '返回并关闭编辑账单' : '返回'}
-              title="返回"
-              onClick={closeExpenseForm}
-              data-testid="expense-dialog-close"
-            >
-              <Icon name="arrow-left" size={20} />
-            </IconButton>
-            <span className="ta-expense-dialog__heading" id="expense-dialog-heading">
-              {editing ? '编辑账单' : '记一笔'}
-            </span>
-          </DialogTitle>
+          <h2 className="ta-sr-only" id="expense-dialog-heading">
+            {editing ? '编辑账单' : '记一笔'}
+          </h2>
           <DialogContent
             className="ta-expense-dialog__content"
             sx={{ '&.MuiDialogContent-root.MuiDialogContent-root': { pt: 0, px: 0, pb: 0 } }}

@@ -11,7 +11,12 @@ import {
   splitExcludeAll,
   type Share,
 } from '@tripatlas/core/split';
-import { attributeExpensePhase, type PhaseAttribution } from '@tripatlas/core/phase';
+import {
+  attributeExpensePhase,
+  projectExpensePhase,
+  type ExpensePhaseProjection,
+  type PhaseAttribution,
+} from '@tripatlas/core/phase';
 import type { Expense, Member, Phase, SplitMode } from '@tripatlas/core/types';
 
 /** 按分摊方式计算份额。 */
@@ -61,6 +66,9 @@ export function computePersonalStats(
   return personalStats(expenses, members);
 }
 
+/** 行程外账单在阶段汇总与筛选中的统一键。 */
+export const OUT_OF_TRIP_PHASE_KEY = '__outside__';
+
 /** 账单的阶段归属（自动推导 / 手动覆盖）。 */
 export function computeExpensePhase(
   expense: Expense,
@@ -74,6 +82,18 @@ export function computeExpensePhase(
   return attributeExpensePhase(expense, phases, {
     dateToDayNo: (date: string) => dateToDay.get(date),
   });
+}
+
+/**
+ * 账单有效阶段投影（阶段汇总与筛选共用，逻辑来自 `@tripatlas/core/phase`）。
+ * 自动归属的行程外账单返回空的 `phase_id`，不沿用历史残留阶段。
+ */
+export function projectExpensePhaseView(
+  expense: Expense,
+  phases: readonly Phase[],
+  days: readonly { day_no: number; date?: string }[],
+): ExpensePhaseProjection {
+  return projectExpensePhase(expense, computeExpensePhase(expense, phases, days));
 }
 
 /** 把出行人数规整为可用于人均计算的正整数。 */

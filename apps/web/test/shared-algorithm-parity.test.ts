@@ -26,6 +26,8 @@ import {
   computePersonalStats,
   computeSettlement,
   computeShares,
+  OUT_OF_TRIP_PHASE_KEY,
+  projectExpensePhaseView,
   sharesToRecord,
 } from '@tripatlas/ui/online';
 import { buildReferenceTrip } from './support/data/referenceTrip';
@@ -116,6 +118,41 @@ describe('共享算法薄透传 · 口径一致性', () => {
       ).sort((a, b) => a.start_day_no - b.start_day_no)[0];
       expect(attribution.phase_id).toBe(previous?.id);
     }
+  });
+
+  it('行程外自动账单投影为空阶段，手动覆盖仍保留阶段', () => {
+    const autoOut: Expense = {
+      ...(EXPENSES[0] as Expense),
+      id: 'auto-out',
+      occurred_on: '2031-05-20',
+      phase_id: 'phase-1',
+      phase_auto: true,
+    };
+    expect(computeExpensePhase(autoOut, PHASES, TRIP.days)).toMatchObject({
+      phase_auto: true,
+      is_cross_phase_day: false,
+      out_of_trip: true,
+    });
+    const autoProjection = projectExpensePhaseView(autoOut, PHASES, TRIP.days);
+    expect(autoProjection).toEqual({
+      phase_auto: true,
+      is_cross_phase_day: false,
+      out_of_trip: true,
+    });
+    expect(autoProjection.phase_id ?? OUT_OF_TRIP_PHASE_KEY).toBe(OUT_OF_TRIP_PHASE_KEY);
+
+    const manualOut: Expense = {
+      ...autoOut,
+      id: 'manual-out',
+      phase_auto: false,
+      phase_id: 'phase-2',
+    };
+    expect(projectExpensePhaseView(manualOut, PHASES, TRIP.days)).toEqual({
+      phase_id: 'phase-2',
+      phase_auto: false,
+      is_cross_phase_day: false,
+      out_of_trip: false,
+    });
   });
 
   it('computeShares 与共享包 splitEqual 逐位相等', () => {

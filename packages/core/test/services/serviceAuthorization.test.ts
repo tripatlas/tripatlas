@@ -6,6 +6,7 @@ import type {
   ExpenseRecord,
   ItineraryVersionDetail,
   MemberView,
+  Phase,
   Plan,
 } from '../../src/domain/types.js';
 import type { AttachmentFileStore } from '../../src/ports/attachments.js';
@@ -496,5 +497,103 @@ describe('core 服务账单分摊校验（创建与更新共用）', () => {
         ratios: { 'm-owner': 0, 'm-part': 1 },
       }),
     ).rejects.toMatchObject({ code: 'VALIDATION', message: '比例必须是正数' });
+  });
+});
+
+describe('core 服务账单阶段投影（行程外统一为空）', () => {
+  const PHASES: Phase[] = [
+    { id: 'phase-1', name: '第一阶段', start_day_no: 1, end_day_no: 5, source: 'manual' },
+    { id: 'phase-2', name: '第二阶段', start_day_no: 5, end_day_no: 9, source: 'manual' },
+  ];
+  const baseInput: ExpenseInput = {
+    occurred_on: '2031-05-03',
+    category: '餐饮',
+    payment_method: '微信',
+    payer_id: 'm-owner',
+    amount: 3000,
+    unit_basis: 'per_group',
+    split_mode: 'equal',
+    participants: ['m-owner', 'm-part'],
+  };
+
+  async function setupWithPhases() {
+    const ctx = await setup();
+    const active = await ctx.store.itinerary.findActive('p1');
+    if (!active) throw new Error('测试缺少激活行程版本');
+    await ctx.store.itinerary.update({ ...active, phases: PHASES });
+    ctx.bind('m-owner');
+    return ctx;
+  }
+
+  it('自动归属：行程内按日期推导阶段，行程外创建/更新后 phase_id 为空', async () => {
+    const { expenses, store } = await setupWithPhases();
+    const inside = await expenses.create('p1', baseInput);
+    expect(inside.phase_id).toBe('phase-1');
+    expect(inside.phase_auto).toBe(true);
+    expect(inside.out_of_trip).toBe(false);
+    expect((await store.expenses.findById('p1', inside.id))?.phase_id).toBe('phase-1');
+
+    const outside = await expenses.create('p1', {
+      ...baseInput,
+      occurred_on: '2031-06-01',
+      phase_auto: true,
+      phase_id: 'phase-2',
+    });
+    expect(outside.phase_id).toBeUndefined();
+    expect(outside.out_of_trip).toBe(true);
+    expect((await store.expenses.findById('p1', outside.id))?.phase_id).toBeUndefined();
+
+    const updated = await expenses.update('p1', inside.id, { occurred_on: '2031-06-01' });
+    expect(updated.phase_id).toBeUndefined();
+    expect(updated.out_of_trip).toBe(true);
+    expect((await store.expenses.findById('p1', inside.id))?.phase_id).toBeUndefined();
+  });
+
+  it('手动覆盖：行程外仍保留显式阶段且不标 out_of_trip', async () => {
+    const { expenses, store } = await setupWithPhases();
+    const manual = await expenses.create('p1', {
+      ...baseInput,
+      occurred_on: '2031-06-01',
+      phase_auto: false,
+      phase_id: 'phase-2',
+    });
+    expect(manual.phase_id).toBe('phase-2');
+    expect(manual.phase_auto).toBe(false);
+    expect(manual.out_of_trip).toBe(false);
+    expect((await store.expenses.findById('p1', manual.id))?.phase_id).toBe('phase-2');
+  });
+
+  it('读取历史残留 phase_id 的自动账单时按投影清空并标 out_of_trip', async () => {
+    const { expenses, store } = await setupWithPhases();
+    const stale: ExpenseRecord = {
+      id: 'e-stale',
+      planId: 'p1',
+      occurred_on: '2031-06-01',
+      phase_id: 'phase-2',
+      phase_auto: true,
+      category: '餐饮',
+      payment_method: '微信',
+      payer_id: 'm-owner',
+      amount: 1000,
+      amount_cny: 1000,
+      currency: 'CNY',
+      unit_basis: 'per_group',
+      split_mode: 'equal',
+      participants: ['m-owner'],
+      shares: { 'm-owner': 1000 },
+      receipts: [],
+      createdAt: NOW,
+      updatedAt: NOW,
+      revision: 0,
+    };
+    await store.expenses.insert(stale);
+
+    const view = await expenses.get('p1', 'e-stale');
+    expect(view.phase_id).toBeUndefined();
+    expect(view.out_of_trip).toBe(true);
+    const listed = await expenses.list('p1');
+    const listedStale = listed.find((item) => item.id === 'e-stale');
+    expect(listedStale?.phase_id).toBeUndefined();
+    expect(listedStale?.out_of_trip).toBe(true);
   });
 });

@@ -8,7 +8,6 @@
 
 ### 记账与费用规则
 
-- [ ] `[P2]` 行程外账单 `phase_id` 统一为空并两端共用投影：`packages/core/src/phase/index.ts`、`expenseService.ts`、`packages/ui/src/online/lib/expenseShares.ts`，补 out_of_trip 测试。
 - [ ] `[P2]` 账单删除/恢复同步更新计划 `revision`/`updated_at` 或明确事务语义并测试：`packages/core/src/services/expenseService.ts`。
 
 ### 同步与本地数据

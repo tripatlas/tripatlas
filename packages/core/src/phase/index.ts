@@ -174,12 +174,7 @@ export function attributeExpensePhase(
     options?.dayNo ?? (options?.dateToDayNo ? options.dateToDayNo(expense.occurred_on) : undefined);
 
   if (dayNo === undefined) {
-    return {
-      ...(expense.phase_id ? { phase_id: expense.phase_id } : {}),
-      phase_auto: true,
-      is_cross_phase_day: false,
-      out_of_trip: true,
-    };
+    return { phase_auto: true, is_cross_phase_day: false, out_of_trip: true };
   }
 
   const attribution = findPhaseForDay(phases, dayNo);
@@ -191,6 +186,43 @@ export function attributeExpensePhase(
     phase_auto: true,
     is_cross_phase_day: attribution.cross_phase,
     day_no: dayNo,
+  };
+}
+
+/** 账单阶段投影结果：可直接并入账单视图/读模型的有效阶段字段。 */
+export interface ExpensePhaseProjection {
+  /** 有效归属阶段；行程外或没有归属阶段时省略。 */
+  phase_id?: string;
+  /** 是否为自动推导。 */
+  phase_auto: boolean;
+  is_cross_phase_day: boolean;
+  out_of_trip: boolean;
+}
+
+/**
+ * 把账单与归属结果投影为有效阶段字段（核心服务与共享 UI 共用同一口径）。
+ *
+ * - 手动覆盖（`phase_auto === false` 且显式指定 `phase_id`）：原样保留手动阶段；
+ * - 自动推导：只采用本次归属结果，行程外或没有归属阶段时不带 `phase_id`，
+ *   不沿用账单上历史残留的阶段。
+ */
+export function projectExpensePhase(
+  expense: Pick<Expense, 'phase_id' | 'phase_auto'>,
+  attribution: PhaseAttribution,
+): ExpensePhaseProjection {
+  if (expense.phase_auto === false && expense.phase_id) {
+    return {
+      phase_id: expense.phase_id,
+      phase_auto: false,
+      is_cross_phase_day: false,
+      out_of_trip: false,
+    };
+  }
+  return {
+    ...(attribution.phase_id ? { phase_id: attribution.phase_id } : {}),
+    phase_auto: attribution.phase_auto,
+    is_cross_phase_day: attribution.is_cross_phase_day,
+    out_of_trip: attribution.out_of_trip === true,
   };
 }
 
