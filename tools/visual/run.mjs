@@ -25,6 +25,8 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';
 
+import { resolveVisualRunTimeoutMs } from './config.mjs';
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..', '..');
 const DIST_DIR = join(HERE, 'dist');
@@ -329,6 +331,7 @@ function buildFixtureApp() {
     cwd: HERE,
     stdio: 'inherit',
     env: { ...process.env, NODE_ENV: 'production' },
+    timeout: 180_000,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`视觉 fixture 构建失败（exit ${result.status}）`);
@@ -913,17 +916,66 @@ async function run() {
     throw new Error('没有匹配当前 target / page 组合的视觉场景');
   }
 
-  buildFixtureApp();
-  const { server, url } = await startStaticServer();
-  const browser = await chromium.launch({
-    headless: true,
-    ...(process.env.VISUAL_CHANNEL ? { channel: process.env.VISUAL_CHANNEL } : {}),
-    args: ['--font-render-hinting=none', '--disable-lcd-text', '--force-color-profile=srgb'],
-  });
+  const timeoutMs = resolveVisualRunTimeoutMs(process.env);
+  let shutdownReason = null;
+  let server = null;
+  let browser = null;
+  let cleanupPromise = null;
+  const cleanupResources = () => {
+    cleanupPromise ??= (async () => {
+      const activeBrowser = browser;
+      browser = null;
+      if (activeBrowser) await activeBrowser.close().catch(() => undefined);
+      const activeServer = server;
+      server = null;
+      if (activeServer) {
+        await new Promise((resolveClose) => {
+          activeServer.close(resolveClose);
+          activeServer.closeAllConnections?.();
+        });
+      }
+    })();
+    return cleanupPromise;
+  };
+  const shutdownError = () => {
+    if (shutdownReason === 'TIMEOUT') {
+      return Object.assign(new Error(`视觉回归超过 ${timeoutMs}ms 未完成，已中止`), { exitCode: 1 });
+    }
+    return Object.assign(new Error(`视觉回归收到 ${shutdownReason}，已中止`), {
+      exitCode: shutdownReason === 'SIGINT' ? 130 : 143,
+    });
+  };
+  const ensureRunning = () => {
+    if (shutdownReason) throw shutdownError();
+  };
+  const requestShutdown = (reason) => {
+    if (shutdownReason) return;
+    shutdownReason = reason;
+    void cleanupResources();
+  };
+  const onSigint = () => requestShutdown('SIGINT');
+  const onSigterm = () => requestShutdown('SIGTERM');
+  process.on('SIGINT', onSigint);
+  process.on('SIGTERM', onSigterm);
+  const timer = setTimeout(() => requestShutdown('TIMEOUT'), timeoutMs);
+  timer.unref?.();
 
   const results = [];
   try {
+    buildFixtureApp();
+    ensureRunning();
+    const started = await startStaticServer();
+    server = started.server;
+    const url = started.url;
+    browser = await chromium.launch({
+      headless: true,
+      ...(process.env.VISUAL_CHANNEL ? { channel: process.env.VISUAL_CHANNEL } : {}),
+      args: ['--font-render-hinting=none', '--disable-lcd-text', '--force-color-profile=srgb'],
+    });
+    ensureRunning();
+
     for (const target of targets) {
+      ensureRunning();
       const context = await browser.newContext({
         viewport: target.viewport,
         deviceScaleFactor: 1,
@@ -962,6 +1014,7 @@ async function run() {
       });
 
       for (const pageDef of pages) {
+        ensureRunning();
         if (Array.isArray(pageDef.targets) && !pageDef.targets.includes(target.name)) continue;
         const page = await context.newPage();
         const pageErrors = [];
@@ -1043,21 +1096,25 @@ async function run() {
             }
           }
         } catch (error) {
+          if (shutdownReason) throw shutdownError();
           results.push({
             ok: false,
             label: `${target.name}/${pageDef.name}`,
             detail: error instanceof Error ? error.message : String(error),
           });
         } finally {
-          await page.close();
+          await page.close().catch(() => undefined);
         }
       }
-      await context.close();
+      await context.close().catch(() => undefined);
     }
   } finally {
-    await browser.close();
-    await new Promise((resolveClose) => server.close(resolveClose));
+    clearTimeout(timer);
+    process.removeListener('SIGINT', onSigint);
+    process.removeListener('SIGTERM', onSigterm);
+    await cleanupResources();
   }
+  ensureRunning();
 
   for (const result of results) {
     console.log(`${result.ok ? 'PASS' : 'FAIL'}  ${result.label} — ${result.detail}`);
@@ -1067,7 +1124,14 @@ async function run() {
   if (failed.length > 0) process.exitCode = 1;
 }
 
-run().catch((error) => {
-  console.error(error?.stack || String(error));
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  run().catch((error) => {
+    if (typeof error?.exitCode === 'number') {
+      console.error(error.message);
+      process.exitCode = error.exitCode;
+      return;
+    }
+    console.error(error?.stack || String(error));
+    process.exitCode = 1;
+  });
+}

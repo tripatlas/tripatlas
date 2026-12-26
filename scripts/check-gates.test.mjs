@@ -8,6 +8,18 @@ import { fileURLToPath } from 'node:url';
 
 import { checkArchitecture } from './check-architecture.mjs';
 import { checkHygiene } from './check-hygiene.mjs';
+import {
+  DEFAULT_VISUAL_DOCKER_TIMEOUT_MS,
+  DEFAULT_VISUAL_RUN_TIMEOUT_MS,
+  VISUAL_NODE_MODULES_VOLUME,
+  buildContainerRemoveArgs,
+  buildDockerRunArgs,
+  buildVolumeInitArgs,
+  resolveHostIdentity,
+  resolvePlaywrightImage,
+  resolveVisualDockerTimeoutMs,
+  resolveVisualRunTimeoutMs,
+} from '../tools/visual/config.mjs';
 
 const dirs = [];
 
@@ -240,5 +252,101 @@ describe('流水线配置一致性', () => {
       documentedVars.add(match[1]);
     }
     assert.deepEqual([...referencedVars].sort(), [...documentedVars].sort());
+  });
+});
+
+describe('视觉回归固定容器配置', () => {
+  const image = 'mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199';
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+
+  it('Playwright 镜像按锁文件版本固定 digest，未登记版本直接失败', () => {
+    assert.equal(resolvePlaywrightImage('1.66.1'), image);
+    assert.throws(() => resolvePlaywrightImage('9.9.9'), /固定 digest/);
+    assert.throws(() => resolvePlaywrightImage(''), /已锁定版本/);
+  });
+
+  it('非 root 运行身份在类 Unix 使用宿主 uid/gid，Windows 回退 1000:1000', () => {
+    assert.deepEqual(resolveHostIdentity(1001, 127), { uid: 1001, gid: 127 });
+    assert.deepEqual(resolveHostIdentity(undefined, undefined), { uid: 1000, gid: 1000 });
+    assert.deepEqual(resolveHostIdentity(-1, 1.5), { uid: 1000, gid: 1000 });
+  });
+
+  it('运行超时与 Docker 超时支持环境变量覆盖并校验非法值', () => {
+    assert.equal(resolveVisualRunTimeoutMs({}), DEFAULT_VISUAL_RUN_TIMEOUT_MS);
+    assert.equal(resolveVisualDockerTimeoutMs({}), DEFAULT_VISUAL_DOCKER_TIMEOUT_MS);
+    assert.equal(resolveVisualRunTimeoutMs({ VISUAL_RUN_TIMEOUT_MS: '120000' }), 120000);
+    assert.equal(resolveVisualDockerTimeoutMs({ VISUAL_DOCKER_TIMEOUT_MS: '180000' }), 180000);
+    assert.throws(() => resolveVisualRunTimeoutMs({ VISUAL_RUN_TIMEOUT_MS: '0' }), /VISUAL_RUN_TIMEOUT_MS/);
+    assert.throws(() => resolveVisualDockerTimeoutMs({ VISUAL_DOCKER_TIMEOUT_MS: 'abc' }), /VISUAL_DOCKER_TIMEOUT_MS/);
+  });
+
+  it('依赖卷先以最小权限 chown，再用 --user/--init/--cap-drop 运行固定摘要镜像', () => {
+    const initArgs = buildVolumeInitArgs({ image, volume: VISUAL_NODE_MODULES_VOLUME, uid: 1001, gid: 127 });
+    assert.deepEqual(initArgs.slice(0, 10), [
+      'run',
+      '--rm',
+      '--network',
+      'none',
+      '--user',
+      '0:0',
+      '--cap-drop',
+      'ALL',
+      '--cap-add',
+      'CHOWN',
+    ]);
+    assert.deepEqual(initArgs.slice(-8), [
+      '-v',
+      `${VISUAL_NODE_MODULES_VOLUME}:/deps`,
+      '--entrypoint',
+      'chown',
+      image,
+      '-R',
+      '1001:127',
+      '/deps',
+    ]);
+
+    const args = buildDockerRunArgs({
+      image,
+      repoRoot: '/workspace/tripatlas',
+      lockHash: 'abc123',
+      uid: 1001,
+      gid: 127,
+      containerName: 'tripatlas-visual-test',
+      extraEnv: { VISUAL_MAX_DIFF_PIXELS: '3', VISUAL_RUN_TIMEOUT_MS: '120000' },
+      visualArgs: ['--check-only', '--target=desktop'],
+    });
+    assert.deepEqual(args.slice(0, 10), ['run', '--rm', '--init', '--name', 'tripatlas-visual-test', '--user', '1001:127', '--cap-drop', 'ALL', '--security-opt']);
+    assert.equal(args[10], 'no-new-privileges');
+    assert.ok(args.includes('/workspace/tripatlas:/work'));
+    assert.ok(args.includes('type=volume,source=tripatlas-visual-node_modules,target=/work/node_modules,volume-nocopy'));
+    assert.ok(args.includes('HOME=/tmp'));
+    assert.ok(args.includes('VISUAL_LOCK_HASH=abc123'));
+    assert.ok(args.includes('VISUAL_MAX_DIFF_PIXELS=3'));
+    assert.ok(args.includes('VISUAL_RUN_TIMEOUT_MS=120000'));
+    const imageIndex = args.lastIndexOf(image);
+    assert.ok(imageIndex > 0);
+    assert.deepEqual(args.slice(imageIndex), [
+      image,
+      'bash',
+      '-lc',
+      args[imageIndex + 3],
+      '--',
+      '--check-only',
+      '--target=desktop',
+    ]);
+    assert.deepEqual(buildContainerRemoveArgs('tripatlas-visual-test'), ['rm', '-f', 'tripatlas-visual-test']);
+  });
+
+  it('运行脚本接入超时与信号清理', () => {
+    const dockerSource = readFileSync(join(repoRoot, 'tools/visual/docker.mjs'), 'utf8');
+    const runSource = readFileSync(join(repoRoot, 'tools/visual/run.mjs'), 'utf8');
+    assert.match(dockerSource, /process\.on\('SIGINT'/);
+    assert.match(dockerSource, /process\.on\('SIGTERM'/);
+    assert.match(dockerSource, /buildContainerRemoveArgs/);
+    assert.match(dockerSource, /resolveVisualDockerTimeoutMs/);
+    assert.match(runSource, /process\.on\('SIGINT'/);
+    assert.match(runSource, /process\.on\('SIGTERM'/);
+    assert.match(runSource, /closeAllConnections/);
+    assert.match(runSource, /resolveVisualRunTimeoutMs/);
   });
 });

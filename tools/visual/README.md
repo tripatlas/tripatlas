@@ -12,7 +12,7 @@
 
 ## 使用
 
-本地与 CI 都以固定 Playwright 镜像（`mcr.microsoft.com/playwright:v<package-lock 中的 playwright 版本>-noble`）为唯一渲染环境：
+本地与 CI 都以固定 Playwright 镜像（`mcr.microsoft.com/playwright:v<package-lock 中的 playwright 版本>-noble@sha256:…`，digest 登记在 `tools/visual/config.mjs`，未登记的版本会直接失败）为唯一渲染环境：
 
 ```bash
 # 与已提交基线比较（失败时在 tools/visual/artifacts/ 输出实际图与 diff）
@@ -33,6 +33,8 @@ npm run visual:docker:update -- --target=mobile --page=plans-delete-confirm
 - 差异阈值默认 0 像素；可通过 `VISUAL_MAX_DIFF_PIXELS` 临时放宽排查，但不得用放宽阈值代替修复或审阅基线差异。
 - 固定镜像内已包含与依赖版本一致的 Chromium、系统库与字体，Windows 本机无需安装 Playwright 浏览器；**不要用其他浏览器或平台生成/提交基线**。
 - 宿主机直跑（本机已安装 Playwright 浏览器时）：`npm run visual:test` / `npm run visual:update`。本地未安装浏览器时可用已装 Edge/Chrome 做快速预览：`VISUAL_CHANNEL=msedge npm run visual:test`；此模式不得用于 `--update`。
+- 容器以宿主机当前用户身份（`--user`，Windows 回退 `1000:1000`）运行，启用 `--init`、`--cap-drop ALL` 与 `no-new-privileges`；首次运行会先用仅含 `CHOWN` 能力的一次性容器把依赖卷改归当前用户。
+- 运行超时默认 10 分钟、Docker 外层超时默认 15 分钟，可分别用 `VISUAL_RUN_TIMEOUT_MS` 与 `VISUAL_DOCKER_TIMEOUT_MS` 调整；超时或收到 `SIGINT`/`SIGTERM` 时会关闭浏览器与测试服务器并删除容器。
 - 基线路径：`tools/visual/baseline/<target>/<page>.png`。
 
 ## 新增或修改场景
