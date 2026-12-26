@@ -15,7 +15,8 @@ import {
   PRIVATE_DRAFT_REVOKE_REASONS,
   PRIVATE_DRAFT_STATUSES,
   PRIVATE_DRAFT_TIMESTAMP_PATTERN,
-  reconcilePrivateDraft,
+  bumpPrivateDraftTimestamp,
+  privateDraftStatusRank,
   type PrivateDraftPullResponse,
   type PrivateDraftPushResponse,
   type PrivateDraftPushResult,
@@ -26,6 +27,7 @@ import {
 } from '@tripatlas/sync';
 
 import type { Database } from '../../db/driver/types.js';
+import { nowIso } from '../../lib/ids.js';
 import { AppError } from '../../lib/errors.js';
 import { DraftRepository, type DraftRemoteWrite, type DraftRow } from '../drafts/repository.js';
 import { allocatePrivateDraftSeq, checkPlanDraftAccess } from '../drafts/privateSync.js';
@@ -59,6 +61,7 @@ const pushDocumentSchema = z
     expiresAt: timestampSchema,
     adoptedVersionId: nullableIdSchema,
     revokedReason: z.enum(PRIVATE_DRAFT_REVOKE_REASONS).nullable(),
+    baseSyncSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   })
   .strict();
 
@@ -73,6 +76,8 @@ export interface PrivateDraftsRouterDeps {
   db: Database;
   /** 单条草稿文档允许的最大字节数。 */
   maxDocumentBytes: number;
+  /** 服务端时钟（测试可注入）；缺省使用系统时间。 */
+  now?: () => string;
 }
 
 function fieldErrors(error: z.ZodError): Record<string, string[]> {
@@ -176,6 +181,7 @@ async function applyPushedDraft(
   userId: string,
   item: PrivateDraftWireDocument,
   maxDocumentBytes: number,
+  now: string,
 ): Promise<PrivateDraftPushResult> {
   if (Buffer.byteLength(JSON.stringify(item), 'utf8') > maxDocumentBytes) {
     return { id: item.id, outcome: 'rejected', code: 'too_large' };
@@ -192,16 +198,19 @@ async function applyPushedDraft(
       return { id: item.id, outcome: 'rejected', code: 'plan_mismatch' };
     }
     if (existing) {
-      const verdict = reconcilePrivateDraft(
-        { status: item.status, updatedAt: item.updatedAt, writerId: item.writerId },
-        {
-          status: existing.status as PrivateDraftSyncStatus,
+      const incomingRank = privateDraftStatusRank(item.status);
+      const existingRank = privateDraftStatusRank(existing.status as PrivateDraftSyncStatus);
+      const baseSyncSeq = item.baseSyncSeq ?? 0;
+      if (
+        incomingRank < existingRank ||
+        (incomingRank === existingRank && baseSyncSeq !== Number(existing.sync_seq))
+      ) {
+        return {
+          id: item.id,
+          outcome: 'stale',
+          syncSeq: Number(existing.sync_seq),
           updatedAt: existing.updated_at,
-          writerId: existing.writer_id,
-        },
-      );
-      if (verdict !== 'apply') {
-        return { id: item.id, outcome: 'stale', syncSeq: Number(existing.sync_seq) };
+        };
       }
     }
     if (normalized.status === 'revoked' && !existing) {
@@ -213,6 +222,7 @@ async function applyPushedDraft(
       if (!access.allowed) return { id: item.id, outcome: 'rejected', code: 'plan_unavailable' };
     }
     const syncSeq = await allocatePrivateDraftSeq(db, userId);
+    const updatedAt = bumpPrivateDraftTimestamp(now, existing?.updated_at ?? null);
     const write: DraftRemoteWrite = {
       id: item.id,
       planId: item.planId,
@@ -226,7 +236,7 @@ async function applyPushedDraft(
       aiReply: normalized.aiReply,
       createdBy: userId,
       createdAt: item.createdAt,
-      updatedAt: item.updatedAt,
+      updatedAt,
       writerId: item.writerId,
       expiresAt: item.expiresAt,
       adoptedVersionId: normalized.adoptedVersionId,
@@ -234,7 +244,7 @@ async function applyPushedDraft(
       syncSeq,
     };
     await repo.upsertRemoteDraft(write);
-    return { id: item.id, outcome: 'applied', syncSeq };
+    return { id: item.id, outcome: 'applied', syncSeq, updatedAt };
   });
 }
 
@@ -254,10 +264,11 @@ export function createPrivateDraftsRouter(
     void (async () => {
       const actor = deviceActor(req);
       const documents = parsePushDocuments(req.body);
+      const now = (deps.now ?? nowIso)();
       const results: PrivateDraftPushResult[] = [];
       for (const item of documents) {
         results.push(
-          await applyPushedDraft(deps.db, repo, actor.userId, item, deps.maxDocumentBytes),
+          await applyPushedDraft(deps.db, repo, actor.userId, item, deps.maxDocumentBytes, now),
         );
       }
       const body: PrivateDraftPushResponse = { results };

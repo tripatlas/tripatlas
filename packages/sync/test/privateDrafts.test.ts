@@ -49,6 +49,30 @@ describe('私有草稿 LWW 收敛规则', () => {
     expect(reconcilePrivateDraft(older, newer)).toBe('stale');
   });
 
+  it('同优先级按服务端序号判断，客户端更新时间与 writerId 不参与比较', () => {
+    const higherSeq = { ...stamp('pending', '2026-01-01T00:00:00.000Z', 'device-a'), syncSeq: 5 };
+    const lowerSeq = { ...stamp('pending', '2026-06-01T00:00:00.000Z', 'device-z'), syncSeq: 4 };
+    expect(comparePrivateDraftFreshness(higherSeq, lowerSeq)).toBeGreaterThan(0);
+    expect(reconcilePrivateDraft(higherSeq, lowerSeq)).toBe('apply');
+    expect(reconcilePrivateDraft(lowerSeq, higherSeq)).toBe('stale');
+
+    const sameSeqDifferentClientFields = {
+      ...stamp('pending', '2026-12-01T00:00:00.000Z', 'device-z'),
+      syncSeq: 5,
+    };
+    expect(comparePrivateDraftFreshness(higherSeq, sameSeqDifferentClientFields)).toBe(0);
+    expect(reconcilePrivateDraft(higherSeq, sameSeqDifferentClientFields)).toBe('identical');
+    expect(reconcilePrivateDraft(sameSeqDifferentClientFields, higherSeq)).toBe('identical');
+  });
+
+  it('服务端序号不改变状态优先级顺序', () => {
+    const adoptedLow = { ...stamp('adopted', '2026-01-01T00:00:00.000Z', 'device-a'), syncSeq: 1 };
+    const pendingHigh = { ...stamp('pending', '2026-06-01T00:00:00.000Z', 'device-z'), syncSeq: 99 };
+    expect(comparePrivateDraftFreshness(adoptedLow, pendingHigh)).toBeGreaterThan(0);
+    expect(reconcilePrivateDraft(pendingHigh, adoptedLow)).toBe('stale');
+    expect(reconcilePrivateDraft(adoptedLow, pendingHigh)).toBe('apply');
+  });
+
   it('时间戳相同按 writerId 字典序大者胜', () => {
     const at = '2026-01-01T00:00:00.000Z';
     const a = stamp('pending', at, 'device-a');

@@ -66,6 +66,14 @@ export function wireRetryAfterMs(response: Pick<SyncTransportResponse, 'json' | 
   return undefined;
 }
 
+/** 将错误携带或响应头给出的 retryAfterMs 换算为绝对时间，保留给同步调度与退避状态。 */
+export function retryAfterAtFromMs(retryAfterMs: unknown, nowIso: string): string | null {
+  if (typeof retryAfterMs !== 'number' || !Number.isFinite(retryAfterMs) || retryAfterMs < 0) return null;
+  const nowMs = Date.parse(nowIso);
+  if (!Number.isFinite(nowMs)) return null;
+  return new Date(nowMs + retryAfterMs).toISOString();
+}
+
 export type SyncCoordinatorErrorCode =
   | 'NOT_BOUND'
   | 'MAINTENANCE_ACTIVE'

@@ -11,6 +11,7 @@ interface WireDocument {
   planId: string;
   baseVersionId: string | null;
   versionNo: number;
+  baseSyncSeq?: number;
   payload: string | null;
   issues: string | null;
   sourceChannel: string;
@@ -122,12 +123,21 @@ describe('私有草稿同步（/api/sync/v1/private-drafts）', () => {
     const id = 'draft_private_push_0001';
     const first = await push(ownerDeviceToken, [draftDocument({ id, planId })]);
     expect(first.status).toBe(200);
-    const firstResult = (first.body['results'] as { id: string; outcome: string; syncSeq?: number }[])[0];
+    const firstResult = (
+      first.body['results'] as { id: string; outcome: string; syncSeq?: number; updatedAt?: string }[]
+    )[0];
     expect(firstResult).toMatchObject({ id, outcome: 'applied' });
     expect(typeof firstResult?.syncSeq).toBe('number');
+    expect(typeof firstResult?.updatedAt).toBe('string');
+    expect(firstResult?.updatedAt).not.toBe('2026-05-01T08:00:00.000Z');
 
     const repeated = await push(ownerDeviceToken, [draftDocument({ id, planId })]);
-    expect((repeated.body['results'] as { outcome: string }[])[0]?.outcome).toBe('stale');
+    expect((repeated.body['results'] as { outcome: string; syncSeq?: number; updatedAt?: string }[])[0]).toMatchObject({
+      id,
+      outcome: 'stale',
+      syncSeq: firstResult?.syncSeq,
+      updatedAt: firstResult?.updatedAt,
+    });
 
     const pulled = await pull(ownerDeviceToken, 0);
     expect(pulled.status).toBe(200);
@@ -139,35 +149,80 @@ describe('私有草稿同步（/api/sync/v1/private-drafts）', () => {
       status: 'pending',
       writerId: 'device-a',
       sourceChannel: 'manual',
+      updatedAt: firstResult?.updatedAt,
       syncSeq: firstResult?.syncSeq,
     });
   });
 
-  it('更新时间新者胜，时间相同按 writerId 字典序大者胜', async () => {
+  it('同优先级按服务端序号乐观并发，客户端时间与 writerId 不决定新鲜度', async () => {
     const id = 'draft_private_lww_0001';
     const t1 = '2026-05-02T08:00:00.000Z';
-    const t2 = '2026-05-02T09:00:00.000Z';
+    const tOld = '2026-05-02T09:00:00.000Z';
+    const tClientOld = '2026-05-02T07:00:00.000Z';
 
     const first = await push(ownerDeviceToken, [
-      draftDocument({ id, planId, updatedAt: t1, writerId: 'device-b', payload: JSON.stringify({ title: '第一版' }) }),
+      draftDocument({ id, planId, updatedAt: t1, writerId: 'device-z', payload: JSON.stringify({ title: '第一版' }) }),
     ]);
-    expect((first.body['results'] as { outcome: string }[])[0]?.outcome).toBe('applied');
+    const firstResult = (
+      first.body['results'] as { outcome: string; syncSeq?: number; updatedAt?: string }[]
+    )[0];
+    expect(firstResult?.outcome).toBe('applied');
+    expect(typeof firstResult?.syncSeq).toBe('number');
+    expect(typeof firstResult?.updatedAt).toBe('string');
+    expect(firstResult?.updatedAt).not.toBe(t1);
 
-    const smallerWriter = await push(ownerDeviceToken, [
-      draftDocument({ id, planId, updatedAt: t1, writerId: 'device-a', payload: JSON.stringify({ title: '同刻较小写入者' }) }),
+    const withoutBaseline = await push(ownerDeviceToken, [
+      draftDocument({ id, planId, updatedAt: tOld, writerId: 'device-z', payload: JSON.stringify({ title: '无基线' }) }),
     ]);
-    expect((smallerWriter.body['results'] as { outcome: string }[])[0]?.outcome).toBe('stale');
+    expect(
+      (withoutBaseline.body['results'] as { outcome: string; syncSeq?: number; updatedAt?: string }[])[0],
+    ).toMatchObject({
+      outcome: 'stale',
+      syncSeq: firstResult?.syncSeq,
+      updatedAt: firstResult?.updatedAt,
+    });
 
-    const newerTime = await push(ownerDeviceToken, [
-      draftDocument({ id, planId, updatedAt: t2, writerId: 'device-a', payload: JSON.stringify({ title: '更晚写入' }) }),
+    const second = await push(ownerDeviceToken, [
+      draftDocument({
+        id,
+        planId,
+        baseSyncSeq: firstResult?.syncSeq,
+        updatedAt: tClientOld,
+        writerId: 'device-a',
+        payload: JSON.stringify({ title: '第二版' }),
+      }),
     ]);
-    expect((newerTime.body['results'] as { outcome: string }[])[0]?.outcome).toBe('applied');
+    const secondResult = (
+      second.body['results'] as { outcome: string; syncSeq?: number; updatedAt?: string }[]
+    )[0];
+    expect(secondResult?.outcome).toBe('applied');
+    expect(Number(secondResult?.syncSeq)).toBeGreaterThan(Number(firstResult?.syncSeq));
+    expect(String(secondResult?.updatedAt) > String(firstResult?.updatedAt)).toBe(true);
+
+    const staleOldBase = await push(ownerDeviceToken, [
+      draftDocument({
+        id,
+        planId,
+        baseSyncSeq: firstResult?.syncSeq,
+        updatedAt: tOld,
+        writerId: 'device-z',
+        payload: JSON.stringify({ title: '旧基线并发' }),
+      }),
+    ]);
+    expect(
+      (staleOldBase.body['results'] as { outcome: string; syncSeq?: number; updatedAt?: string }[])[0],
+    ).toMatchObject({
+      outcome: 'stale',
+      syncSeq: secondResult?.syncSeq,
+      updatedAt: secondResult?.updatedAt,
+    });
 
     const pulled = await pull(ownerDeviceToken, 0);
     const target = findRecord(pulled.body as Record<string, unknown>, id);
-    expect(target?.updatedAt).toBe(t2);
+    expect(target?.updatedAt).toBe(secondResult?.updatedAt);
     expect(target?.writerId).toBe('device-a');
-    expect(target?.payload).toBe(JSON.stringify({ title: '更晚写入' }));
+    expect(target?.payload).toBe(JSON.stringify({ title: '第二版' }));
+    expect(target?.syncSeq).toBe(secondResult?.syncSeq);
   });
 
   it('采纳压过并发放弃，撤回压过采纳并清空正文', async () => {

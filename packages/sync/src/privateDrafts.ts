@@ -3,7 +3,7 @@
  *
  * 草稿不属于计划寄存器，也不进入操作日志：每条草稿只属于「计划 × 作者账号」，
  * 由设备端私有草稿通道按 LWW 在作者自己的设备之间收敛，其他协作者看不到。
- * 本文件是客户端与服务端共用的纯规则：终态集合、覆盖顺序与时间戳单调推进。
+ * 本文件是客户端与服务端共用的纯规则：终态集合、覆盖顺序与服务端序号/时间戳推进。
  */
 
 /** 私有草稿同步状态（含服务端撤回终态 `revoked`）。 */
@@ -35,6 +35,8 @@ export interface PrivateDraftStamp {
   status: PrivateDraftSyncStatus;
   updatedAt: string;
   writerId: string;
+  /** 服务端账号内单调序号；两端都有时优先按它比较，不再依赖客户端时钟与写入者。 */
+  syncSeq?: number;
 }
 
 /** LWW 覆盖结果：`apply` 写入来稿；`stale` 保留现有；`identical` 两者一致无需写入。 */
@@ -54,16 +56,27 @@ const PRIVATE_DRAFT_STATUS_RANK: Record<PrivateDraftSyncStatus, number> = {
   revoked: 3,
 };
 
+/** 读取状态优先级数值（仅共享规则内部与推送基线校验使用）。 */
+export function privateDraftStatusRank(status: PrivateDraftSyncStatus): number {
+  return PRIVATE_DRAFT_STATUS_RANK[status];
+}
+
 /**
  * 比较两份草稿版本的新鲜度：返回值大于 0 表示 `a` 更新。
  *
  * 规则：撤回 > 采纳 > 放弃 > 待确认/打回（采纳已落成版本、撤回由服务端发起，均不可被
- * 其他设备的并发状态覆盖）；同优先级按 `updatedAt` 新者胜，平局按 `writerId` 字典序大者胜。
+ * 其他设备的并发状态覆盖）；同优先级优先按服务端分配的 `syncSeq` 比较（越大越新），
+ * 两者都有序号且相同时视为同一版本；缺省序号时兼容旧规则按 `updatedAt` 新者胜、
+ * 平局按 `writerId` 字典序大者胜。
  */
 export function comparePrivateDraftFreshness(a: PrivateDraftStamp, b: PrivateDraftStamp): number {
   const rankA = PRIVATE_DRAFT_STATUS_RANK[a.status];
   const rankB = PRIVATE_DRAFT_STATUS_RANK[b.status];
   if (rankA !== rankB) return rankA - rankB;
+  if (typeof a.syncSeq === 'number' && typeof b.syncSeq === 'number') {
+    if (a.syncSeq !== b.syncSeq) return a.syncSeq > b.syncSeq ? 1 : -1;
+    return 0;
+  }
   if (a.updatedAt !== b.updatedAt) return a.updatedAt > b.updatedAt ? 1 : -1;
   if (a.writerId !== b.writerId) return a.writerId > b.writerId ? 1 : -1;
   return 0;
@@ -84,7 +97,8 @@ export function reconcilePrivateDraft(
 }
 
 /**
- * 推进草稿时间戳：保证同一草稿每次写入都严格晚于上一版，避免同毫秒写入退化为平局。
+ * 推进服务端草稿时间戳：保证同一草稿每次写入都严格晚于上一版，避免同毫秒写入退化为平局。
+ * 仅服务端与在线草稿路由使用；客户端 LWW 以服务端分配的 `syncSeq` 为准。
  */
 export function bumpPrivateDraftTimestamp(now: string, previous: string | null | undefined): string {
   if (!previous || now > previous) return now;
@@ -109,6 +123,8 @@ export interface PrivateDraftWireDocument {
   createdAt: string;
   updatedAt: string;
   writerId: string;
+  /** 推送时携带的本地账本服务端序号（并发基线）；新建草稿为 0。 */
+  baseSyncSeq?: number;
   expiresAt: string;
   adoptedVersionId: string | null;
   revokedReason: PrivateDraftRevokeReason | null;
@@ -124,12 +140,14 @@ export interface PrivateDraftPushRequest {
   drafts: PrivateDraftWireDocument[];
 }
 
-/** 单条推送结果：`applied` 已写入；`stale` 被更新版本或终态压过；`rejected` 不可接收。 */
+/** 单条推送结果：`applied` 已写入；`stale` 被服务端更新版本或终态压过；`rejected` 不可接收。 */
 export interface PrivateDraftPushResult {
   id: string;
   outcome: 'applied' | 'stale' | 'rejected';
   code?: string;
   syncSeq?: number;
+  /** 服务端分配或现有的权威更新时间（秒级毫秒 ISO）；客户端据此回写本地与账本。 */
+  updatedAt?: string;
 }
 
 /** `POST /api/sync/v1/private-drafts/push` 响应体。 */

@@ -40,7 +40,7 @@ import { BoundSyncError, defaultGenerateReplicaId, dependsOnOrigin, isMaintenanc
 import { preApplyDedupe } from './remoteApply.js';
 import { materializePlanProjection } from './projectionMaterializer.js';
 import { assertSnapshotShape, buildHydratedState, type SyncSnapshotWrapper } from './snapshotBootstrap.js';
-import { SyncCoordinatorError, readWireError, wireRetryAfterMs } from './syncErrors.js';
+import { SyncCoordinatorError, readWireError, retryAfterAtFromMs, wireRetryAfterMs } from './syncErrors.js';
 import type { BoundOpWrite, BoundResolutionInput } from './boundCommands.js';
 
 type Row = Record<string, unknown>;
@@ -832,13 +832,22 @@ async function rematerializeSharedCopy(
   });
 }
 
-function classifyThrownFailure(error: unknown): SharedSyncFailure {
+function classifyThrownFailure(error: unknown, nowIso: string): SharedSyncFailure {
   const record = error as { status?: unknown; code?: unknown; retryAfterMs?: unknown } | null;
   const status = typeof record?.status === 'number' ? record.status : null;
   const code = typeof record?.code === 'string' ? record.code : null;
   const network = code === 'NETWORK_UNAVAILABLE' || (status === null && (code === null || code === 'UNKNOWN'));
-  const classification = classifySyncFailure({ status, code, network });
-  return { code: classification.code, retryAfterAt: null };
+  const retryAfterMs = typeof record?.retryAfterMs === 'number' ? record.retryAfterMs : undefined;
+  const classification = classifySyncFailure({
+    status,
+    code,
+    network,
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+  });
+  return {
+    code: classification.code,
+    retryAfterAt: retryAfterAtFromMs(classification.retryAfterMs, nowIso),
+  };
 }
 
 function outcomeForFailure(failure: SharedSyncFailure): SharedSyncPassResult['outcome'] {
@@ -917,7 +926,10 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
       code: wire.code,
       ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
     });
-    const failure: SharedSyncFailure = { code: classification.code, retryAfterAt: null };
+    const failure: SharedSyncFailure = {
+      code: classification.code,
+      retryAfterAt: retryAfterAtFromMs(classification.retryAfterMs, clock.nowIso()),
+    };
     return {
       ...result,
       outcome: outcomeForFailure(failure),
@@ -1243,7 +1255,7 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
         };
       }
     }
-    const failure = classifyThrownFailure(error);
+    const failure = classifyThrownFailure(error, clock.nowIso());
     return {
       ...result,
       outcome: outcomeForFailure(failure),

@@ -7,10 +7,11 @@
  * - 草稿归属「计划 × 作者账号」：当前账号只认领 `author_account_id` 为空的草稿，
  *   其他账号归属的草稿保持在本地但不上传；
  * - 内容哈希与账本 `sync_private_drafts.last_content` 不一致即视为本地有改动，
- *   推送前按 `(updatedAt, writerId)` 推进时间戳；账本记录最近一次与服务端一致的
- *   内容与印记，用于去重与 LWW 比较；
+ *   推送时携带本地账本的服务端序号作为并发基线；账本记录最近一次与服务端一致的
+ *   内容、服务端分配的时间戳与服务端序号，用于去重与按序号比较；
  * - 状态收敛完全按 `@tripatlas/sync` 的 `reconcilePrivateDraft`：撤回 > 采纳 >
- *   放弃 > 待确认/打回；撤回行到达时删除本地草稿；
+ *   放弃 > 待确认/打回；同状态按服务端 `syncSeq` 收敛，推送返回 `stale` 后
+ *   停止重发旧内容并拉取权威版本；撤回行到达时删除本地草稿；
  * - 拉取游标保存在 `sync_private_draft_cursor`，按服务端账号内 `sync_seq` 分页；
  * - 解绑/清空同步范围时账本与游标随其他同步元数据一起清空，草稿正文与账号归属保留。
  */
@@ -25,7 +26,6 @@ import { sha256Hex } from '@tripatlas/core/contract';
 import { classifySyncFailure, type SyncFailureCode } from '@tripatlas/core/sync';
 import {
   PRIVATE_DRAFT_STATUSES,
-  bumpPrivateDraftTimestamp,
   reconcilePrivateDraft,
   type PrivateDraftPullResponse,
   type PrivateDraftPushRequest,
@@ -37,7 +37,7 @@ import {
 
 import { isMaintenanceActive } from './boundSyncState.js';
 import type { SqliteDriver, SqliteExecutor } from './driver.js';
-import { readWireError, wireRetryAfterMs } from './syncErrors.js';
+import { readWireError, retryAfterAtFromMs, wireRetryAfterMs } from './syncErrors.js';
 
 type Row = Record<string, unknown>;
 
@@ -131,7 +131,12 @@ function wireContentHash(record: PrivateDraftWireRecord): string {
   });
 }
 
-function buildWireDocument(row: Row, updatedAt: string, writerId: string): PrivateDraftWireDocument {
+function buildWireDocument(
+  row: Row,
+  updatedAt: string,
+  writerId: string,
+  baseSyncSeq: number,
+): PrivateDraftWireDocument {
   const createdAt = text(row['created_at']);
   return {
     id: text(row['id']),
@@ -147,6 +152,7 @@ function buildWireDocument(row: Row, updatedAt: string, writerId: string): Priva
     createdAt,
     updatedAt,
     writerId,
+    baseSyncSeq,
     expiresAt: nullableText(row['expires_at']) ?? defaultExpiresAt(createdAt),
     adoptedVersionId: nullableText(row['adopted_version_id']),
     revokedReason: null,
@@ -295,13 +301,9 @@ async function preparePushBatch(
     const ledgerRows = await tx.query<Row>('SELECT * FROM sync_private_drafts WHERE draft_id = ?', [draftId]);
     const ledger = ledgerRows[0];
     if (ledger && text(ledger['last_content']) === hash) continue;
-    const previous = text(row['updated_at']) || text(row['created_at']);
-    const ledgerPrevious = ledger ? text(ledger['last_updated_at']) : '';
-    const base = ledgerPrevious > previous ? ledgerPrevious : previous;
-    const updatedAt = bumpPrivateDraftTimestamp(now, base);
-    await tx.execute('UPDATE drafts SET updated_at = ? WHERE id = ?', [updatedAt, draftId]);
-    row['updated_at'] = updatedAt;
-    pending.push({ document: buildWireDocument(row, updatedAt, writerId), hash });
+    const localUpdatedAt = text(row['updated_at']) || text(row['created_at']);
+    const baseSyncSeq = ledger ? Number(ledger['server_seq'] ?? 0) : 0;
+    pending.push({ document: buildWireDocument(row, localUpdatedAt, writerId, baseSyncSeq), hash });
   }
   return { writerId, pending };
 }
@@ -329,11 +331,12 @@ async function applyPulledRecord(
     const localStatus = text(existing['status']);
     const localUpdatedAt = text(existing['updated_at']) || text(existing['created_at']);
     const verdict = reconcilePrivateDraft(
-      { status: record.status, updatedAt: record.updatedAt, writerId: record.writerId },
+      { status: record.status, updatedAt: record.updatedAt, writerId: record.writerId, syncSeq: record.syncSeq },
       {
         status: isSyncStatus(localStatus) ? localStatus : 'pending',
         updatedAt: localUpdatedAt,
         writerId: ledger ? text(ledger['last_writer_id']) : '',
+        syncSeq: ledger ? Number(ledger['server_seq'] ?? 0) : 0,
       },
     );
     if (verdict !== 'apply') return false;
@@ -421,12 +424,16 @@ export async function runPrivateDraftSyncPass(deps: PrivateDraftSyncPassDeps): P
 
   const fail = (
     classification: ReturnType<typeof classifySyncFailure>,
+    nowIso: string,
   ): PrivateDraftSyncPassResult => ({
     outcome: outcomeForAction(classification.action),
     pushed,
     pulled,
     changedPlanIds: [...changed].sort(),
-    failure: { code: classification.code, retryAfterAt: null },
+    failure: {
+      code: classification.code,
+      retryAfterAt: retryAfterAtFromMs(classification.retryAfterMs, nowIso),
+    },
   });
 
   try {
@@ -455,7 +462,7 @@ export async function runPrivateDraftSyncPass(deps: PrivateDraftSyncPassDeps): P
         path: SYNC_ENDPOINTS.privateDraftsPush,
         json: payload,
       });
-      if (response.status < 200 || response.status >= 300) return fail(classifyResponse(response));
+      if (response.status < 200 || response.status >= 300) return fail(classifyResponse(response), now);
       const body = response.json as PrivateDraftPushResponse | undefined;
       const results = Array.isArray(body?.results) ? body.results : [];
       await driver.transaction(async (tx) => {
@@ -464,17 +471,57 @@ export async function runPrivateDraftSyncPass(deps: PrivateDraftSyncPassDeps): P
           const entry = batch.find((item) => item.document.id === result.id);
           if (!entry) continue;
           if (result.outcome === 'applied') {
+            const updatedAt =
+              typeof result.updatedAt === 'string' && result.updatedAt.length > 0
+                ? result.updatedAt
+                : entry.document.updatedAt;
+            const serverSeq = typeof result.syncSeq === 'number' ? result.syncSeq : 0;
+            await tx.execute('UPDATE drafts SET updated_at = ? WHERE id = ?', [updatedAt, result.id]);
             await writeLedger(tx, {
               draftId: result.id,
               accountId,
               planId: entry.document.planId,
               hash: entry.hash,
-              updatedAt: entry.document.updatedAt,
+              updatedAt,
               writerId: entry.document.writerId,
-              serverSeq: result.syncSeq ?? 0,
+              serverSeq,
               now,
             });
             pushed += 1;
+          } else if (result.outcome === 'stale') {
+            const staleSeq =
+              typeof result.syncSeq === 'number' && Number.isSafeInteger(result.syncSeq) && result.syncSeq >= 0
+                ? result.syncSeq
+                : null;
+            if (staleSeq !== null) {
+              const updatedAt =
+                typeof result.updatedAt === 'string' && result.updatedAt.length > 0
+                  ? result.updatedAt
+                  : entry.document.updatedAt;
+              // 记录本次本地内容已尝试推送但被服务端更新版本压过：保留下一次拉取应用权威版本，
+              // 同时避免旧内容每轮重复推送；server_seq 保持发送基线，让同序号比较可判定远端更新。
+              await writeLedger(tx, {
+                draftId: result.id,
+                accountId,
+                planId: entry.document.planId,
+                hash: entry.hash,
+                updatedAt,
+                writerId: entry.document.writerId,
+                serverSeq: entry.document.baseSyncSeq ?? 0,
+                now,
+              });
+              const cursorRows = await tx.query<Row>('SELECT * FROM sync_private_draft_cursor WHERE id = 1');
+              const cursorRow = cursorRows[0];
+              if (cursorRow && nullableText(cursorRow['account_id']) === accountId && staleSeq > 0) {
+                const currentCursor = Number(cursorRow['cursor'] ?? 0);
+                if (currentCursor >= staleSeq) {
+                  await tx.execute('UPDATE sync_private_draft_cursor SET cursor = ?, updated_at = ? WHERE id = 1', [
+                    staleSeq - 1,
+                    now,
+                  ]);
+                }
+              }
+            }
           } else if (result.outcome === 'rejected' && result.code !== 'plan_unavailable') {
             // 不可恢复的拒绝（内容非法、ID 归属他人等）：记下内容哈希避免每轮重发；
             // `plan_unavailable` 可能只是计划尚未同步到服务端，下一轮继续重试。
@@ -502,7 +549,7 @@ export async function runPrivateDraftSyncPass(deps: PrivateDraftSyncPassDeps): P
         path: SYNC_ENDPOINTS.privateDraftsPull,
         query: { since: String(cursor), limit: String(PULL_PAGE_SIZE) },
       });
-      if (response.status < 200 || response.status >= 300) return fail(classifyResponse(response));
+      if (response.status < 200 || response.status >= 300) return fail(classifyResponse(response), now);
       const body = response.json as Partial<PrivateDraftPullResponse> | undefined;
       const records: PrivateDraftWireRecord[] = Array.isArray(body?.drafts) ? body.drafts : [];
       const nextCursor = typeof body?.nextCursor === 'number' ? body.nextCursor : cursor;
@@ -533,6 +580,6 @@ export async function runPrivateDraftSyncPass(deps: PrivateDraftSyncPassDeps): P
       pulled > 0 ? 'pulled' : pushed > 0 ? 'pushed' : 'idle';
     return { outcome, pushed, pulled, changedPlanIds: [...changed].sort(), failure: null };
   } catch (error) {
-    return fail(classifyThrown(error));
+    return fail(classifyThrown(error), clock.nowIso());
   }
 }

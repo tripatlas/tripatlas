@@ -116,11 +116,17 @@ describe('私有草稿同步通道', () => {
     const transport = new FakeSyncServerTransport();
     const clock = createSequenceClock('2026-03-01T00:00:00.000Z', 1_000);
     const pushed: PrivateDraftPushRequest[] = [];
+    const serverUpdatedAt = '2026-03-01T00:00:05.000Z';
     transport.onPost(PUSH_PATH, (request) => {
       const body = request.json as PrivateDraftPushRequest;
       pushed.push(body);
       const json: PrivateDraftPushResponse = {
-        results: body.drafts.map((draft, index) => ({ id: draft.id, outcome: 'applied', syncSeq: index + 1 })),
+        results: body.drafts.map((draft, index) => ({
+          id: draft.id,
+          outcome: 'applied',
+          syncSeq: index + 1,
+          updatedAt: serverUpdatedAt,
+        })),
       };
       return { status: 200, json };
     });
@@ -135,17 +141,19 @@ describe('私有草稿同步通道', () => {
     expect(pushed[0]?.drafts).toHaveLength(1);
     const doc = pushed[0]!.drafts[0]!;
     expect(doc.id).toBe('dr_claim');
-    expect(doc.updatedAt > '2026-02-01T00:00:00.000Z').toBe(true);
+    expect(doc.updatedAt).toBe('2026-02-01T00:00:00.000Z');
+    expect(doc.baseSyncSeq).toBe(0);
     expect(doc.expiresAt).toBe('2026-03-03T00:00:00.000Z');
 
     const drafts = await driver.query<Row>('SELECT author_account_id, updated_at FROM drafts WHERE id = ?', ['dr_claim']);
     expect(drafts[0]?.['author_account_id']).toBe('acc-1');
-    expect(drafts[0]?.['updated_at']).toBe(doc.updatedAt);
+    expect(drafts[0]?.['updated_at']).toBe(serverUpdatedAt);
 
     const ledger = await driver.query<Row>('SELECT * FROM sync_private_drafts WHERE draft_id = ?', ['dr_claim']);
     expect(ledger[0]?.['account_id']).toBe('acc-1');
     expect(ledger[0]?.['last_writer_id']).toBe(doc.writerId);
     expect(ledger[0]?.['server_seq']).toBe(1);
+    expect(ledger[0]?.['last_updated_at']).toBe(serverUpdatedAt);
 
     const cursor = await driver.query<Row>('SELECT * FROM sync_private_draft_cursor WHERE id = 1');
     expect(cursor[0]?.['writer_id']).toBe(doc.writerId);
@@ -195,6 +203,28 @@ describe('私有草稿同步通道', () => {
     expect(remoteAgain.failure).toBeNull();
     const kept = await driver.query<Row>('SELECT payload_json FROM drafts WHERE id = ?', ['dr_remote']);
     expect(kept[0]?.['payload_json']).toBe(JSON.stringify({ title: '本地修改' }));
+
+    // 服务端序号更高时即使服务端时间更旧，也必须覆盖本地。
+    const newerRemote = wireRecord({
+      id: 'dr_remote',
+      syncSeq: 8,
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      payload: JSON.stringify({ title: '远端新序号' }),
+    });
+    transport.onGet(PULL_PATH, () => ({
+      status: 200,
+      json: { drafts: [newerRemote], nextCursor: 8, hasMore: false },
+    }));
+    const replaced = await runPrivateDraftSyncPass({ driver, transport, clock, accountId: 'acc-1' });
+    expect(replaced.failure).toBeNull();
+    expect(replaced.pulled).toBe(1);
+    const replacedRow = await driver.query<Row>('SELECT payload_json, updated_at FROM drafts WHERE id = ?', ['dr_remote']);
+    expect(replacedRow[0]?.['payload_json']).toBe(JSON.stringify({ title: '远端新序号' }));
+    expect(replacedRow[0]?.['updated_at']).toBe('2026-03-01T00:00:00.000Z');
+    const replacedLedger = await driver.query<Row>('SELECT server_seq FROM sync_private_drafts WHERE draft_id = ?', ['dr_remote']);
+    expect(replacedLedger[0]?.['server_seq']).toBe(8);
+    const replacedCursor = await driver.query<Row>('SELECT cursor FROM sync_private_draft_cursor WHERE id = 1');
+    expect(replacedCursor[0]?.['cursor']).toBe(8);
   });
 
   it('拉取撤回墓碑时删除本地草稿与账本并上报计划变更', async () => {
@@ -334,5 +364,106 @@ describe('私有草稿同步通道', () => {
     expect(cursor[0]?.['cursor']).toBe(2);
     const ids = await driver.query<Row>('SELECT id FROM drafts ORDER BY id ASC');
     expect(ids.map((row) => row['id'])).toEqual(['dr_page_1', 'dr_page_2']);
+  });
+
+  it('推送 stale 返回服务端序号与时间时等待拉取权威版本并回退游标', async () => {
+    const driver = await openDriver();
+    const transport = new FakeSyncServerTransport();
+    const clock = createSequenceClock('2026-03-02T00:00:00.000Z', 1_000);
+    const pushed: PrivateDraftPushRequest[] = [];
+    transport.onPost(PUSH_PATH, (request) => {
+      pushed.push(request.json as PrivateDraftPushRequest);
+      return {
+        status: 200,
+        json: {
+          results: [
+            {
+              id: 'dr_stale',
+              outcome: 'stale',
+              syncSeq: 5,
+              updatedAt: '2026-03-02T00:00:00.000Z',
+            },
+          ],
+        },
+      };
+    });
+    const sinceValues: number[] = [];
+    const remote = wireRecord({
+      id: 'dr_stale',
+      syncSeq: 5,
+      payload: JSON.stringify({ title: '服务端权威' }),
+      updatedAt: '2026-03-02T00:00:00.000Z',
+      writerId: 'remote-writer',
+    });
+    transport.onGet(PULL_PATH, (request) => {
+      const since = Number(request.query?.['since'] ?? 0);
+      sinceValues.push(since);
+      return { status: 200, json: { drafts: [remote], nextCursor: 5, hasMore: false } };
+    });
+    await insertDraft(driver, { id: 'dr_stale' });
+    await driver.execute(
+      `INSERT INTO sync_private_draft_cursor (id, account_id, cursor, writer_id, updated_at)
+       VALUES (1, 'acc-1', 10, 'writer-old', '2026-03-01T00:00:00.000Z')`,
+    );
+
+    const first = await runPrivateDraftSyncPass({ driver, transport, clock, accountId: 'acc-1' });
+    expect(first.failure).toBeNull();
+    expect(first.outcome).toBe('pulled');
+    expect(first.pushed).toBe(0);
+    expect(first.pulled).toBe(1);
+    expect(first.changedPlanIds).toEqual(['plan-1']);
+    expect(pushed[0]?.drafts[0]?.baseSyncSeq).toBe(0);
+    expect(sinceValues).toEqual([4]);
+    const local = await driver.query<Row>('SELECT payload_json, updated_at FROM drafts WHERE id = ?', ['dr_stale']);
+    expect(local[0]?.['payload_json']).toBe(remote.payload);
+    expect(local[0]?.['updated_at']).toBe(remote.updatedAt);
+    const ledger = await driver.query<Row>('SELECT server_seq FROM sync_private_drafts WHERE draft_id = ?', ['dr_stale']);
+    expect(ledger[0]?.['server_seq']).toBe(5);
+    const cursor = await driver.query<Row>('SELECT cursor FROM sync_private_draft_cursor WHERE id = 1');
+    expect(cursor[0]?.['cursor']).toBe(5);
+
+    const second = await runPrivateDraftSyncPass({ driver, transport, clock, accountId: 'acc-1' });
+    expect(second.failure).toBeNull();
+    expect(second.outcome).toBe('idle');
+    expect(second.pulled).toBe(0);
+    expect(transport.count('POST', PUSH_PATH)).toBe(1);
+    expect(sinceValues).toEqual([4, 5]);
+  });
+
+  it('429 Retry-After 转为 retryAfterAt 交给调度', async () => {
+    const driver = await openDriver();
+    const transport = new FakeSyncServerTransport();
+    const clock = { nowIso: () => '2026-03-01T00:00:00.000Z' };
+    transport.onPost(PUSH_PATH, () => ({
+      status: 429,
+      headers: { 'Retry-After': '2' },
+      json: { error: { code: 'RATE_LIMITED', message: '限流' } },
+    }));
+    await insertDraft(driver, { id: 'dr_rate_limited' });
+
+    const result = await runPrivateDraftSyncPass({ driver, transport, clock, accountId: 'acc-1' });
+    expect(result.outcome).toBe('backoff');
+    expect(result.failure).toEqual({
+      code: 'RATE_LIMITED',
+      retryAfterAt: '2026-03-01T00:00:02.000Z',
+    });
+  });
+
+  it('抛出带 retryAfterMs 的失败时也换算 retryAfterAt', async () => {
+    const driver = await openDriver();
+    const clock = { nowIso: () => '2026-03-01T00:00:00.000Z' };
+    const transport = {
+      async send() {
+        throw Object.assign(new Error('限流'), { status: 429, code: 'RATE_LIMITED', retryAfterMs: 1500 });
+      },
+    };
+    await insertDraft(driver, { id: 'dr_retry_after_error' });
+
+    const result = await runPrivateDraftSyncPass({ driver, transport, clock, accountId: 'acc-1' });
+    expect(result.outcome).toBe('backoff');
+    expect(result.failure).toEqual({
+      code: 'RATE_LIMITED',
+      retryAfterAt: '2026-03-01T00:00:01.500Z',
+    });
   });
 });

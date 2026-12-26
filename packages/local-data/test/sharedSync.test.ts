@@ -885,6 +885,52 @@ describe('共享计划本地副本同步', () => {
     expect(await driver.query<Row>("SELECT id FROM plans WHERE id = 'plan-auth'")).toHaveLength(1);
   });
 
+  it('快照阶段返回 429 时保留共享副本并回传 retryAfterAt', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-rate', 'lib-rate', '计划限流');
+    await bootstrapSharedCopy(driver, {
+      planId: 'plan-rate',
+      accountId: 'acct-1',
+      memberId: 'part-plan-rate',
+      role: 'participant',
+      libraryId: 'lib-rate',
+      epoch: 1,
+      librarySeq: plan.ops.length,
+      snapshot: plan.snapshot,
+      now: NOW,
+      replicaId: 'shared-replica-rate',
+    });
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/shared/plans', () => ({
+      status: 200,
+      json: {
+        plans: [
+          {
+            plan_id: 'plan-rate',
+            library_id: 'lib-rate',
+            epoch: 2,
+            library_seq: plan.ops.length,
+            role: 'participant',
+            member_id: 'part-plan-rate',
+          },
+        ],
+      },
+    }));
+    transport.onGet('/api/sync/v1/shared/plans/plan-rate/snapshot', () => ({
+      status: 429,
+      headers: { 'Retry-After': '2' },
+      json: { error: { code: 'RATE_LIMITED', message: '请求过于频繁，请稍后重试' } },
+    }));
+
+    const result = await runSharedSyncPass(deps(driver, transport));
+    expect(result.outcome).toBe('backoff');
+    expect(result.failure).toEqual({ code: 'RATE_LIMITED', retryAfterAt: '2026-01-01T00:00:02.000Z' });
+    expect(result.removedPlanIds).toEqual([]);
+    expect(result.removedPlans).toEqual([]);
+    expect((await listSharedCopies(driver)).map((copy) => copy.plan_id)).toEqual(['plan-rate']);
+    expect(await driver.query<Row>("SELECT id FROM plans WHERE id = 'plan-rate'")).toHaveLength(1);
+  });
+
   it('推送返回设备撤销或封禁时保留待发操作、共享副本与本地数据', async () => {
     for (const scenario of [
       { code: 'DEVICE_REVOKED', reason: 'device_revoked', outcome: 'needs_relogin' },
