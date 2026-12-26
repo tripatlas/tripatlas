@@ -88,6 +88,9 @@ function DraftField(props: {
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
+          // 字段级 Esc 只撤销当前字段的未提交输入；消费掉事件，避免同时关闭整个交通详情抽屉。
+          event.preventDefault();
+          event.stopPropagation();
           setDraft(field.value);
           setError('');
           return;

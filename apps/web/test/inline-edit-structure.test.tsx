@@ -506,6 +506,23 @@ describe('结构级就地编辑', () => {
     expect(panel().textContent).toContain('费用区间上限不能小于下限');
   });
 
+  it('交通详情字段按 Esc 只撤销当前字段输入，不冒泡关闭整个抽屉', async () => {
+    const { container } = renderTab();
+    const segmentEdit = container.querySelector(
+      `.mini[data-segment-id="s1"] [data-testid="${EDIT_ROW_TESTID}"]`,
+    ) as HTMLElement;
+    fireEvent.click(segmentEdit);
+    const how = screen.getByTestId('segment-edit-how') as HTMLInputElement;
+    const original = how.value;
+    fireEvent.change(how, { target: { value: '未提交的临时输入' } });
+    expect(how.value).toBe('未提交的临时输入');
+
+    fireEvent.keyDown(how, { key: 'Escape' });
+    expect((screen.getByTestId('segment-edit-how') as HTMLInputElement).value).toBe(original);
+    // 抽屉仍在；Esc 事件不会继续到 MUI Drawer 的关闭处理。
+    expect(screen.getByTestId('segment-detail-panel')).toBeTruthy();
+  });
+
   it('手机窄屏：添加地点与详情面板都改为底部抽屉并显示拖拽条', async () => {
     stubNarrowViewport();
     const { container } = renderTab();
