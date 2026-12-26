@@ -312,6 +312,27 @@ function configNotFound(id: string): AppError {
   return new AppError(404, 'NOT_FOUND', { id, resource: 'ai_config' }, 'AI 配置不存在');
 }
 
+/**
+ * 复用已保存 Key 前确认请求端点与已保存配置一致。
+ *
+ * 已保存 Key 只能用于保存时的协议、Base URL 与模型；变更端点必须由用户重新输入 Key，
+ * 避免把旧密文对应的 Key 发往请求体里指定的新地址。
+ */
+function assertSavedKeyEndpoint(
+  existing: UserAiConfigRow | PlatformAiConfigRow,
+  requested: { protocol: AiProtocol; baseUrl: string; model?: string },
+): void {
+  const modelChanged = requested.model !== undefined && existing.model !== requested.model;
+  if (existing.protocol !== requested.protocol || existing.base_url !== requested.baseUrl || modelChanged) {
+    throw new AppError(
+      400,
+      'AI_KEY_MISSING',
+      { field: 'api_key', reason: 'endpoint_changed' },
+      '已保存的 API Key 只能用于原协议、Base URL 与模型；变更后请重新输入 API Key',
+    );
+  }
+}
+
 /** 组装配置行公共字段；未填 Key 时沿用旧密文。 */
 function buildProfileFields(
   normalized: ReturnType<typeof normalizeConfigInput>,
@@ -409,6 +430,7 @@ export async function updateUserConfig(
   const existing = await deps.ai.getUserConfigById(userId, id);
   if (!existing) throw configNotFound(id);
   const normalized = normalizeConfigInput(input);
+  if (!normalized.apiKey) assertSavedKeyEndpoint(existing, normalized);
   const generation = normalizeGenerationInput(input, existing);
   assertReasoningSupported(deps.catalog, generation, normalized);
   const now = nowIso();
@@ -465,9 +487,17 @@ export async function testUserConfig(
     ? await deps.ai.getUserConfigById(userId, input.config_id)
     : await deps.ai.getUserConfig(userId);
   if (input.config_id && !existing) throw configNotFound(input.config_id);
+  let protocol = normalized.protocol;
+  let baseUrl = normalized.baseUrl;
+  let model = normalized.model;
   let apiKey = normalized.apiKey;
   const usingSavedKey = !apiKey;
   if (!apiKey && existing) {
+    assertSavedKeyEndpoint(existing, { protocol, baseUrl, model });
+    // 复用已保存 Key 时固定使用保存时的端点字段，不接受请求体把 Key 带到别处。
+    protocol = isAiProtocol(existing.protocol) ? existing.protocol : protocol;
+    baseUrl = existing.base_url;
+    model = existing.model;
     apiKey = decryptScopedSecret(existing.api_key_ciphertext, deps.secretKey, userKeyScope(userId, existing.id)) ?? undefined;
     if (!apiKey) {
       return {
@@ -489,18 +519,18 @@ export async function testUserConfig(
     };
   }
   const result = await deps.provider.testConnection({
-    protocol: normalized.protocol,
-    baseUrl: normalized.baseUrl,
-    model: normalized.model,
+    protocol,
+    baseUrl,
+    model,
     apiKey,
   });
   const testedAt = nowIso();
   const matchesSaved =
     existing &&
     usingSavedKey &&
-    existing.protocol === normalized.protocol &&
-    existing.base_url === normalized.baseUrl &&
-    existing.model === normalized.model;
+    existing.protocol === protocol &&
+    existing.base_url === baseUrl &&
+    existing.model === model;
   if (matchesSaved && existing) {
     await deps.ai.updateUserTest(userId, existing.id, result.ok, result.code, testedAt);
   }
@@ -518,11 +548,16 @@ export async function listUserModels(
     ? await deps.ai.getUserConfigById(userId, input.config_id)
     : await deps.ai.getUserConfig(userId);
   if (input.config_id && !existing) throw configNotFound(input.config_id);
+  let protocol = normalized.protocol;
+  let baseUrl = normalized.baseUrl;
   let apiKey = normalized.apiKey;
   if (!apiKey) {
     if (!existing) {
       throw new AppError(400, 'AI_KEY_MISSING', { field: 'api_key' }, '请先填写 API Key');
     }
+    assertSavedKeyEndpoint(existing, { protocol, baseUrl });
+    protocol = isAiProtocol(existing.protocol) ? existing.protocol : protocol;
+    baseUrl = existing.base_url;
     const decrypted = decryptScopedSecret(existing.api_key_ciphertext, deps.secretKey, userKeyScope(userId, existing.id));
     if (!decrypted) {
       throw new AppError(409, 'AI_KEY_UNREADABLE', { field: 'api_key' }, '已保存的 API Key 无法解密，请重新填写');
@@ -530,8 +565,8 @@ export async function listUserModels(
     apiKey = decrypted;
   }
   const models = await deps.provider.listModels({
-    protocol: normalized.protocol,
-    baseUrl: normalized.baseUrl,
+    protocol,
+    baseUrl,
     apiKey,
   });
   return { models };
@@ -686,6 +721,7 @@ export async function updatePlatformConfig(
   const existing = await deps.ai.getPlatformConfigById(id);
   if (!existing) throw configNotFound(id);
   const normalized = normalizeConfigInput(input);
+  if (!normalized.apiKey) assertSavedKeyEndpoint(existing, normalized);
   const generation = normalizeGenerationInput(input, existing);
   assertReasoningSupported(deps.catalog, generation, normalized);
   const now = nowIso();
@@ -769,9 +805,16 @@ export async function testPlatformConfig(
     ? await deps.ai.getPlatformConfigById(input.config_id)
     : await deps.ai.getPlatformConfig();
   if (input.config_id && !existing) throw configNotFound(input.config_id);
+  let protocol = normalized.protocol;
+  let baseUrl = normalized.baseUrl;
+  let model = normalized.model;
   let apiKey = normalized.apiKey;
   const usingSavedKey = !apiKey;
   if (!apiKey && existing) {
+    assertSavedKeyEndpoint(existing, { protocol, baseUrl, model });
+    protocol = isAiProtocol(existing.protocol) ? existing.protocol : protocol;
+    baseUrl = existing.base_url;
+    model = existing.model;
     apiKey = decryptScopedSecret(existing.api_key_ciphertext, deps.secretKey, platformKeyScope(existing.id)) ?? undefined;
     if (!apiKey) {
       return {
@@ -793,18 +836,18 @@ export async function testPlatformConfig(
     };
   }
   const result = await deps.provider.testConnection({
-    protocol: normalized.protocol,
-    baseUrl: normalized.baseUrl,
-    model: normalized.model,
+    protocol,
+    baseUrl,
+    model,
     apiKey,
   });
   const testedAt = nowIso();
   const matchesSaved =
     existing &&
     usingSavedKey &&
-    existing.protocol === normalized.protocol &&
-    existing.base_url === normalized.baseUrl &&
-    existing.model === normalized.model;
+    existing.protocol === protocol &&
+    existing.base_url === baseUrl &&
+    existing.model === model;
   if (matchesSaved && existing) {
     await deps.ai.updatePlatformTest(existing.id, result.ok, result.code, testedAt);
   }
@@ -814,7 +857,7 @@ export async function testPlatformConfig(
     'platform.ai_config.test',
     existing?.id ?? 'unsaved',
     null,
-    { ok: result.ok, code: result.code, latency_ms: result.latency_ms, model: normalized.model, config_id: existing?.id ?? null },
+    { ok: result.ok, code: result.code, latency_ms: result.latency_ms, model, config_id: existing?.id ?? null },
   );
   return { ...result, tested_at: testedAt };
 }
@@ -829,11 +872,16 @@ export async function listPlatformModels(
     ? await deps.ai.getPlatformConfigById(input.config_id)
     : await deps.ai.getPlatformConfig();
   if (input.config_id && !existing) throw configNotFound(input.config_id);
+  let protocol = normalized.protocol;
+  let baseUrl = normalized.baseUrl;
   let apiKey = normalized.apiKey;
   if (!apiKey) {
     if (!existing) {
       throw new AppError(400, 'AI_KEY_MISSING', { field: 'api_key' }, '请先填写 API Key');
     }
+    assertSavedKeyEndpoint(existing, { protocol, baseUrl });
+    protocol = isAiProtocol(existing.protocol) ? existing.protocol : protocol;
+    baseUrl = existing.base_url;
     const decrypted = decryptScopedSecret(existing.api_key_ciphertext, deps.secretKey, platformKeyScope(existing.id));
     if (!decrypted) {
       throw new AppError(409, 'AI_KEY_UNREADABLE', { field: 'api_key' }, '已保存的 API Key 无法解密，请重新填写');
@@ -841,8 +889,8 @@ export async function listPlatformModels(
     apiKey = decrypted;
   }
   const models = await deps.provider.listModels({
-    protocol: normalized.protocol,
-    baseUrl: normalized.baseUrl,
+    protocol,
+    baseUrl,
     apiKey,
   });
   return { models };

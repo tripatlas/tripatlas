@@ -26,7 +26,6 @@
 
 ### 服务端安全与权限
 
-- [ ] `[P0]` 复用已保存 AI Key 时强制使用已保存的 `protocol/base_url/model`，改端点必须重新输入 Key；补“config_id + 改 base_url 被拒”测试：`apps/server/src/modules/ai/settingsService.ts`、`settingsRoutes.ts`。
 - [ ] `[P0]` 全局内容寻址 blob 增加归属/本库上传登记校验，不存在时统一错误消除存在性探测，补跨账号引用测试：`apps/server/src/modules/syncLibrary/commandRoutes.ts`、`sharedSync.ts`、`syncApi.ts`、`bindingStaging.ts`。
 - [ ] `[P1]` 认证/重置路由限流、重置先校验令牌再哈希、scrypt 等待队列设上限快速失败：`apps/server/src/modules/auth/routes.ts`、`auth/service.ts`、`modules/admin/routes.ts`、`admin/service.ts`、`lib/crypto.ts`。
 - [ ] `[P1]` 分享密码尝试/锁定改条件更新原子预占与单飞，避免并发绕过与恶意锁链接：`apps/server/src/modules/share/service.ts`、`share/repository.ts`。
@@ -40,11 +39,9 @@
 - [ ] `[P2]` 备份目录/文件显式 0700/0600、`umask 077`、`pg_dump` 口令经环境变量传递：`apps/server/src/backup/backup.ts`、`docker/backup.sh`。
 - [ ] `[P2]` 公开分享 API 补 `Cache-Control: no-store`/`Pragma`/`Vary: X-Share-Password`，HTTPS 下查看凭证 Cookie 加 `Secure`：`apps/server/src/modules/share/routes.ts`、`share/service.ts`。
 - [ ] `[P2]` 共享计划快照裁剪 owner 计划库级元数据（`purgedPlanIds`、知识前沿等），仅返回目标计划所需内容：`apps/server/src/modules/syncLibrary/sharedSync.ts`、`packages/sync/src/merge.ts`。
-- [ ] `[P2]` MCP 令牌解析过滤已注销用户并恢复到期临时封禁：`apps/server/src/modules/ai/mcpConfig.ts`。
 - [ ] `[P2]` 超管白名单来源区分并回收移出项（保留最后超管保护）；默认管理员明确一次性引导语义或启动告警，口令下限提高：`apps/server/src/modules/admin/service.ts`、`modules/auth/seedAdmin.ts`、`src/config.ts`、`index.ts`。
 - [ ] `[P2]` 管理端搜索 LIKE 转义 `%`/`_`/`\` 并加 `ESCAPE`：`apps/server/src/modules/admin/repository.ts`。
 - [ ] `[P2]` 同步附件上传增加魔数/内容类型校验，不仅信任客户端声明：`apps/server/src/modules/syncLibrary/syncApi.ts`、`sharedSync.ts`、`commandRoutes.ts`。
-- [ ] `[P2]` 模型目录在线刷新限制协议/禁止或手动处理重定向并限制响应大小：`apps/server/src/modules/ai/catalogService.ts`。
 - [ ] `[P3]` 清理未引用导出与死代码（含 `issueShareToken`、`adminMask`、`saveReceipt` 等），统一环境变量别名并提高 `DEFAULT_PASSWORD` 最低长度：`apps/server/src/modules/admin/service.ts`、`share/service.ts`、`access/mailConfig.ts`、`receipts/service.ts`、`config.ts`。
 
 ### 共享 UI 与 Web
