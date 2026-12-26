@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.1](https://github.com/tripatlas/tripatlas/compare/v1.0.0...v1.0.1) (2026-12-26)
+
+
+### 问题修复
+
+* **admin:** 默认管理员口令下限恢复为 8 位 ([48bb4fa](https://github.com/tripatlas/tripatlas/commit/48bb4fa314fd51b8d2f959d9d57606113bb6e5ce))
+
+
+### 依赖更新
+
+* **deps-dev:** bump vite from 7.3.8 to 8.4.5 ([c1c9089](https://github.com/tripatlas/tripatlas/commit/c1c908924191d25a33d62fb495787831ca219c81))
+* **deps:** bump the npm-minor-patch group across 1 directory with 6 updates ([62ce4f6](https://github.com/tripatlas/tripatlas/commit/62ce4f60a3d172c515f6dc9364df720b5320e468))
+
 ## [1.0.0](https://github.com/tripatlas/tripatlas/compare/v0.3.1...v1.0.0) (2026-12-26)
 
 
