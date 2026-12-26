@@ -19,6 +19,11 @@ import {
 } from '@tripatlas/ui/online';
 import { compileStoredTrip } from '@tripatlas/core/trip';
 import { TestServices } from './support/webHarness';
+import {
+  clearDraftSaveHandoff,
+  peekDraftSaveHandoff,
+  queueDraftSaveHandoff,
+} from '../../../packages/ui/src/online/lib/draftSaveHandoff.js';
 import { draftsApi, type DraftView } from '../src/services/http/drafts';
 import {
   getActiveItinerary,
@@ -260,6 +265,7 @@ function editSlot(host: HTMLElement, text: string): void {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  clearDraftSaveHandoff('draft_1');
   vi.mocked(getPlan).mockResolvedValue(PLAN);
   vi.mocked(listMembers).mockResolvedValue([ownerMember()]);
   vi.mocked(getActiveItinerary).mockResolvedValue(makeVersion('iv_7', 7, draftTrip()));
@@ -276,6 +282,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearDraftSaveHandoff('draft_1');
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -799,6 +806,55 @@ describe('草稿工作台 · 丢弃、错误与返回', () => {
     fireEvent.click(back);
     expect(await screen.findByTestId('drafts-list-placeholder')).toBeTruthy();
     expect(draftsApi.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('卸载时不再 fire-and-forget 保存，重新进入后先重试交接的修改', async () => {
+    const first = renderWorkspace();
+    await screen.findByTestId('draft-workspace');
+    const host = await waitEditable(first.container);
+    await screen.findByTestId('draft-apply-open');
+
+    vi.useFakeTimers();
+    editSlot(host, '卸载前未保存的修改');
+    expect(screen.getByTestId('draft-save-status').textContent).toContain('保存中');
+    expect(draftsApi.update).not.toHaveBeenCalled();
+
+    first.unmount();
+    vi.useRealTimers();
+    expect(draftsApi.update).not.toHaveBeenCalled();
+    expect(peekDraftSaveHandoff('draft_1')?.days[0]?.slot_overviews?.morning).toBe('卸载前未保存的修改');
+
+    const second = renderWorkspace();
+    await screen.findByTestId('draft-workspace');
+    await waitFor(() => expect(draftsApi.update).toHaveBeenCalledTimes(1));
+    const [draftId, savedTrip] = vi.mocked(draftsApi.update).mock.calls[0]!;
+    expect(draftId).toBe('draft_1');
+    expect(savedTrip.days[0]?.slot_overviews?.morning).toBe('卸载前未保存的修改');
+    expect(peekDraftSaveHandoff('draft_1')).toBeNull();
+    await waitFor(() => expect(second.container.textContent).toContain('卸载前未保存的修改'));
+  });
+
+  it('卸载交接重试失败时保留修改并显示错误，点击重试后保存并清空队列', async () => {
+    const pendingTrip = draftTrip();
+    pendingTrip.days[0]!.slot_overviews = {
+      ...(pendingTrip.days[0]!.slot_overviews ?? {}),
+      morning: '交接失败后重试',
+    };
+    queueDraftSaveHandoff('draft_1', pendingTrip);
+    vi.mocked(draftsApi.update).mockRejectedValueOnce(new Error('网络中断'));
+
+    const { container } = renderWorkspace();
+    await screen.findByTestId('draft-workspace');
+    await waitFor(() => expect(screen.getByTestId('draft-save-error').textContent).toContain('网络中断'));
+    expect(screen.getByTestId('draft-save-status').textContent).toContain('保存失败');
+    expect(container.textContent).toContain('交接失败后重试');
+    expect(peekDraftSaveHandoff('draft_1')?.days[0]?.slot_overviews?.morning).toBe('交接失败后重试');
+
+    fireEvent.click(screen.getByTestId('draft-save-retry'));
+    await waitFor(() => expect(draftsApi.update).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(draftsApi.update).mock.calls[1]![1].days[0]?.slot_overviews?.morning).toBe('交接失败后重试');
+    expect(peekDraftSaveHandoff('draft_1')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('draft-save-error')).toBeNull());
   });
 
   it('带来源栈返回时按来源回退到上一页', async () => {

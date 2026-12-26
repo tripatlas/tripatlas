@@ -44,6 +44,11 @@ import {
   sanitizeReturnTo,
 } from '../lib/navigation.js';
 import { bypassNextNavigationOnce } from '../lib/navigationGuard.js';
+import {
+  clearDraftSaveHandoff,
+  flushDraftSaveHandoff,
+  queueDraftSaveHandoff,
+} from '../lib/draftSaveHandoff.js';
 import { classifyPlanAccessError } from '../lib/planAccess.js';
 import {
   pushPlanNotice,
@@ -204,7 +209,8 @@ export function DraftWorkspacePage({
         timerRef.current = null;
       }
       if (savedSeqRef.current !== dirtySeqRef.current && tripRef.current) {
-        void services.drafts.updateDraft(draftId, tripRef.current).catch(() => undefined);
+        // cleanup 中不发未跟踪请求：交给可重试交接，下次挂载同一草稿时先重试落盘。
+        queueDraftSaveHandoff(draftId, tripRef.current);
       }
     };
   }, [draftId, services]);
@@ -290,47 +296,61 @@ export function DraftWorkspacePage({
     setLoading(true);
     setLoadError('');
     setLoadAccess(null);
-    void Promise.all([
-      services.plans.getPlanRecord(planId),
-      services.drafts.getDraft(draftId),
-      services.itinerary.getActiveItinerary(planId).catch(() => null),
-    ])
-      .then(([loadedPlan, loadedDraft, active]) => {
-        if (cancelled) return;
-        if (!loadedPlan) {
-          setLoadAccess('notFound');
-          setLoadError('计划不存在或已被删除');
-          setLoading(false);
-          return;
-        }
-        setPlan(loadedPlan);
-        setDraft(loadedDraft);
-        setCurrentDetail(active ?? null);
-        const loadedTrip = loadedDraft.trip;
-        tripRef.current = loadedTrip;
-        setTrip(loadedTrip);
-        dirtySeqRef.current = 0;
-        savedSeqRef.current = 0;
-        inFlightRef.current = null;
-        if (mountedRef.current) {
+    void (async () => {
+      const handoff = await flushDraftSaveHandoff(draftId, services.drafts);
+      if (cancelled) return;
+      const [loadedPlan, loadedDraft, active] = await Promise.all([
+        services.plans.getPlanRecord(planId),
+        services.drafts.getDraft(draftId),
+        services.itinerary.getActiveItinerary(planId).catch(() => null),
+      ]);
+      if (cancelled) return;
+      if (!loadedPlan) {
+        setLoadAccess('notFound');
+        setLoadError('计划不存在或已被删除');
+        setLoading(false);
+        return;
+      }
+      const handoffFailed = handoff !== null && !handoff.ok;
+      const effectiveDraft = handoff?.ok && handoff.updated ? handoff.updated : loadedDraft;
+      setPlan(loadedPlan);
+      setDraft(effectiveDraft);
+      setCurrentDetail(active ?? null);
+      const loadedTrip = handoff
+        ? handoff.ok
+          ? (handoff.updated?.trip ?? handoff.trip)
+          : handoff.trip
+        : loadedDraft.trip;
+      tripRef.current = loadedTrip;
+      setTrip(loadedTrip);
+      dirtySeqRef.current = handoffFailed ? 1 : 0;
+      savedSeqRef.current = 0;
+      inFlightRef.current = null;
+      if (mountedRef.current) {
+        if (handoffFailed) {
+          setSaveState('error');
+          setSaveError(
+            handoff.error instanceof Error ? handoff.error.message : '上次离开时的修改保存失败，请重试',
+          );
+        } else {
           setSaveState('idle');
           setSaveError('');
         }
-        if (!initializedRef.current) {
-          initializedRef.current = true;
-          setCompareTarget(loadedDraft.base_version_id ? 'base' : 'current');
-          setMode('itinerary');
-        }
-        setBaseDetail(null);
-        setBaseError('');
-        setLoading(false);
-      })
-      .catch((cause: unknown) => {
-        if (cancelled) return;
-        setLoadAccess(classifyPlanAccessError(cause));
-        setLoadError(cause instanceof Error ? cause.message : '读取草稿失败，请重试');
-        setLoading(false);
-      });
+      }
+      if (!initializedRef.current) {
+        initializedRef.current = true;
+        setCompareTarget(effectiveDraft.base_version_id ? 'base' : 'current');
+        setMode('itinerary');
+      }
+      setBaseDetail(null);
+      setBaseError('');
+      setLoading(false);
+    })().catch((cause: unknown) => {
+      if (cancelled) return;
+      setLoadAccess(classifyPlanAccessError(cause));
+      setLoadError(cause instanceof Error ? cause.message : '读取草稿失败，请重试');
+      setLoading(false);
+    });
     return () => {
       cancelled = true;
     };
@@ -367,6 +387,7 @@ export function DraftWorkspacePage({
     const run = (async (): Promise<boolean> => {
       try {
         const updated = await services.drafts.updateDraft(requestedDraftId, next);
+        clearDraftSaveHandoff(requestedDraftId, next);
         // 已切换到另一份草稿：不要把旧草稿的保存结果写进新草稿状态。
         if (draftIdRef.current !== requestedDraftId) return true;
         if (seq > savedSeqRef.current) savedSeqRef.current = seq;

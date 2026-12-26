@@ -19,7 +19,6 @@
 - [ ] `[P2]` 统一手工坐标弹层与地图浮层的 Esc/返回处理，一次 Esc 只关闭最上层：`components/coords/CoordinatePickerDialog.tsx`、`TripMapOverlay.tsx`、`DraftGeometryMapPicker.tsx`。
 - [ ] `[P2]` “和 AI 改”任务状态提升到工作区级/可恢复，关闭抽屉不自动跳转草稿页，提供常驻提示与“查看草稿”：`components/AiDrawer.tsx`、`pages/PlanDetailPage.tsx`。
 - [ ] `[P2]` 共享 UI 移除直接 `window online/focus/pageshow`、`navigator.vibrate` 与全局自定义事件通信，改走 `PlatformAdapter`/共享 store/端口：`useTripShell.ts`、`useLiveRecord.ts`、`useRefreshOnFocus.ts`、`inlineEdit.ts` 等。
-- [ ] `[P3]` 草稿工作台卸载清理不再 fire-and-forget，所有退出路径先 `flush()` 失败阻断或走可重试交接：`packages/ui/src/online/pages/DraftWorkspacePage.tsx`。
 - [ ] `[P3]` 分享隔离测试改用真实公开端点/生产 DTO 构造器与渲染 DOM 行为断言，替换本地自造 DTO 对比与源码字面量断言：`apps/web/test/share-isolation.test.tsx`、`domain/share-isolation-audit.test.ts`、`render-runtime-verification.test.tsx`。
 - [ ] `[P3]` 拆分超大页面/全局样式并压缩 `fakeServer` 与服务端重复规则：`onlineApi.ts`、`global.css`、`inlineEdit.ts`、`PlanDetailPage.tsx`、`DraftWorkspacePage.tsx`、`AiDrawer.tsx`、`TeamTab.tsx`、`fakeServer.ts` 等。
 
