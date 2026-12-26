@@ -8,7 +8,6 @@
 
 ### 同步与本地数据
 
-- [ ] `[P2]` 本地 `migrate` 遇高于当前代码版本的 `user_version` 拒绝并抛中文错误：`packages/local-data/src/migrations.ts`、`apps/mobile/src/services.ts`。
 - [ ] `[P2]` 本地寄存器导出保留 `kind`/`derivedFromVersionId`：`packages/local-data/src/localRegisterExport.ts`、`projectionMaterializer.ts`、`packages/sync/src/registers.ts`。
 - [ ] `[P2]` 物化 `version_no` 改为跨端确定性规则或服务端下发编号：`packages/local-data/src/projectionMaterializer.ts`。
 - [ ] `[P2]` 失败策略拆分快照修复/刷新预览/冲突修复动作，仅 `PREVIEW_STALE` 要求重绑，并同步文案与测试：`packages/core/src/sync/failurePolicy.ts`、`errorCopy.ts` 及测试。

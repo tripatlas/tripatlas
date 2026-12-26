@@ -15,6 +15,7 @@ export async function getUserVersion(executor: SqliteExecutor): Promise<number> 
 /**
  * 基于 PRAGMA user_version 的迁移器。
  * 每个版本在独立事务里执行并写入版本号；任一句失败整体回滚，原数据库与 user_version 保持不变。
+ * 若数据库版本高于当前代码支持的最大版本，拒绝打开以避免旧代码破坏新版数据。
  */
 export async function migrate(driver: SqliteDriver, migrations: readonly Migration[]): Promise<number> {
   const ordered = [...migrations].sort((a, b) => a.version - b.version);
@@ -31,6 +32,12 @@ export async function migrate(driver: SqliteDriver, migrations: readonly Migrati
   }
 
   const current = await getUserVersion(driver);
+  const latest = ordered.at(-1)?.version ?? 0;
+  if (current > latest) {
+    throw new Error(
+      `本地数据库版本 ${current} 高于当前应用支持的最高版本 ${latest}，请升级应用后再打开；请勿卸载或清除应用数据`,
+    );
+  }
   let applied = current;
   for (const migration of ordered) {
     if (migration.version <= current) continue;

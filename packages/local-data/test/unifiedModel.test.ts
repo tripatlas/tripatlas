@@ -129,6 +129,29 @@ describe('local schema baseline', () => {
     expect(Number(count[0]?.total)).toBe(2);
   });
 
+  it('rejects local databases whose user_version is newer than supported migrations', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tripatlas-newer-'));
+    tempDirs.push(dir);
+    const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
+    drivers.push(driver);
+    await driver.open();
+    await migrate(driver, LOCAL_MIGRATIONS);
+    const latest = Math.max(...LOCAL_MIGRATIONS.map((item) => item.version));
+    await driver.execute(`PRAGMA user_version = ${latest + 5}`);
+    await driver.execute(
+      `INSERT INTO plans (id, title, origin, destinations_json, travelers, preferences_json,
+         member_roles_json, owner_user_id, revision, created_at, updated_at)
+       VALUES ('p-newer', '新版数据', '', '[]', 1, '{}', '[]', 'local-owner', 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    );
+    await expect(migrate(driver, LOCAL_MIGRATIONS)).rejects.toThrow(
+      `本地数据库版本 ${latest + 5} 高于当前应用支持的最高版本 ${latest}`,
+    );
+    const version = await driver.query<{ user_version: number }>('PRAGMA user_version');
+    expect(version[0]?.user_version).toBe(latest + 5);
+    const rows = await driver.query<{ id: string }>("SELECT id FROM plans WHERE id = 'p-newer'");
+    expect(rows).toEqual([{ id: 'p-newer' }]);
+  });
+
   it('uses plans.active_version_id as the single active pointer and tombstones deleted versions', async () => {
     const { app, driver } = await openApp();
     const plan = await app.plans.create({

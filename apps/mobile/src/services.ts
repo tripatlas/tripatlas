@@ -228,6 +228,11 @@ export async function createMobileServices(log: (line: string) => void): Promise
     const currentVersion = await getUserVersion(workspaceDriver);
     const latestVersion = LOCAL_MIGRATIONS.reduce((max, item) => Math.max(max, item.version), 0);
     log(`workspace.schema.current=${currentVersion} target=${latestVersion}`);
+    if (currentVersion > latestVersion) {
+      throw new Error(
+        `本地数据库版本（${currentVersion}）高于当前应用支持的最高版本（${latestVersion}），请安装更新版本的应用后再打开；请勿卸载或清除应用数据`,
+      );
+    }
     await backupBeforeMigration(workspaceDriver, currentVersion, log, activeSpace.id);
     await migrate(workspaceDriver, LOCAL_MIGRATIONS);
     log(`workspace.schema.ready=${await getUserVersion(workspaceDriver)}`);
