@@ -856,8 +856,13 @@ export function PlanProfilePage({
   if ((loading && !plan) || waitingForPermissions || !form) {
     return (
       <ProfileFrame narrow={narrow} onBack={handleBack} backLabel={backLabel}>
-        <div className="ta-skeleton" style={{ height: 26, width: 200, marginBottom: 12 }} />
-        <div className="ta-skeleton" style={{ height: 180 }} />
+        {/* 固定骨架高度：数据到达前后弹窗高度保持稳定，避免骨架→表单时弹窗跳一下。 */}
+        <div aria-busy="true" style={{ minHeight: 420 }}>
+          <div className="ta-skeleton" style={{ height: 26, width: 200, marginBottom: 12 }} />
+          <div className="ta-skeleton" style={{ height: 180, marginBottom: 16 }} />
+          <div className="ta-skeleton" style={{ height: 14, width: '60%', marginBottom: 10 }} />
+          <div className="ta-skeleton" style={{ height: 14, width: '40%' }} />
+        </div>
       </ProfileFrame>
     );
   }

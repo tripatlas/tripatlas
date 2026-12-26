@@ -75,8 +75,8 @@ export function PlanListPage(): JSX.Element {
 
   /** 打开「补充资料」弹窗（就地在列表之上，不离开我的计划）。 */
   const openProfile = (id: string): void => {
-    void loadProfilePage();
-    setProfilePlanId(id);
+    // 先等按需分片就绪再开弹窗：否则弹窗要等 Suspense 加载完才出现，看起来像闪了一下。
+    void loadProfilePage().then(() => setProfilePlanId(id));
   };
 
   /** 从详情页删除后回到列表（replace state 或一次性 intent）时，接续 10 秒撤销提示。 */
@@ -209,6 +209,7 @@ export function PlanListPage(): JSX.Element {
             onPrefetch={() => {
               prefetchPlanWorkspace();
               prefetchPlanWorkspaceData(plan.id, services);
+              void loadProfilePage();
             }}
             onEditProfile={() => openProfile(plan.id)}
             onDelete={() => setConfirmPlan({ id: plan.id, title: plan.title })}
