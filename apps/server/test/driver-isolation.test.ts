@@ -118,7 +118,7 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
     expect(generic).toEqual([...generic].sort());
   });
 
-  it('迁移目录仅保留通用基线与 PostgreSQL 搜索索引增量，方言文件按驱动覆盖同名通用基线', () => {
+  it('迁移目录保留通用基线与 PostgreSQL 搜索索引增量，方言文件按驱动覆盖同名通用基线', () => {
     expect([...migrationFiles].sort()).toEqual(['001_init.sql', '002_plan_search_trgm.pg.sql']);
     const sqliteFiles = selectMigrationFiles(migrationFiles, 'sqlite');
     const postgresFiles = selectMigrationFiles(migrationFiles, 'postgres');
@@ -198,6 +198,18 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
       expect(tables, `缺少表 ${expected}`).toContain(expected);
     }
     expect(tables).not.toContain('sync_mutations');
+  });
+
+  it('注册策略表的 mode 列默认值与代码默认值一致为 invite_only', async () => {
+    await harness.db.exec("INSERT INTO platform_registration_policy (id) VALUES ('default-check')");
+    try {
+      const { rows } = await harness.db.query<{ mode: string }>(
+        "SELECT mode FROM platform_registration_policy WHERE id = 'default-check'",
+      );
+      expect(rows[0]?.mode).toBe('invite_only');
+    } finally {
+      await harness.db.exec("DELETE FROM platform_registration_policy WHERE id = 'default-check'");
+    }
   });
 
   it('迁移幂等：重复执行不产生新版本', async () => {

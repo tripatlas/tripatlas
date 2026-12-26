@@ -763,10 +763,10 @@ ALTER TABLE platform_ai_settings ADD COLUMN geocode_during_generation INTEGER NO
 -- - 令牌 / 验证码只存哈希或加密密文，绝不落明文
 -- ============================================================================
 
--- 平台注册策略（单例；无记录时等价于 mode = 'open' 且邮箱验证关闭）
+-- 平台注册策略（单例；无记录时等价于 mode = 'invite_only' 且邮箱验证关闭）
 CREATE TABLE IF NOT EXISTS platform_registration_policy (
   id                         TEXT PRIMARY KEY,
-  mode                       TEXT NOT NULL DEFAULT 'open', -- open | invite_only | closed
+  mode                       TEXT NOT NULL DEFAULT 'invite_only', -- open | invite_only | closed
   email_verification_enabled INTEGER NOT NULL DEFAULT 0,
   updated_at                 TEXT,
   updated_by                 TEXT

@@ -10,7 +10,7 @@
  *
  * 注册按平台公开策略自适应：
  * - 仅限邀请 / 禁止注册 / 邮箱验证码均来自 `GET /api/auth/registration-policy`；
- * - 旧服务端或测试桩不提供该接口时回退为默认「开放注册、无需验证」，不额外发送字段；
+ * - 接口缺失或请求失败时，本页使用开放注册的初始策略，不额外发送字段；
  * - 忘记密码使用邮箱验证码重置（不受注册策略限制，但要求邮件服务已验证）。
  */
 
@@ -102,7 +102,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
   const [busy, setBusy] = useState(false);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
-  // ── 平台公开注册策略（失败 / 缺失时回退默认开放注册）──────────────────
+  // ── 平台公开注册策略（接口缺失/失败时沿用初始开放注册）──────────────────
   const [policy, setPolicy] = useState<OnlinePublicRegistrationPolicy>(DEFAULT_POLICY);
   useEffect(() => {
     if (!getRegistrationPolicy) return;
@@ -112,7 +112,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
         if (!cancelled) setPolicy(next);
       })
       .catch(() => {
-        // 旧服务端或测试桩未提供策略接口：保持默认开放注册，不阻断正常流程。
+        // 策略接口未提供或请求失败：保持初始开放注册策略，不阻断正常流程。
       });
     return () => {
       cancelled = true;
@@ -341,7 +341,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
     }
     setBusy(true);
     try {
-      // 仅在需要时附带可选字段，默认注册请求体保持最小（兼容旧服务端与现有契约测试）。
+      // 仅在需要时附带可选字段，默认注册请求体保持最小。
       await signUp({
         email,
         password,

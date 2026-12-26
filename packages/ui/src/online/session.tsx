@@ -84,7 +84,7 @@ export interface AuthPort {
   signIn(email: string, password: string): Promise<OnlineSession>;
   signUp(input: OnlineSignUpInput): Promise<OnlineSession>;
   signOut(): Promise<void>;
-  /** 读取公开注册策略（缺省时页面回退默认开放注册）。 */
+  /** 读取公开注册策略（接口缺省时页面沿用初始开放注册策略）。 */
   getRegistrationPolicy?(): Promise<OnlinePublicRegistrationPolicy>;
   /** 发送注册邮箱验证码。 */
   sendRegistrationEmailCode?(email: string): Promise<OnlineEmailCodeSendResult>;

@@ -273,7 +273,7 @@ describe('邮件服务配置', () => {
 });
 
 describe('注册策略与邮箱验证码', () => {
-  it('公开策略默认开放且无需验证；开启邮箱验证后注册必须先验证邮箱', async () => {
+  it('公开策略为开放注册时无需邮箱验证；开启邮箱验证后注册必须先验证邮箱', async () => {
     const { harness, mailer } = await setupWithMail();
     const admin = await createAdmin(harness);
 

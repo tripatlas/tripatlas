@@ -440,7 +440,7 @@ export function AdminAccessSettings(): JSX.Element {
         <div className="ta-generate-block__head">
           <div className="ta-generate-block__title">注册策略</div>
           <div className="ta-generate-block__hint">
-            新安装与升级后默认「开放注册」且邮箱验证关闭；保存修改会写入审计。
+            默认「仅限邀请注册」且邮箱验证关闭；保存修改会写入审计。
           </div>
         </div>
         <div className="ta-config-sections">
