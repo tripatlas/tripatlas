@@ -19,7 +19,8 @@ export function createCors(allowedOrigins: readonly string[]): RequestHandler {
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        req.header('access-control-request-headers') ?? 'Authorization,Content-Type,X-Request-Id,X-Share-Password',
+        req.header('access-control-request-headers') ??
+          'Authorization,Content-Type,Accept,MCP-Protocol-Version,X-Request-Id,X-Share-Password',
       );
       res.setHeader('Access-Control-Max-Age', '600');
     }

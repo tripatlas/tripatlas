@@ -712,20 +712,19 @@ async function dispatch(
   }
 }
 
-/** 创建公开 MCP 路由（挂在 `/api/mcp`）。 */
+/**
+ * 创建公开 MCP 路由（挂在 `/api/mcp`）。
+ *
+ * CORS 统一由应用级白名单中间件处理：只对 `CORS_ORIGINS` 中的精确来源返回
+ * `Access-Control-Allow-Origin` 与预检应答，不再输出通配 `*`，避免任意网页来源携带
+ * 用户令牌读取 MCP 响应。桌面应用、CLI 等非浏览器 MCP 客户端不执行 CORS 检查，
+ * 继续凭 `Authorization: Bearer <token>` 直接调用；浏览器内客户端需将其来源加入白名单。
+ */
 export function createMcpRouter(deps: AiDeps): Router {
   const router = Router();
   const rateWindows = new Map<string, { start: number; count: number }>();
 
-  router.options('/', (_req: Request, res: Response) => {
-    res.set('Access-Control-Allow-Origin', '*');
-    res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept, MCP-Protocol-Version');
-    res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.status(204).end();
-  });
-
   router.post('/', async (req: Request, res: Response) => {
-    res.set('Access-Control-Allow-Origin', '*');
     res.set('MCP-Protocol-Version', MCP_PROTOCOL_VERSION);
     const state = await isMcpEnabled(deps.db);
     if (!state.enabled) {

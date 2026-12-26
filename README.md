@@ -143,7 +143,7 @@ curl -fsS http://127.0.0.1:8080/readyz
 POSTGRES_PASSWORD=<强口令> docker compose --profile postgres up -d server-postgres db
 ```
 
-- 生产环境对登录与同步接口强制 HTTPS；默认编排只把服务端口发布到宿主机回环地址，必须按 [docs/sync-deployment.md](docs/sync-deployment.md) 配置 HTTPS 反向代理（设置 `TRUST_PROXY=true`、`TRUSTED_PROXY_COUNT` 与 `CORS_ORIGINS`）后再对外提供访问，不要把 8080 端口直接暴露到公网。
+- 生产环境对全部 `/api` 接口强制 HTTPS（仅 `GET`/`HEAD /api/health` 探针除外）；默认编排只把服务端口发布到宿主机回环地址，必须按 [docs/sync-deployment.md](docs/sync-deployment.md) 配置 HTTPS 反向代理（设置 `TRUST_PROXY=true`、`TRUSTED_PROXY_COUNT` 与 `CORS_ORIGINS`）后再对外提供访问，不要把 8080 端口直接暴露到公网。
 - 容器健康检查使用 `/readyz`，就绪表示数据库连通且迁移完成；`/healthz` 为存活探针。
 - 容器内不内置自动备份定时器；请在宿主机或编排层定时调用 `docker/backup.sh`，并自行清理过期备份。`docker/backup.sh` 调用服务端备份 CLI，生成包含数据库一致性副本（SQLite `VACUUM INTO` / PostgreSQL `pg_dump -Fc`）、`uploads` 票据与 blob、`secrets` 密钥、实例控制元数据与 `manifest.json`（大小与 SHA-256）的备份目录，并在发布前校验完整性。
 - 数据卷 `tripdata` 持久化数据库、票据、实例控制文件与自动生成的密钥，`tripbackups` 持久化备份。

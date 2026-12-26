@@ -1,7 +1,7 @@
 /**
  * 应用装配。
  *
- * 中间件链：`requestId → requestLogger → cors → json body limit(2MB) → 路由 → notFound → errorHandler`。
+ * 中间件链：`requestId → requestLogger → httpsGuard(生产) → cors → json body limit(2MB) → 路由 → notFound → errorHandler`。
  *
  * 路由分区：
  * | 前缀 | 鉴权 | 说明 |
@@ -31,6 +31,7 @@ import { getMigrationStatus, MIGRATIONS_DIR } from './db/migrate.js';
 import { createCors } from './middleware/cors.js';
 import { createBoundPlanGuard } from './middleware/boundPlanGuard.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
+import { createHttpsGuard } from './middleware/httpsGuard.js';
 import { requestId } from './middleware/requestId.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import { serveWeb } from './middleware/serveWeb.js';
@@ -155,24 +156,10 @@ export function createApp(context: AppContext): Express {
 
   app.use(requestId());
   app.use(requestLogger(logger));
+  // 【顺序是契约】HTTPS 守卫必须早于 CORS：生产环境明文请求（含 OPTIONS 预检）
+  // 在进入 CORS 应答前就被拒绝，不能借预检绕过 HTTPS 要求。
+  app.use(createHttpsGuard(config));
   app.use(createCors(config.corsOrigins));
-  app.use((req, _res, next) => {
-    if (!config.isProduction) {
-      next();
-      return;
-    }
-    const path = req.path;
-    const guarded =
-      path === '/api/auth' ||
-      path.startsWith('/api/auth/') ||
-      path === '/api/sync' ||
-      path.startsWith('/api/sync/');
-    if (guarded && !req.secure) {
-      next(new AppError(403, 'HTTPS_REQUIRED', { reason: 'https_required' }, '生产环境必须通过 HTTPS 访问'));
-      return;
-    }
-    next();
-  });
 
   // 单实例锁丢失后立即拒绝所有写入请求（读写分离降级：GET 仍可用于排障与读取）。
   app.use((req, _res, next) => {

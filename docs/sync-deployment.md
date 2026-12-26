@@ -9,7 +9,7 @@
 - 应用只监听回环或私有地址（`HOST=127.0.0.1` 或容器/VPN 私网地址，`PORT=8080`），不要将 Node 端口直接暴露到公网，也不要让代理通过明文网络跨主机连接应用。
 - 单实例运行：服务端使用实例锁；不要在同一数据库上启动多个实例。
 - `TRUST_PROXY=true` 仅在确实位于可信反向代理之后启用，并设置 `TRUSTED_PROXY_COUNT=1`（每增加一层受控代理递增）；不要对公网直连的实例启用。
-- 生产环境（`NODE_ENV=production`）下 `/api/auth/*` 与 `/api/sync/v1/*` 在 `req.secure` 为假时返回 `403 HTTPS_REQUIRED`；代理需正确转发协议（Caddy 自动处理，Nginx 设置 `X-Forwarded-Proto`）。
+- 生产环境（`NODE_ENV=production`）下全部 `/api` 路径（认证、同步、计划、草稿、票据、管理、AI、MCP、公开分享读取等，含 `OPTIONS` 预检；仅 `GET`/`HEAD /api/health` 健康探针除外）在 `req.secure` 为假时返回 `403 HTTPS_REQUIRED`。路径匹配前会归一化大小写、重复斜杠、点段与百分号编码（含重复编码），无法解码的路径同样拒绝。`req.secure` 取直接 TLS 或受信代理转发的 `X-Forwarded-Proto: https`（受 `TRUST_PROXY` 与 `TRUSTED_PROXY_COUNT` 约束，未受信来源伪造该头无效）；代理需正确转发协议（Caddy 自动处理，Nginx 设置 `X-Forwarded-Proto`）。
 - HSTS 由反向代理设置，确认整站 HTTPS 可用后再启用长 `max-age`。
 
 ## 2. Caddy 示例
@@ -78,7 +78,8 @@ Android 端 WebView 的本地 origin 是 `https://localhost`（Capacitor 从包�
 CORS_ORIGINS=https://app.example.com,https://localhost
 ```
 
-- 只允许精确 origin，不使用 `*`，也不要加入 `http://localhost` 以外的明文来源。
+- 只允许精确 origin，不使用 `*`，也不要加入 `http://localhost` 以外的明文来源。MCP 端点 `POST /api/mcp` 同样只对白名单来源返回 `Access-Control-Allow-Origin` 与预检应答，不输出通配 `*`。
+- 桌面应用、CLI 等非浏览器 MCP 客户端不执行浏览器 CORS 检查，凭 `Authorization: Bearer <token>` 直接访问即可；浏览器内 MCP 客户端需将其实际来源加入 `CORS_ORIGINS`。
 - 正式 Android 包同步请求走独立原生 `TriAtlasSyncHttp` 插件，不受 WebView CORS 限制；不要把 `https://localhost` 当作原生通道可用性的前提，也不要将其暴露给不受信任的 Web 页面。
 - 开发机的 `http://localhost:<port>` 仅在显式调试场景按实际端口加入，不写入生产配置。
 
