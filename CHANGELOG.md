@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0](https://github.com/tripatlas/tripatlas/compare/v1.0.3...v1.1.0) (2026-12-26)
+
+
+### 新功能
+
+* **brand:** 各端应用图标与顶栏品牌标统一为航线罗盘 ([4b72196](https://github.com/tripatlas/tripatlas/commit/4b72196247772bc189f7d4841e40abea083aadd8))
+
+
+### 问题修复
+
+* 补充新建计划后立即进入资料页的成员解析回归测试 ([f87872b](https://github.com/tripatlas/tripatlas/commit/f87872bc5fc0f721399745052caacdc70ff1a85c))
+
 ## [1.0.3](https://github.com/tripatlas/tripatlas/compare/v1.0.2...v1.0.3) (2026-12-26)
 
 
