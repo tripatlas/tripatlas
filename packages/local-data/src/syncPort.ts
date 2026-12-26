@@ -948,6 +948,16 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       sessions.delete(session.bindingSessionId);
       throw new SyncPortError('PREVIEW_STALE', '绑定预览已过期，请重新预览');
     }
+    // 预览到确认之间本地寄存器可能被继续修改：确认前重新导出并比对清单哈希，
+    // 避免服务端按旧预览生成快照，确认后被 snapshotBootstrapInTx 静默覆盖。
+    const fresh = await exportLocalRegisters(driver);
+    if (fresh.manifestHash !== session.manifestHash) {
+      sessions.delete(session.bindingSessionId);
+      throw new SyncPortError('PREVIEW_STALE', '本地数据在预览后发生变化，请重新预览绑定', {
+        expectedManifestHash: session.manifestHash,
+        actualManifestHash: fresh.manifestHash,
+      });
+    }
     const scopeAccount = accountId ?? (await boundAccountId());
     if (scopeAccount && bindingRegistry) {
       const conflict = await bindingRegistry.findConflict({

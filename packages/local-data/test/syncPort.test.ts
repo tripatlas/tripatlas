@@ -362,6 +362,51 @@ describe('SyncPort 绑定会话', () => {
     expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(0);
   });
 
+  it('预览后本地修改计划时 confirmBind 返回 PREVIEW_STALE，不确认绑定且会话作废', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 200, json: { binding_session_id: 'bs1', preview_token: 'pt1', expires_at: NOW, quota: { max_storage_bytes: 1, max_blobs: 1 } } }));
+    h.transport.onPost('/api/sync/v1/bind/preview', () => ({ status: 200, json: { preview_token: 'pt1', preview_hash: 'ph1', stats: {}, conflicts_introduced: 0, quota: { max_storage_bytes: 1, max_blobs: 1 }, expires_at: NOW } }));
+    h.transport.onPost('/api/sync/v1/bind/confirm', () => ({
+      status: 200,
+      json: { library_id: 'lib-1', epoch: 3, library_seq: 7, bound_plan_ids: ['plan-1'], baseline_ops: 0, conflicts: [], idempotent: false },
+    }));
+    h.transport.onGet('/api/sync/v1/snapshot', () => snapshotBody('lib-1', 3, 7));
+    await h.port.connect(SERVER);
+    const preview = await h.port.beginBind();
+
+    await h.driver.execute("UPDATE plans SET title = '预览后修改' WHERE id = 'plan-1'");
+    const fresh = await exportLocalRegisters(h.driver);
+    expect(fresh.manifestHash).not.toBe(preview.manifestHash);
+
+    const error = await h.port
+      .confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SyncPortError);
+    expect((error as SyncPortError).code).toBe('PREVIEW_STALE');
+    expect((error as SyncPortError).details).toMatchObject({
+      expectedManifestHash: preview.manifestHash,
+      actualManifestHash: fresh.manifestHash,
+    });
+    expect(h.transport.requests.some((r) => r.path === '/api/sync/v1/bind/confirm')).toBe(false);
+    expect(await h.count("SELECT COUNT(*) AS total FROM sync_binding WHERE state = 'bound'")).toBe(0);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_merge_state')).toBe(0);
+    expect(await h.driver.query<Row>("SELECT title FROM plans WHERE id = 'plan-1'")).toEqual([{ title: '预览后修改' }]);
+
+    // 旧会话已作废。
+    await expect(
+      h.port.confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash }),
+    ).rejects.toMatchObject({ code: 'BIND_SESSION_NOT_FOUND' });
+
+    // 重新预览使用最新清单哈希，确认后绑定成功并保留本地修改。
+    const repreview = await h.port.beginBind();
+    expect(repreview.manifestHash).toBe(fresh.manifestHash);
+    const result = await h.port.confirmBind({ bindingSessionId: repreview.bindingSessionId, previewHash: repreview.previewHash });
+    expect(result.libraryId).toBe('lib-1');
+    expect((await h.port.readStatus()).binding).toBe('bound');
+  });
+
   it('同账号已在其他本地空间绑定时，confirmBind 拒绝并保持当前空间未绑定', async () => {
     let claimCalls = 0;
     const registry: DeviceBindingRegistryPort = {
