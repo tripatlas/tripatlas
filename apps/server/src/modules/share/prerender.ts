@@ -34,6 +34,7 @@ import type { TripData } from '@tripatlas/core';
 import { AppError } from '../../lib/errors.js';
 import type { Logger } from '../../logger.js';
 import { createRateLimiter } from '../../middleware/rateLimit.js';
+import { applyWebDocumentSecurityHeaders } from '../../middleware/securityHeaders.js';
 import type { PublicPlanDTO } from './publicDto.js';
 import {
   buildShareViewCookie,
@@ -318,7 +319,7 @@ export function createSharePageRouter(
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Pragma', 'no-cache');
-        res.setHeader('X-Content-Type-Options', 'nosniff');
+        applyWebDocumentSecurityHeaders(res);
         res.send(buildStateDocument({ title, message, shell }));
       };
 
@@ -340,7 +341,7 @@ export function createSharePageRouter(
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Pragma', 'no-cache');
-        res.setHeader('X-Content-Type-Options', 'nosniff');
+        applyWebDocumentSecurityHeaders(res);
         res.setHeader('Set-Cookie', buildShareViewCookie(viewDedupNonce, secureCookies));
         res.send(html);
       } catch (error) {

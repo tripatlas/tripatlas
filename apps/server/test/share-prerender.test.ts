@@ -59,12 +59,15 @@ describe('分享页静态预渲染', () => {
   };
 
   /** 拉取分享页 HTML。 */
-  const fetchPage = async (token: string): Promise<{ status: number; text: string; type: string }> => {
+  const fetchPage = async (
+    token: string,
+  ): Promise<{ status: number; text: string; type: string; headers: Record<string, unknown> }> => {
     const response = await harness.request().get(`/s/${token}`).set('Accept', 'text/html');
     return {
       status: response.status,
       text: response.text,
       type: String(response.headers['content-type'] ?? ''),
+      headers: response.headers,
     };
   };
 
@@ -102,6 +105,9 @@ describe('分享页静态预渲染', () => {
 
     expect(page.status).toBe(200);
     expect(page.type).toContain('text/html');
+    expect(String(page.headers['content-security-policy'] ?? '')).toContain("default-src 'self'");
+    expect(String(page.headers['content-security-policy'] ?? '')).toContain("frame-ancestors 'none'");
+    expect(page.headers['x-content-type-options']).toBe('nosniff');
     // 内容
     expect(page.text).toContain('滇西七日');
     expect(page.text).toContain(DAY1_TITLE);
@@ -154,6 +160,8 @@ describe('分享页静态预渲染', () => {
     expect(page.text).not.toContain('og:description');
     expect(page.text).not.toContain('滇西七日');
     expect(page.text).toContain('访问密码');
+    expect(String(page.headers['content-security-policy'] ?? '')).toContain("default-src 'self'");
+    expect(page.headers['x-content-type-options']).toBe('nosniff');
   });
 
   it('撤销 / 过期：410，且不泄漏标题', async () => {

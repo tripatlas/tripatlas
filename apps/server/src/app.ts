@@ -34,6 +34,7 @@ import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { createHttpsGuard } from './middleware/httpsGuard.js';
 import { requestId } from './middleware/requestId.js';
 import { requestLogger } from './middleware/requestLogger.js';
+import { createSecurityHeaders } from './middleware/securityHeaders.js';
 import { serveWeb } from './middleware/serveWeb.js';
 import { installAsyncHandlerSupport } from './lib/asyncRouter.js';
 import { TtlCache } from './lib/cache.js';
@@ -155,6 +156,8 @@ export function createApp(context: AppContext): Express {
   app.set('trust proxy', config.trustProxy ? config.trustedProxyCount : false);
 
   app.use(requestId());
+  // 安全响应头放在最前（含 HTTPS 守卫拒绝与 404/错误响应都会带上）；HSTS 仅在 req.secure 为真时下发。
+  app.use(createSecurityHeaders());
   app.use(requestLogger(logger));
   // 【顺序是契约】HTTPS 守卫必须早于 CORS：生产环境明文请求（含 OPTIONS 预检）
   // 在进入 CORS 应答前就被拒绝，不能借预检绕过 HTTPS 要求。

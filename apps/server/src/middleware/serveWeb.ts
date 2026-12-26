@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import express, { type RequestHandler } from 'express';
 
 import type { Logger } from '../logger.js';
+import { applyWebDocumentSecurityHeaders } from './securityHeaders.js';
 
 /** `assets/` 下带内容哈希的产物：一年不可变缓存。 */
 const ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
@@ -141,6 +142,7 @@ export function serveWeb(distDir: string, logger: Logger): RequestHandler {
     setHeaders: (res, filePath) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       if (filePath.endsWith('index.html')) {
+        applyWebDocumentSecurityHeaders(res);
         res.setHeader('Cache-Control', HTML_CACHE_CONTROL);
       } else if (/[\\/]assets[\\/]/.test(filePath)) {
         res.setHeader('Cache-Control', ASSET_CACHE_CONTROL);
@@ -179,7 +181,7 @@ export function serveWeb(distDir: string, logger: Logger): RequestHandler {
         next();
         return;
       }
-      res.setHeader('X-Content-Type-Options', 'nosniff');
+      applyWebDocumentSecurityHeaders(res);
       res.setHeader('Cache-Control', HTML_CACHE_CONTROL);
       res.sendFile(indexHtml, (sendError?: Error) => {
         if (sendError) next(sendError);
