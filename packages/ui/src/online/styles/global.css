@@ -8746,10 +8746,29 @@ body[data-plan-shell="focus"]{
 }
 
 .ta-plan-inline-action.MuiButton-root{
-  min-height: 36px;
-  padding: 0 12px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: none;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: 13px;
+  font-weight: 650;
+  text-transform: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.ta-plan-inline-action.MuiButton-root:hover{
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.ta-plan-inline-action.MuiButton-root:focus-visible{
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
 }
 
 .ta-plan-nav{
@@ -10204,7 +10223,7 @@ body[data-plan-shell="focus"]{
   }
 }
 
-/* ══════════ 手机端记账「记一笔」：底部抽屉（拖动条 + 左上返回 + 滚动内容 + 固定操作条） ══════════ */
+/* ══════════ 手机端记账「记一笔」：底部抽屉（拖动条 + 单一滚动内容 + 固定操作条） ══════════ */
 .ta-expense-drawer.MuiDrawer-paper{
   display: flex;
   flex-direction: column;
@@ -10219,44 +10238,39 @@ body[data-plan-shell="focus"]{
   margin: 8px auto 2px;
 }
 
-.ta-expense-drawer .ta-expense-dialog__title.MuiDialogTitle-root{
-  flex: none;
-  margin: 0;
-  padding: 4px 10px 8px;
-  background: var(--card);
-  border-bottom: 1px solid var(--line);
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.3;
-}
-
-.ta-expense-drawer .ta-expense-dialog__close.MuiIconButton-root{
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  margin-left: -4px;
-  color: var(--ink);
-}
-
 .ta-expense-drawer .ta-expense-dialog__content.MuiDialogContent-root{
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
   padding: 0;
 }
 
 .ta-expense-drawer .ta-expense-form{
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
   background: var(--bg);
 }
 
 .ta-expense-drawer .ta-expense-form__body{
   flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 14px 16px 20px;
+  scrollbar-width: none;
+}
+
+.ta-expense-drawer .ta-expense-form__body::-webkit-scrollbar{
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .ta-expense-drawer .ta-expense-form__actions{
@@ -10409,12 +10423,7 @@ body[data-plan-shell="focus"]{
   }
 }
 
-/* 计划工作区分区保活（第 9 条）：切换分区只换可见性，不重挂载、不重拉数据；chrome 静止，内容轻淡入。 */
-@keyframes ta-plan-tab-fade-in{
-  from{ opacity: 0; }
-  to{ opacity: 1; }
-}
-
+/* 计划工作区分区保活（第 9 条）：切换分区只换可见性，不重挂载、不重拉数据；chrome 静止，内容不再整块淡入。 */
 .ta-plan-panels{
   flex: 1;
   display: flex;
@@ -10429,99 +10438,29 @@ body[data-plan-shell="focus"]{
   min-height: 0;
 }
 
-/* 仅用户主动切换分区时轻淡入；首次进入计划的挂载不淡入，避免看成「闪一下」 */
-.ta-plan-tab-panel--switch{
-  animation: ta-plan-tab-fade-in 170ms ease-out both;
-}
-
+/* 切分区不做整块淡入：避免旧面板残留/新面板半透明叠出“闪一下” */
 .ta-plan-tab-panel[hidden]{
   display: none;
 }
 
-@media (prefers-reduced-motion: reduce){
-  .ta-plan-tab-panel--switch{
-    animation: none;
-  }
-}
-
-/* 工作区路由 chunk 加载中的壳骨架：先立住 chrome，再补内容，不闪整页 spinner。 */
-.ta-plan-shell--fallback{
-  background: var(--bg);
-}
-
-/* 回退壳与真实加载态（顶栏 + plan-loading 骨架）保持同一形态，避免 chunk 到达瞬间再跳一次。 */
-.ta-plan-fallback__bar{
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: calc(52px + env(safe-area-inset-top));
-  padding: env(safe-area-inset-top) 8px 0;
-  box-sizing: border-box;
-  background: var(--card);
-  border-bottom: 1px solid var(--line);
-  color: var(--ink);
-}
-
-.ta-plan-fallback__back{
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  flex: none;
-}
-
-.ta-plan-fallback__title{
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-@media (min-width: 769px){
-  .ta-plan-fallback__bar{
-    min-height: 56px;
-    padding: 0 12px;
-  }
-
-  .ta-plan-fallback__title{
-    font-size: 20px;
-  }
-}
-
-/* 工作区覆盖层子页（存档预览 / 草稿工作台）：压在工作区之上，底层不卸载；关闭即时露出底层 */
-@keyframes ta-plan-overlay-fade-in{
-  from{ opacity: 0; }
-  to{ opacity: 1; }
-}
-
+/* 工作区覆盖层子页（存档预览 / 草稿工作台）：压在工作区之上，底层不卸载；首帧即不透明，不透出底层行程页 */
 .ta-shell.ta-focus-shell.ta-plan-overlay{
   position: fixed;
   inset: 0;
   z-index: 60;
   outline: none;
   background: var(--bg);
-  /* 不透明整页淡入：不再横向推入，避免过渡中透出底层行程页 */
-  animation: ta-plan-overlay-fade-in 140ms ease-out both;
+  /* 首帧即不透明，不做整层淡入/横移，避免任何过渡帧透出底层行程。 */
+  opacity: 1;
+  animation: none;
 }
 
-@media (prefers-reduced-motion: reduce){
-  .ta-shell.ta-focus-shell.ta-plan-overlay{
-    animation: none;
-  }
-}
-
-/* 移动端记一笔抽屉：稳定的上滑入场 + 遮罩淡入，替代无过渡的硬出现 */
-@keyframes ta-sheet-rise-in{
+/* 移动端记一笔抽屉：首帧不透明，只做位移入场；遮罩淡入 */
+@keyframes ta-sheet-slide-in{
   from{
-    opacity: 0;
     transform: translateY(28px);
   }
   to{
-    opacity: 1;
     transform: translateY(0);
   }
 }
@@ -10532,7 +10471,8 @@ body[data-plan-shell="focus"]{
 }
 
 .ta-rec__panel--sheet{
-  animation: ta-sheet-rise-in 260ms cubic-bezier(0.2, 0, 0, 1) both;
+  background: var(--bg);
+  animation: ta-sheet-slide-in 220ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 .ta-rec__backdrop{
@@ -10706,15 +10646,30 @@ body[data-plan-shell="focus"]{
 
 /* 计划内「更多」按钮：桌面与手机统一可见样式 */
 .ta-plan-more-trigger.ta-plan-iconbtn{
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
   border: 1px solid var(--line-strong);
   border-radius: 999px;
-  background: var(--soft);
+  background: var(--card);
   color: var(--ink);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+@media (max-width: 768px), (pointer: coarse){
+  .ta-plan-more-trigger.ta-plan-iconbtn{
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .ta-plan-inline-action.MuiButton-root{
+    min-height: 44px;
+    padding: 0 16px;
+  }
 }
 
 .ta-plan-more-trigger.ta-plan-iconbtn:hover,

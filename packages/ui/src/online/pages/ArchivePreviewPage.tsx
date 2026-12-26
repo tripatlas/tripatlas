@@ -28,6 +28,7 @@ import { useSessionUserId } from '../session.js';
 import { Icon } from '../components/Icon.js';
 import { MapToggleButton } from '../components/MapToggleButton.js';
 import { TripSurface } from '../components/TripSurface.js';
+import type { Member } from '@tripatlas/core/types';
 import type { ItineraryVersionDetail, Plan } from '../types/domain.js';
 
 function formatTime(iso: string): string {
@@ -44,8 +45,19 @@ function archiveTitle(detail: ItineraryVersionDetail): string {
   return '存档';
 }
 
+/** 存档只读预览页属性：宿主可注入已加载的计划/成员/版本详情，首帧即完整渲染。 */
+export interface ArchivePreviewPageProps {
+  initialPlan?: Plan;
+  initialMembers?: Member[];
+  initialDetail?: ItineraryVersionDetail;
+}
+
 /** 存档只读预览页。 */
-export function ArchivePreviewPage(): JSX.Element {
+export function ArchivePreviewPage({
+  initialPlan,
+  initialMembers,
+  initialDetail,
+}: ArchivePreviewPageProps = {}): JSX.Element {
   const services = useOnlineServices();
   const navigate = useNavigate();
   const location = useLocation();
@@ -67,8 +79,10 @@ export function ArchivePreviewPage(): JSX.Element {
       return { plan, detail };
     },
     [planId, versionId, services],
+    true,
+    initialPlan && initialDetail ? { plan: initialPlan, detail: initialDetail } : undefined,
   );
-  const permissions = usePermissions(planId || null, data?.plan?.owner_user_id);
+  const permissions = usePermissions(planId || null, data?.plan?.owner_user_id, undefined, initialMembers);
   const canWrite = permissions.ready && !permissions.error && permissions.can('itinerary:write');
 
   const stateRecord =

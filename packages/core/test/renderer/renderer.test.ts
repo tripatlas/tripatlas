@@ -307,3 +307,30 @@ describe('G · Tab 滑动效果', () => {
     expect(css).not.toContain('#tab-stay:checked~.sidehead .tabs::before');
   });
 });
+
+describe('H · 多实例渲染实例作用域', () => {
+  it('不传 instanceScope 时产物保持原有 DOM id / radio name（导出与分享逐字不变）', () => {
+    const plain = renderTripFragment(trip);
+    expect(plain).toContain('id="tab-trip"');
+    expect(plain).toContain('for="tab-trip"');
+    expect(plain).toContain('name="trip-tab"');
+    expect(plain).not.toContain('data-tab-key="tab-trip"');
+    expect(plain).toContain('#tab-cost:checked~.panel[data-panel="cost"]');
+  });
+
+  it('传入 instanceScope 时 tab radio / label / CSS 选择器整体按实例隔离', () => {
+    const scoped = renderTripFragment(trip, { instanceScope: 'inst42' });
+    expect(scoped).toContain('id="tab-trip-inst42"');
+    expect(scoped).toContain('for="tab-trip-inst42"');
+    expect(scoped).toContain('name="trip-tab-inst42"');
+    expect(scoped).toContain('data-tab-key="tab-trip"');
+    expect(scoped).toContain('id="tab-cost-inst42"');
+    expect(scoped).toContain('id="tab-stay-inst42"');
+    expect(scoped).toContain('id="collapse-toggle-inst42"');
+    expect(scoped).toMatch(/<style id="trip-css">[^]*#tab-cost-inst42:checked~\.panel\[data-panel="cost"\]/);
+    // 同一个片段内不能再出现未加后缀的 tab 控件，否则会和其他实例抢 radio 组。
+    expect(scoped).not.toMatch(/\bid="tab-(?:trip|cost|stay)"/);
+    expect(scoped).not.toMatch(/\bfor="tab-(?:trip|cost|stay)"/);
+    expect(scoped).not.toMatch(/\bname="trip-tab"/);
+  });
+});

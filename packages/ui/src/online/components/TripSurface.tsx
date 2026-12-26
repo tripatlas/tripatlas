@@ -18,7 +18,7 @@
  * 不会互相覆盖内容，点筛选也不会串台。
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
   annotateEditableAnchors,
@@ -211,6 +211,8 @@ interface TripHostWithBoot extends HTMLElement {
   __tripBoot?: { state: object | null; actuals: unknown };
 }
 
+let tripSurfaceScopeSeq = 0;
+
 /** 同源渲染宿主。 */
 export function TripSurface({
   data,
@@ -239,6 +241,13 @@ export function TripSurface({
   const isStatic = mode === 'static';
   const userId = useSessionUserId();
   const narrow = useIsNarrowViewport();
+  const reactId = useId();
+  const instanceScopeRef = useRef('');
+  if (!instanceScopeRef.current) {
+    tripSurfaceScopeSeq += 1;
+    instanceScopeRef.current = `ts${tripSurfaceScopeSeq}-${reactId.replace(/[^A-Za-z0-9_-]/g, '')}`;
+  }
+  const instanceScope = instanceScopeRef.current;
   const internalRef = useRef<HTMLDivElement | null>(null);
   const targetRef = hostRef ?? internalRef;
   const [mapElement, setMapElement] = useState<HTMLElement | null>(null);
@@ -370,13 +379,14 @@ export function TripSurface({
   const artifacts = useMemo(
     () =>
       isStatic
-        ? buildStaticTripArtifacts(data)
+        ? buildStaticTripArtifacts(data, instanceScope)
         : buildTripArtifacts(data, {
             layout,
+            instanceScope,
             ...(styleTokens ? { styleTokens } : {}),
             ...(tabs ? { tabs } : {}),
           }),
-    [data, isStatic, layout, styleTokens, tabs],
+    [data, instanceScope, isStatic, layout, styleTokens, tabs],
   );
 
   useLayoutEffect(() => {
@@ -460,7 +470,9 @@ export function TripSurface({
     if (renderStateScope && persisted.rendererView) {
       const view = persisted.rendererView;
       if (view === 'trip' || view === 'cost' || view === 'stay') {
-        const radio = host.querySelector<HTMLInputElement>(`#tab-${view}`);
+        const radio = host.querySelector<HTMLInputElement>(
+          `input[data-tab-key="tab-${view}"], #tab-${view}-${instanceScope}`,
+        );
         if (radio) {
           if (!radio.checked) radio.checked = true;
           radio.dispatchEvent(new Event('change', { bubbles: true }));
@@ -683,6 +695,7 @@ export function TripSurface({
         ref={targetRef}
         className={isStatic ? 'trip-render-host trip-render-host--static' : 'trip-render-host'}
         data-testid="trip-render-host"
+        data-trip-scope={instanceScope}
         style={height ? { height } : undefined}
       />
       {mapElement && !mapOpen

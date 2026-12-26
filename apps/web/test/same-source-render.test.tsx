@@ -67,14 +67,19 @@ function buildSampleTrip(): ReturnType<typeof buildEmptyTrip> {
 }
 
 describe('同源渲染', () => {
-  it('挂载后的侧栏内容与共享包产物逐字节一致', () => {
+  it('挂载后的侧栏内容与共享包同作用域产物逐字节一致', () => {
     const data = buildSampleTrip();
-    const sharedHtml = renderTripHtml(data);
-    const sharedDoc = new DOMParser().parseFromString(sharedHtml, 'text/html');
 
     const { container } = render(<TripSurface data={data} />);
     const host = container.querySelector<HTMLElement>('.trip-render-host');
     expect(host).not.toBeNull();
+
+    // 多实例隔离：TripSurface 会给本实例的 tab radio / label 加实例后缀。
+    // 共享包同源渲染传入同一 instanceScope 后必须逐字节一致（不是 React 侧重画）。
+    const scope = host?.getAttribute('data-trip-scope') ?? '';
+    expect(scope).not.toBe('');
+    const sharedHtml = renderTripHtml(data, { instanceScope: scope });
+    const sharedDoc = new DOMParser().parseFromString(sharedHtml, 'text/html');
 
     // ★ 侧栏内容必须与共享包完全相同（不允许 React 重画）。
     // 挂载后 `annotateEditableAnchors` 会给 DOM 追加稳定锚点 `data-eid`

@@ -10,8 +10,6 @@
  */
 import {
   Fragment,
-  Suspense,
-  lazy,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -31,13 +29,24 @@ import { usePermissions } from '../hooks/usePermissions.js';
 import { useTripShell } from '../hooks/useTripShell.js';
 import { useManualPlanSync } from '../hooks/useManualPlanSync.js';
 import type { Member } from '@tripatlas/core/types';
-import { peekPrefetchedPlanMembers, peekPrefetchedPlanRecord } from '../lib/prefetchWorkspace.js';
+import {
+  peekPrefetchedActiveTrip,
+  peekPrefetchedDraftDetail,
+  peekPrefetchedPlanMembers,
+  peekPrefetchedPlanRecord,
+  peekPrefetchedVersionDetail,
+  prefetchWorkspaceOverlayChunks,
+} from '../lib/prefetchWorkspace.js';
 import {
   DraftsSection,
   ExpensesSection,
   ItinerarySection,
   TeamSection,
 } from './PlanWorkspaceSections.js';
+// 覆盖层页面与工作区同屏叠加且首帧要完整可用：不做 lazy/Suspense，避免切 URL 后先闪一帧骨架或空窗。
+import { ArchivePreviewPage } from './ArchivePreviewPage.js';
+import { DraftWorkspacePage } from './DraftWorkspacePage.js';
+import { PlanProfilePage } from '../PlanProfilePage.js';
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { useSessionUserId } from '../session.js';
@@ -87,7 +96,9 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
-import type { Plan } from '../types/domain.js';
+import type { ItineraryVersionDetail, Plan } from '../types/domain.js';
+import type { OnlinePlanDetail } from '../services.js';
+import type { DraftView } from '../types/drafts.js';
 import type { DraftSummary } from '../types/drafts.js';
 
 /** 兼容旧引用。 */
@@ -156,18 +167,6 @@ function buildMetaText(plan: Plan | null, version: { data?: { meta?: { days?: nu
 /** 工作区子路由上的覆盖层子页：存档预览 / 草稿工作台 / 计划资料（压在工作区之上，返回时不重建工作区）。 */
 type WorkspaceOverlayKind = 'archive' | 'draft' | 'profile';
 
-const loadProfilePage = (): Promise<typeof import('../PlanProfilePage.js')> =>
-  import('../PlanProfilePage.js');
-const ArchivePreviewPage = lazy(() =>
-  import('./ArchivePreviewPage.js').then((m) => ({ default: m.ArchivePreviewPage })),
-);
-const DraftWorkspacePage = lazy(() =>
-  import('./DraftWorkspacePage.js').then((m) => ({ default: m.DraftWorkspacePage })),
-);
-const PlanProfilePage = lazy(() =>
-  loadProfilePage().then((m) => ({ default: m.PlanProfilePage })),
-);
-
 function overlayKindOf(pathname: string): WorkspaceOverlayKind | null {
   if (/\/archives\/[^/]+\/?$/.test(pathname)) return 'archive';
   if (/\/drafts\/[^/]+\/?$/.test(pathname)) return 'draft';
@@ -212,6 +211,9 @@ export function PlanWorkspaceLayout(): JSX.Element {
 
   // 覆盖层打开时文档壳切到专注态（隐藏底栏高度变量等），关闭后回到工作区态。
   usePlanShellDocument(overlayKind ? 'focus' : 'workspace');
+  useEffect(() => {
+    void prefetchWorkspaceOverlayChunks();
+  }, []);
 
   // 列表预取命中时，计划记录与成员权限直接作为首帧初始数据（进入不闪骨架）；随后仍会重新校验。
   const prefetchedRecord = planId ? peekPrefetchedPlanRecord<Plan>(planId, services) : null;
@@ -759,8 +761,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
       setAiOpen(true);
     } else if (id === 'profile') {
       setMenuAnchor(null);
-      // 预取资料分片：资料页以弹窗浮在当前工作区之上（不再卸载工作区/白屏）。
-      void loadProfilePage();
+      // 资料页已静态随工作区加载，切 URL 当帧即挂载模态并复用当前计划/成员作为首帧数据。
       navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/profile`);
     } else if (id === 'share') {
       void performCopyShare();
@@ -1103,7 +1104,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const canRenderPanels =
     outletContext !== null && !(tab === 'drafts' && showNormal && !canWriteItinerary);
 
-  // 记录访问过的分区；换计划或离开正常工作态时清空保活。
+  // 记录访问过的分区；只在切换计划时清空保活。权限/刷新瞬态不丢已访问分区及滚动位置。
   useEffect(() => {
     if (panelsPlanIdRef.current !== planId) {
       panelsPlanIdRef.current = planId;
@@ -1111,11 +1112,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
       setVisitedTabs(canRenderPanels ? [tab] : []);
       return;
     }
-    if (!canRenderPanels) {
-      panelScrollRef.current = {};
-      setVisitedTabs((prev) => (prev.length === 0 ? prev : []));
-      return;
-    }
+    if (!canRenderPanels) return;
     setVisitedTabs((prev) => (prev.includes(tab) ? prev : [...prev, tab]));
   }, [canRenderPanels, planId, tab]);
 
@@ -1141,6 +1138,23 @@ export function PlanWorkspaceLayout(): JSX.Element {
     // 资料/存档/草稿都可能改了计划标题/日期等基本信息，静默回填（数据保留期间不闪骨架）。
     reloadPlan();
   }, [overlayKind, reloadPendingDrafts, reloadPlan, reloadTrip]);
+
+  const overlayParam = overlayKind
+    ? decodeURIComponent(location.pathname.split('/')[4] ?? '')
+    : '';
+  const initialArchiveDetail =
+    overlayKind === 'archive' && planId && overlayParam
+      ? peekPrefetchedVersionDetail(planId, overlayParam, services)
+      : null;
+  const initialDraft =
+    overlayKind === 'draft' && planId && overlayParam
+      ? peekPrefetchedDraftDetail<DraftView>(planId, overlayParam, services)
+      : null;
+  const initialActiveTrip =
+    overlayKind === 'draft' && planId
+      ? peekPrefetchedActiveTrip<ItineraryVersionDetail>(planId, services)
+      : null;
+  const sharedInitialMembers = permissions.ready ? permissions.members : undefined;
 
   const panels: WorkspaceTab[] = canRenderPanels
     ? visitedTabs.includes(tab)
@@ -1478,9 +1492,10 @@ export function PlanWorkspaceLayout(): JSX.Element {
       {overlayKind === 'profile' ? (
         // 计划资料自带 BackDialog（PC 居中弹窗 / 手机全屏任务弹层）：直接浮在工作区之上，
         // 不套不透明覆盖层，关闭后底下还是原来的工作区。
-        <Suspense fallback={null}>
-          <PlanProfilePage />
-        </Suspense>
+        <PlanProfilePage
+          initialPlan={plan as unknown as OnlinePlanDetail | undefined}
+          initialMembers={sharedInitialMembers}
+        />
       ) : overlayKind ? (
         <div
           ref={overlayRef}
@@ -1490,15 +1505,20 @@ export function PlanWorkspaceLayout(): JSX.Element {
           tabIndex={-1}
         >
           <main className="ta-content ta-content--flush">
-            <Suspense
-              fallback={
-                <div className="ta-archive-view ta-archive-view--state" aria-busy="true">
-                  <div className="ta-skeleton" style={{ height: 120, width: '70%' }} />
-                </div>
-              }
-            >
-              {overlayKind === 'archive' ? <ArchivePreviewPage /> : <DraftWorkspacePage />}
-            </Suspense>
+            {overlayKind === 'archive' ? (
+              <ArchivePreviewPage
+                initialPlan={plan ?? undefined}
+                initialMembers={sharedInitialMembers}
+                initialDetail={initialArchiveDetail ?? undefined}
+              />
+            ) : (
+              <DraftWorkspacePage
+                initialPlan={plan ?? undefined}
+                initialMembers={sharedInitialMembers}
+                initialDraft={initialDraft ?? undefined}
+                initialCurrentDetail={initialActiveTrip ?? shell.state.version ?? null}
+              />
+            )}
           </main>
         </div>
       ) : null}

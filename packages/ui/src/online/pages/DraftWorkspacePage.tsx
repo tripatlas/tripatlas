@@ -52,6 +52,7 @@ import {
   registerDirtyFlusher,
 } from '../lib/planUiStore.js';
 import '../styles/draftPreview.css';
+import type { Member } from '@tripatlas/core/types';
 import type { DraftApplyResult, DraftView } from '../types/drafts.js';
 import type { ItineraryVersionDetail, Plan } from '../types/domain.js';
 
@@ -86,14 +87,30 @@ function formatExpiry(value: string | undefined): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-export function DraftWorkspacePage(): JSX.Element {
+export interface DraftWorkspacePageProps {
+  /** 宿主工作区已加载的计划：首帧直接渲染，避免再闪加载壳（随后仍会后台刷新）。 */
+  initialPlan?: Plan;
+  /** 宿主已加载的成员列表：首帧即具备权限判断。 */
+  initialMembers?: Member[];
+  /** 预取完成的草稿详情。 */
+  initialDraft?: DraftView;
+  /** 预取完成的当前生效行程（用于对比与画布展示）。 */
+  initialCurrentDetail?: ItineraryVersionDetail | null;
+}
+
+export function DraftWorkspacePage({
+  initialPlan,
+  initialMembers,
+  initialDraft,
+  initialCurrentDetail,
+}: DraftWorkspacePageProps = {}): JSX.Element {
   const { planId = '', draftId = '' } = useParams<{ planId: string; draftId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
   const services = useOnlineServices();
   const userId = useSessionUserId();
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const permissions = usePermissions(planId || null, plan?.owner_user_id);
+  const [plan, setPlan] = useState<Plan | null>(initialPlan ?? null);
+  const permissions = usePermissions(planId || null, plan?.owner_user_id, undefined, initialMembers);
   const leaveDraftRef = useRef<(action: () => void) => Promise<boolean>>(async () => true);
   const handleBack = useCallback((): void => {
     if (!planId) return;
@@ -102,20 +119,22 @@ export function DraftWorkspacePage(): JSX.Element {
     });
   }, [location, navigate, planId]);
 
-  const [draft, setDraft] = useState<DraftView | null>(null);
-  const [currentDetail, setCurrentDetail] = useState<ItineraryVersionDetail | null>(null);
+  const [draft, setDraft] = useState<DraftView | null>(initialDraft ?? null);
+  const [currentDetail, setCurrentDetail] = useState<ItineraryVersionDetail | null>(initialCurrentDetail ?? null);
   const [baseDetail, setBaseDetail] = useState<ItineraryVersionDetail | null>(null);
   const [baseError, setBaseError] = useState('');
   const [baseRetry, setBaseRetry] = useState(0);
-  const [trip, setTrip] = useState<Trip | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [trip, setTrip] = useState<Trip | null>(initialDraft?.trip ?? null);
+  const [loading, setLoading] = useState(!(initialPlan && initialDraft));
   const [loadError, setLoadError] = useState('');
   const [loadAccess, setLoadAccess] = useState<'forbidden' | 'notFound' | 'transient' | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   const [mode, setMode] = useState<Mode>('itinerary');
   const [onlyView, setOnlyView] = useState(true);
-  const [compareTarget, setCompareTarget] = useState<CompareTarget>('base');
+  const [compareTarget, setCompareTarget] = useState<CompareTarget>(() =>
+    initialDraft?.base_version_id ? 'base' : initialDraft ? 'current' : 'base',
+  );
   const [compareView, setCompareView] = useState<'changes' | 'itinerary'>('changes');
   const [compareDay, setCompareDay] = useState<number | null>(null);
   const [jumpTargets, setJumpTargets] = useState<DiffTargets | null>(null);
@@ -166,15 +185,16 @@ export function DraftWorkspacePage(): JSX.Element {
     segmentId?: string;
   } | null>(null);
 
-  const tripRef = useRef<Trip | null>(null);
+  const tripRef = useRef<Trip | null>(initialDraft?.trip ?? null);
   const draftIdRef = useRef(draftId);
   draftIdRef.current = draftId;
+  const prevDraftIdRef = useRef(draftId);
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const dirtySeqRef = useRef(0);
   const savedSeqRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlightRef = useRef<Promise<boolean> | null>(null);
-  const initializedRef = useRef(false);
+  const initializedRef = useRef(Boolean(initialDraft));
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -191,8 +211,10 @@ export function DraftWorkspacePage(): JSX.Element {
     };
   }, [draftId, services]);
 
-  // 路由切换到另一份草稿（组件不卸载）时，清空上一份草稿的界面状态。
+  // 路由切换到另一份草稿（组件不卸载）时，清空上一份草稿的界面状态；首挂沿用注入的初始数据。
   useEffect(() => {
+    if (prevDraftIdRef.current === draftId) return;
+    prevDraftIdRef.current = draftId;
     initializedRef.current = false;
     setMode('itinerary');
     setOnlyView(true);

@@ -334,29 +334,33 @@ describe('QA · 同源渲染 —— DOM 结构等价', () => {
    * 所以本文件的结论性断言是：**`#side` 子树结构等价** + **`#app` 根属性等价**。
    */
   it('#side 子树与共享包产物结构等价（节点级递归比对，非 innerHTML 字符串）', () => {
-    const referenceHtml = renderTripHtml(trip);
-    const referenceRoot = parseDetached(referenceHtml);
-    const referenceSide = referenceRoot.querySelector('#side');
-    expect(referenceSide, '共享包产物必须包含 #side').not.toBeNull();
-
     const { container } = render(<TripSurface data={trip} />);
     const host = container.querySelector('[data-testid="trip-render-host"]') as HTMLElement;
     const mountedSide = host.querySelector('#side');
     expect(mountedSide, 'App 内必须挂载出 #side').not.toBeNull();
+
+    // 共享包按同一实例作用域生成对照产物：除文档化的实例隔离属性（id/name/for/data-tab-key）外，
+    // 两侧结构必须逐层等价，证明 React 没有重画行程内容。
+    const scope = host.getAttribute('data-trip-scope') ?? '';
+    const referenceHtml = renderTripHtml(trip, { instanceScope: scope });
+    const referenceRoot = parseDetached(referenceHtml);
+    const referenceSide = referenceRoot.querySelector('#side');
+    expect(referenceSide, '共享包产物必须包含 #side').not.toBeNull();
 
     const diffs = diffStructure(referenceSide, mountedSide, '#side');
     expect(diffs, `挂载后的 #side 与共享包产物结构不等价：\n${diffs.join('\n')}`).toEqual([]);
   });
 
   it('#app 根节点属性（含骨架指纹）完全一致', () => {
-    const referenceRoot = parseDetached(renderTripHtml(trip));
-    const referenceApp = referenceRoot.querySelector('#app');
-    expect(referenceApp).not.toBeNull();
-
     const { container } = render(<TripSurface data={trip} />);
     const host = container.querySelector('[data-testid="trip-render-host"]') as HTMLElement;
     const mountedApp = host.querySelector('#app');
     expect(mountedApp).not.toBeNull();
+
+    const scope = host.getAttribute('data-trip-scope') ?? '';
+    const referenceRoot = parseDetached(renderTripHtml(trip, { instanceScope: scope }));
+    const referenceApp = referenceRoot.querySelector('#app');
+    expect(referenceApp).not.toBeNull();
 
     for (const attr of ['id', 'data-sk', 'data-contract-version', 'data-renderer-version', 'data-fingerprint']) {
       expect(mountedApp?.getAttribute(attr), `属性 ${attr} 必须一致`).toBe(

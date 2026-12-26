@@ -15,7 +15,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
 import { applyRendererFilter } from '../lib/tripRender.js';
-import { takePrefetchedPlanBundle } from '../lib/prefetchWorkspace.js';
+import {
+  peekPrefetchedPlanBundle,
+  takePrefetchedPlanBundle,
+} from '../lib/prefetchWorkspace.js';
 import {
   useContextAppServices,
   type OnlineServices,
@@ -99,17 +102,41 @@ export function useTripShell(
   const services = servicesOverride ?? contextServices;
   if (!services) throw new Error('在线页面缺少应用服务，请先挂载 <OnlineServicesProvider>');
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const [versions, setVersions] = useState<ItineraryVersionSummary[]>([]);
-  const [version, setVersion] = useState<ItineraryVersionDetail | null>(null);
-  const [activeVersion, setActiveVersion] = useState<ItineraryVersionSummary | null>(null);
-  const [versionId, setVersionId] = useState<string | null>(requestedVersionId ?? null);
+  type BundleData = Awaited<ReturnType<OnlineServices['itinerary']['getItineraryBundle']>>;
+  const initialBundle = planId
+    ? peekPrefetchedPlanBundle<BundleData>(planId, services)
+    : null;
+  const initialActive = initialBundle?.active ?? null;
+  const initialActiveDetail = initialBundle?.activeDetail ?? null;
+  const initialVersionId =
+    requestedVersionId ??
+    initialActive?.id ??
+    (initialBundle?.versions[0]?.id ?? null);
+  const [versions, setVersions] = useState<ItineraryVersionSummary[]>(
+    () => initialBundle?.versions ?? [],
+  );
+  const [version, setVersion] = useState<ItineraryVersionDetail | null>(() =>
+    initialVersionId !== null && initialVersionId === initialActive?.id
+      ? initialActiveDetail
+      : null,
+  );
+  const [activeVersion, setActiveVersion] = useState<ItineraryVersionSummary | null>(
+    () => initialActive,
+  );
+  const [versionId, setVersionId] = useState<string | null>(initialVersionId);
   /** 生效版本详情（内联，切回 active 时零额外请求）。 */
-  const [activeDetail, setActiveDetail] = useState<ItineraryVersionDetail | null>(null);
+  const [activeDetail, setActiveDetail] = useState<ItineraryVersionDetail | null>(
+    () => initialActiveDetail,
+  );
   const [dayFilter, setDayFilterState] = useState<number | null>(null);
   const [collapsed, setCollapsedState] = useState(false);
   const [focusKeys, setFocusKeys] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [detailLoading, setDetailLoading] = useState(false);
+  // 首帧未知时按「加载中」处理：绝不先渲染「还没有行程」空态再跳成骨架/内容。
+  const [loading, setLoading] = useState(Boolean(planId) && initialBundle === null);
+  const initialHasVersion = initialVersionId !== null && version !== null;
+  const [detailLoading, setDetailLoading] = useState(
+    Boolean(planId) && initialVersionId !== null && !initialHasVersion,
+  );
   const [restoring, setRestoring] = useState(false);
   const [activeConflict, setActiveConflict] = useState(false);
   const [error, setError] = useState<Error | null>(null);

@@ -21,6 +21,7 @@ import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import { Icon } from './components/Icon.js';
+import type { Member } from '@tripatlas/core/types';
 import PlatformDatePicker from './components/PlatformDatePicker.js';
 import { SyncConflictBadge } from './components/SyncConflictEntry.js';
 import { RouteLeaveGuard } from './components/RouteLeaveGuard.js';
@@ -319,6 +320,10 @@ export interface PlanProfilePageProps {
   onClose?: () => void;
   /** embedded：保存成功后通知宿主刷新列表。 */
   onSaved?: () => void;
+  /** 宿主已加载的计划详情：首帧直接渲染表单，避免再闪骨架（随后仍会后台校验）。 */
+  initialPlan?: OnlinePlanDetail;
+  /** 宿主已加载的成员列表：首帧即具备权限判断。 */
+  initialMembers?: Member[];
 }
 
 /** 计划资料页。 */
@@ -327,6 +332,8 @@ export function PlanProfilePage({
   embedded = false,
   onClose,
   onSaved,
+  initialPlan,
+  initialMembers,
 }: PlanProfilePageProps = {}): JSX.Element {
   const services = useOnlineServices();
   const { planId: routePlanId = '' } = useParams<{ planId: string }>();
@@ -341,8 +348,10 @@ export function PlanProfilePage({
   } = useAsyncData<OnlinePlanDetail | undefined>(
     () => (planId ? services.plans.getPlan(planId) : Promise.resolve(undefined)),
     [planId, services],
+    true,
+    initialPlan,
   );
-  const permissions = usePermissions(planId || null, plan?.owner_user_id);
+  const permissions = usePermissions(planId || null, plan?.owner_user_id, undefined, initialMembers);
   const stateRecord =
     location.state && typeof location.state === 'object'
       ? (location.state as { returnTo?: unknown; returnKey?: unknown; profileReturnTo?: unknown })
@@ -352,7 +361,7 @@ export function PlanProfilePage({
   const effectiveReturnTo = routeReturnTo ?? legacyProfileReturnTo;
   const profileSync = useManualPlanSync(planId || null, plan?.sync_bound === true);
 
-  const [form, setForm] = useState<FormState | null>(null);
+  const [form, setForm] = useState<FormState | null>(() => (initialPlan ? toForm(initialPlan) : null));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

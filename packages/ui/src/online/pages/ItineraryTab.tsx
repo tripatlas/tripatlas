@@ -275,7 +275,7 @@ export function ItineraryTab({
     [setLiveLocation],
   );
 
-  if (shell.state.loading && !version) {
+  if ((shell.state.loading || shell.state.detailLoading) && !version) {
     return (
       <div style={{ padding: 20 }}>
         <div className="ta-skeleton" style={{ height: 30, width: '50%', marginBottom: 12 }} />

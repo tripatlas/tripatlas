@@ -33,7 +33,7 @@ describe('TripSurface 状态回放', () => {
     await waitFor(() => expect(host.querySelector('#daybar button[data-day="1"]')).toBeTruthy());
 
     fireEvent.click(host.querySelector<HTMLButtonElement>('#daybar button[data-day="1"]')!);
-    fireEvent.click(host.querySelector<HTMLInputElement>('#tab-cost')!);
+    fireEvent.click(host.querySelector<HTMLInputElement>('[data-tab-key="tab-cost"]')!);
 
     expect(getPlanUiState('local-owner', 'plan-replay').rendererDay).toBe(1);
     expect(getPlanUiState('local-owner', 'plan-replay').rendererView).toBe('cost');
@@ -46,7 +46,7 @@ describe('TripSurface 状态回放', () => {
         true,
       ),
     );
-    expect(nextHost.querySelector<HTMLInputElement>('#tab-cost')!.checked).toBe(true);
+    expect(nextHost.querySelector<HTMLInputElement>('[data-tab-key="tab-cost"]')!.checked).toBe(true);
     expect(nextHost.querySelector('#daybar button[data-day="0"]')?.classList.contains('on')).toBe(
       false,
     );
@@ -60,7 +60,7 @@ describe('TripSurface 状态回放', () => {
     const firstHost = hostOf(first.container);
     await waitFor(() => expect(firstHost.querySelector('#daybar button[data-day="1"]')).toBeTruthy());
     fireEvent.click(firstHost.querySelector<HTMLButtonElement>('#daybar button[data-day="1"]')!);
-    fireEvent.click(firstHost.querySelector<HTMLInputElement>('#tab-stay')!);
+    fireEvent.click(firstHost.querySelector<HTMLInputElement>('[data-tab-key="tab-stay"]')!);
     first.unmount();
 
     const second = render(
@@ -71,8 +71,8 @@ describe('TripSurface 状态回放', () => {
     expect(secondHost.querySelector('#daybar button[data-day="0"]')?.classList.contains('on')).toBe(
       true,
     );
-    expect(secondHost.querySelector<HTMLInputElement>('#tab-trip')!.checked).toBe(true);
-    expect(secondHost.querySelector<HTMLInputElement>('#tab-stay')!.checked).toBe(false);
+    expect(secondHost.querySelector<HTMLInputElement>('[data-tab-key="tab-trip"]')!.checked).toBe(true);
+    expect(secondHost.querySelector<HTMLInputElement>('[data-tab-key="tab-stay"]')!.checked).toBe(false);
   });
 
   it('版本天数变少导致持久化日期失效时回落「全部」并更新 store', async () => {
@@ -88,7 +88,7 @@ describe('TripSurface 状态回放', () => {
       ),
     );
     expect(getPlanUiState('local-owner', 'plan-shrink').rendererDay).toBe(0);
-    expect(host.querySelector<HTMLInputElement>('#tab-stay')!.checked).toBe(true);
+    expect(host.querySelector<HTMLInputElement>('[data-tab-key="tab-stay"]')!.checked).toBe(true);
   });
 
   it('两个渲染实例同屏（工作区 + 存档/草稿覆盖层）时 tab 互不干扰，点 B 的 tab 不会取消 A 的选中', async () => {
@@ -101,27 +101,44 @@ describe('TripSurface 状态回放', () => {
     const hostA = hostOf(first.container);
     const hostB = hostOf(second.container);
     await waitFor(() => {
-      expect(hostA.querySelector('#tab-trip')).toBeTruthy();
-      expect(hostB.querySelector('#tab-trip')).toBeTruthy();
+      expect(hostA.querySelector('[data-tab-key="tab-trip"]')).toBeTruthy();
+      expect(hostB.querySelector('[data-tab-key="tab-trip"]')).toBeTruthy();
     });
 
     // 多实例下 radio 的 name 必须按实例隔离，否则同组互斥会取消另一实例的选中态。
-    const tripA = hostA.querySelector<HTMLInputElement>('#tab-trip')!;
-    const tripB = hostB.querySelector<HTMLInputElement>('#tab-trip')!;
+    const tripA = hostA.querySelector<HTMLInputElement>('[data-tab-key="tab-trip"]')!;
+    const tripB = hostB.querySelector<HTMLInputElement>('[data-tab-key="tab-trip"]')!;
     expect(tripA.checked).toBe(true);
     expect(tripB.checked).toBe(true);
     expect(tripA.getAttribute('name')).not.toBe(tripB.getAttribute('name'));
+    // 实例级 id / label[for] 同样隔离，不能产生重复 DOM id 或跨实例 label 关联。
+    expect(tripA.id).not.toBe(tripB.id);
+    expect(document.querySelectorAll(`#${tripA.id}`).length).toBe(1);
+    expect(hostA.querySelector(`label[for="${tripA.id}"]`)).toBeTruthy();
+    expect(hostA.querySelector(`label[for="${tripB.id}"]`)).toBeNull();
 
     // 点 B 实例的「预算」标签：只切 B；A 仍停在「每日行程」。
-    const costLabelB = hostB.querySelector<HTMLLabelElement>('label.tab[for="tab-cost"]')!;
+    const costLabelB = hostB.querySelector<HTMLLabelElement>('label.tab[data-tab-key="tab-cost"]')!;
     fireEvent.click(costLabelB);
     await waitFor(() =>
-      expect(hostB.querySelector<HTMLInputElement>('#tab-cost')!.checked).toBe(true),
+      expect(hostB.querySelector<HTMLInputElement>('[data-tab-key="tab-cost"]')!.checked).toBe(true),
     );
-    expect(hostA.querySelector<HTMLInputElement>('#tab-trip')!.checked).toBe(true);
-    expect(hostA.querySelector<HTMLInputElement>('#tab-cost')!.checked).toBe(false);
-    expect(hostA.querySelector('label.tab[for="tab-trip"]')!.classList.contains('on')).toBe(true);
-    expect(hostA.querySelector('label.tab[for="tab-cost"]')!.classList.contains('on')).toBe(false);
-    expect(hostB.querySelector('label.tab[for="tab-cost"]')!.classList.contains('on')).toBe(true);
+    expect(hostA.querySelector<HTMLInputElement>('[data-tab-key="tab-trip"]')!.checked).toBe(true);
+    expect(hostA.querySelector<HTMLInputElement>('[data-tab-key="tab-cost"]')!.checked).toBe(false);
+    expect(hostA.querySelector('label.tab[data-tab-key="tab-trip"]')!.classList.contains('on')).toBe(true);
+    expect(hostA.querySelector('label.tab[data-tab-key="tab-cost"]')!.classList.contains('on')).toBe(false);
+    expect(hostB.querySelector('label.tab[data-tab-key="tab-cost"]')!.classList.contains('on')).toBe(true);
+    // A 的作用域 CSS 仍按本实例 radio 选中「每日行程」面板。
+    const scopeA = hostA.getAttribute('data-trip-scope') ?? '';
+    expect(scopeA).not.toBe('');
+    expect(hostA.parentElement?.querySelector('style[data-testid="trip-scoped-css"]')?.textContent).toContain(
+      `#${tripA.id}:checked`,
+    );
+
+    // 覆盖层卸载后，保活工作区 A 的选中态与内容仍在（不得回到空面板）。
+    second.unmount();
+    expect(hostA.querySelector<HTMLInputElement>('[data-tab-key="tab-trip"]')!.checked).toBe(true);
+    expect(hostA.querySelectorAll('.daycard').length).toBeGreaterThan(0);
+    expect(hostA.querySelector('label.tab[data-tab-key="tab-trip"]')!.classList.contains('on')).toBe(true);
   });
 });

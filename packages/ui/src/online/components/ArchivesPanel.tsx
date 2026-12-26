@@ -18,6 +18,10 @@ import type { Permissions } from '../hooks/usePermissions.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { buildReturnState } from '../lib/navigation.js';
+import {
+  prefetchVersionDetail,
+  prefetchWorkspaceOverlayChunks,
+} from '../lib/prefetchWorkspace.js';
 import { Icon } from './Icon.js';
 import type { ItineraryVersionSummary } from '../types/domain.js';
 
@@ -175,9 +179,15 @@ export function ArchivesPanel({
   };
 
   const openPreview = (archive: ItineraryVersionSummary): void => {
-    onClose();
-    navigate(`/plans/${encodeURIComponent(planId)}/archives/${archive.id}`, {
-      state: buildReturnState(location, { archivesShowAuto: showAuto }),
+    // 等待预览分片与目标版本详情就绪再切 URL，首帧即完整存档页（不透明覆盖层下不再闪骨架/转圈）。
+    void Promise.allSettled([
+      prefetchWorkspaceOverlayChunks(),
+      prefetchVersionDetail(planId, archive.id, services),
+    ]).then(() => {
+      onClose();
+      navigate(`/plans/${encodeURIComponent(planId)}/archives/${archive.id}`, {
+        state: buildReturnState(location, { archivesShowAuto: showAuto }),
+      });
     });
   };
 

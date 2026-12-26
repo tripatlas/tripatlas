@@ -73,6 +73,50 @@ export interface RenderOptions {
   includeRuntime?: boolean;
   /** 是否内联数据区 JSON（完整页面默认 true）。 */
   includeData?: boolean;
+  /**
+   * 多实例隔离作用域：同页同时挂载多个 TripSurface（保活工作区 + 草稿/存档覆盖层）时，
+   * 为 tab radio 的 id / name / label[for] 及对应 CSS 选择器加上本实例后缀。
+   * 不传时保持与导出/分享 HTML 逐字一致。
+   */
+  instanceScope?: string;
+}
+
+const SCOPED_CONTROL_IDS = /^(?:tab-trip|tab-cost|tab-stay|collapse-toggle)$/;
+const SCOPED_CONTROL_ATTR = /\b(id|for)="(tab-trip|tab-cost|tab-stay|collapse-toggle)"/g;
+const SCOPED_SELECTOR = /#(tab-trip|tab-cost|tab-stay|collapse-toggle)\b/g;
+const SCOPED_FOR_ATTR_SELECTOR = /\bfor="(tab-trip|tab-cost|tab-stay)"/g;
+
+function normalizeInstanceScope(scope: string | undefined): string {
+  return (scope ?? '').replace(/[^A-Za-z0-9_-]/g, '');
+}
+
+/** 为本实例的 tab 控件重写 id / label[for] / radio name 并标注 data-tab-key。 */
+function scopeInstanceHtml(html: string, scope: string): string {
+  if (!scope) return html;
+  return html.replace(/<(input|label)\b([^>]*)>/g, (match, tagName: string, attrs: string) => {
+    if (!/\b(?:id|for)="(?:tab-trip|tab-cost|tab-stay|collapse-toggle)"/.test(attrs)) return match;
+    const matchedId = /\b(?:id|for)="(tab-trip|tab-cost|tab-stay|collapse-toggle)"/.exec(attrs)?.[1] ?? '';
+    if (!SCOPED_CONTROL_IDS.test(matchedId)) return match;
+    let nextAttrs = attrs.replace(
+      SCOPED_CONTROL_ATTR,
+      (_full, attr: string, id: string) => `${attr}="${id}-${scope}"`,
+    );
+    if (!/\bdata-tab-key=/.test(nextAttrs)) {
+      nextAttrs += ` data-tab-key="${matchedId}"`;
+    }
+    if (tagName === 'input') {
+      nextAttrs = nextAttrs.replace(/\bname="trip-tab"/g, `name="trip-tab-${scope}"`);
+    }
+    return `<${tagName}${nextAttrs}>`;
+  });
+}
+
+/** 与 scopeInstanceHtml 同步改写 CSS 中的 tab / 折叠控件选择器。 */
+function scopeInstanceCss(css: string, scope: string): string {
+  if (!scope) return css;
+  return css
+    .replace(SCOPED_SELECTOR, (_match, id: string) => `#${id}-${scope}`)
+    .replace(SCOPED_FOR_ATTR_SELECTOR, (_match, id: string) => `for="${id}-${scope}"`);
 }
 
 /**
@@ -99,14 +143,19 @@ export function renderTripFragment(data: TripData, options: RenderOptions = {}):
   const tabs = options.tabs ?? ALL_TABS;
   const includeRuntime = options.includeRuntime ?? true;
   const includeData = options.includeData ?? true;
+  const instanceScope = normalizeInstanceScope(options.instanceScope);
+  const skeletonCss = renderSkeletonCss(tabs);
+  const skeletonHtml = renderSkeleton(ctx, data, { tabs, layout: options.layout ?? 'standalone' });
 
   const parts: string[] = [];
   // 骨架区标记：指纹只覆盖本区，保证完整页面与 React 片段指纹一致。
   parts.push(SKELETON_BEGIN_MARKER);
   // L3 令牌层（AI 唯一可改）与 L2 渲染器 CSS 物理分离。
   parts.push(`<style id="trip-tokens">${renderTokensCss(options.styleTokens)}</style>`);
-  parts.push(`<style id="trip-css">${renderSkeletonCss(tabs)}</style>`);
-  parts.push(renderSkeleton(ctx, data, { tabs, layout: options.layout ?? 'standalone' }));
+  parts.push(
+    `<style id="trip-css">${instanceScope ? scopeInstanceCss(skeletonCss, instanceScope) : skeletonCss}</style>`,
+  );
+  parts.push(instanceScope ? scopeInstanceHtml(skeletonHtml, instanceScope) : skeletonHtml);
 
   if (includeData) {
     parts.push(

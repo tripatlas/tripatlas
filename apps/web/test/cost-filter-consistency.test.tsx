@@ -162,8 +162,8 @@ describe('费用筛选联动（日期 / 类型）', () => {
     fireEvent.click(host.querySelector<HTMLButtonElement>(`#costdaybar button[data-cday="${day2}"]`)!);
 
     // 切到行程子 Tab 再切回费用（radio change 只切显隐，不应丢状态）
-    fireEvent.click(host.querySelector('#tab-trip')!);
-    fireEvent.click(host.querySelector('#tab-cost')!);
+    fireEvent.click(host.querySelector('[data-tab-key="tab-trip"]')!);
+    fireEvent.click(host.querySelector('[data-tab-key="tab-cost"]')!);
     expect(host.querySelector(`#costdaybar button[data-cday="${day2}"]`)?.classList.contains('on')).toBe(true);
     expect([...host.querySelectorAll('#costdetail .costday')].map((el) => el.getAttribute('data-day'))).toEqual([String(day2)]);
   });

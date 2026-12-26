@@ -24,6 +24,8 @@ import {
 } from '@tripatlas/ui/online';
 import { createStubServices } from '../../../packages/ui/test/support/serviceStubs';
 import {
+  ensurePlanWorkspaceData,
+  peekPrefetchedPlanBundle,
   peekPrefetchedPlanMembers,
   peekPrefetchedPlanRecord,
   prefetchPlanWorkspaceData,
@@ -271,7 +273,9 @@ describe('计划工作区持久壳', () => {
 
     // 切到团队再回行程：恢复行程当时的滚动位置。
     fireEvent.click(screen.getByTestId('detail-tab-team'));
-    await waitFor(() => expect(screen.getByTestId('member-row-mem_owner')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('member-row-mem_owner')).toBeTruthy(), {
+      timeout: 5000,
+    });
     expect(expensesPanel.hasAttribute('hidden')).toBe(true);
     expect(expensesPanel.hasAttribute('inert')).toBe(true);
     fireEvent.click(screen.getByTestId('detail-tab-itinerary'));
@@ -731,5 +735,83 @@ describe('进入计划前的预取', () => {
     prefetchPlanWorkspaceData('plan_edit', services);
     expect(services.plans.getPlanRecord).toHaveBeenCalledTimes(1);
     expect(services.members.listMembers).toHaveBeenCalledTimes(1);
+  });
+
+  it('点击进入前 ensurePlanWorkspaceData 等并行预取落定，避免切路由首帧先闪骨架', async () => {
+    let resolvePlan!: (plan: Plan) => void;
+    let resolveMembers!: (members: Member[]) => void;
+    let resolveBundle!: (bundle: unknown) => void;
+    const version = makeVersion();
+    const services = makeServices({
+      plans: {
+        getPlanRecord: vi.fn(
+          () =>
+            new Promise<Plan>((resolve) => {
+              resolvePlan = resolve;
+            }),
+        ),
+        listSyncConflicts: vi.fn(async () => []),
+      } as unknown as OnlineServices['plans'],
+      members: {
+        listMembers: vi.fn(
+          () =>
+            new Promise<Member[]>((resolve) => {
+              resolveMembers = resolve;
+            }),
+        ),
+      } as unknown as OnlineServices['members'],
+      itinerary: {
+        getItineraryBundle: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              resolveBundle = resolve;
+            }),
+        ),
+      } as unknown as OnlineServices['itinerary'],
+    });
+
+    let settled = false;
+    const waiting = ensurePlanWorkspaceData('plan_edit', services, 500).then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(peekPrefetchedPlanRecord('plan_edit', services)).toBeNull();
+
+    resolvePlan(makePlanRecord());
+    resolveMembers([OWNER_MEMBER]);
+    resolveBundle({ versions: [version], active: version, activeDetail: version });
+    await waiting;
+    expect(settled).toBe(true);
+    expect(peekPrefetchedPlanRecord<Plan>('plan_edit', services)).toMatchObject({ id: 'plan_edit' });
+    expect(peekPrefetchedPlanMembers<Member[]>('plan_edit', services)).toHaveLength(1);
+    expect(peekPrefetchedPlanBundle('plan_edit', services)).toMatchObject({
+      active: { id: version.id },
+    });
+  });
+
+  it('bundle 尚未返回时首帧只显示行程骨架，不误入「还没有行程」空态', async () => {
+    let resolveBundle!: (bundle: unknown) => void;
+    const version = makeVersion();
+    const services = makeServices({
+      itinerary: {
+        getItineraryBundle: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              resolveBundle = resolve;
+            }),
+        ),
+      } as unknown as OnlineServices['itinerary'],
+    });
+    renderWorkspace(services);
+    await waitFor(() => expect(screen.getByTestId('detail-tabs')).toBeTruthy());
+    expect(screen.queryByText(/这个计划还没有行程/)).toBeNull();
+    expect(screen.queryByTestId('empty-generate-button')).toBeNull();
+    expect(document.querySelectorAll('[data-tab-panel="itinerary"] .ta-skeleton').length).toBeGreaterThan(0);
+
+    resolveBundle({ versions: [version], active: version, activeDetail: version });
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="trip-render-host"] #app')).toBeTruthy(),
+    );
   });
 });

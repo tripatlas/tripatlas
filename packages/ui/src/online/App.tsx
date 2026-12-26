@@ -7,6 +7,8 @@ import CssBaseline from '@mui/material/CssBaseline';
 import { ThemeProvider } from '@mui/material/styles';
 import type { CapabilityProfile } from '@tripatlas/core';
 import { appTheme, ensureTokensInjected } from './theme.js';
+// 基础样式必须先于路由页面装配：页面模块（如草稿页）会带自己的补充样式，保持后加载覆盖基础规则。
+import './styles/global.css';
 import {
   OnlineAuthProvider,
   SessionProvider,
@@ -18,7 +20,6 @@ import { OnlineRouterProvider } from './AppRouter.js';
 import { CapabilityProvider, CLOUD_CAPABILITIES } from './appCapabilities.js';
 import { AppHandoffPrompt } from './components/AppHandoffPrompt.js';
 import { SyncChangeNotice } from './components/SyncChangeNotice.js';
-import './styles/global.css';
 
 /** 共享应用根组件属性。 */
 export interface OnlineAppProps {

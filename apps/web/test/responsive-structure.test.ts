@@ -78,4 +78,47 @@ describe('响应式结构约定', () => {
     expect(pkg.dependencies?.playwright).toBeUndefined();
     expect(pkg.devDependencies?.playwright).toBeUndefined();
   });
+
+  it('覆盖层首帧不透明、记账抽屉单一滚动且无重复标题栏，防止闪动回归', () => {
+    const css = cssFiles.map((file) => readFileSync(file, 'utf8')).join('\n');
+    const rule = (selector: string): string => {
+      const start = css.indexOf(`${selector}{`);
+      if (start < 0) return '';
+      const open = start + selector.length;
+      return css.slice(open + 1, css.indexOf('}', open));
+    };
+    // 工作区覆盖层：首帧即不透明且不跑动画，绝不透出底层行程。
+    const overlay = rule('.ta-shell.ta-focus-shell.ta-plan-overlay');
+    expect(overlay).toContain('opacity: 1');
+    expect(overlay).toContain('animation: none');
+    expect(css).not.toContain('ta-plan-overlay-fade-in');
+    expect(css).not.toContain('ta-plan-tab-panel--switch');
+    expect(css).not.toContain('ta-sheet-rise-in');
+    const slideIn = css.match(/@keyframes\s+ta-sheet-slide-in\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(slideIn).not.toContain('opacity');
+
+    // 移动记账抽屉：内容容器不滚，由表单 body 单层滚动，底栏固定。
+    expect(rule('.ta-expense-drawer .ta-expense-dialog__content.MuiDialogContent-root')).toContain(
+      'overflow: hidden',
+    );
+    expect(rule('.ta-expense-drawer .ta-expense-form')).toContain('height: 100%');
+    const expenseBody = rule('.ta-expense-drawer .ta-expense-form__body');
+    expect(expenseBody).toContain('overflow-y: auto');
+    expect(expenseBody).toContain('scrollbar-width: none');
+    expect(rule('.ta-expense-drawer .ta-expense-form__actions')).toContain('flex: none');
+
+    const expenseTab = readFileSync(path.join(SHARED_ONLINE_UI_ROOT, 'pages', 'ExpenseTab.tsx'), 'utf8');
+    const mobileStart = expenseTab.indexOf('{isMobile ? (');
+    const mobileEnd = expenseTab.indexOf(') : (', mobileStart);
+    expect(mobileStart).toBeGreaterThan(-1);
+    const mobileDrawer = expenseTab.slice(mobileStart, mobileEnd);
+    expect(mobileDrawer).not.toContain('<DialogTitle');
+    expect(mobileDrawer).toContain('ta-sheet-handle');
+    expect(mobileDrawer).toContain('ta-sr-only');
+
+    // 工作区及覆盖层页面静态装配，不再用 lazy/Suspense 在切 URL 后闪 fallback。
+    const planDetail = readFileSync(path.join(SHARED_ONLINE_UI_ROOT, 'pages', 'PlanDetailPage.tsx'), 'utf8');
+    expect(planDetail).not.toMatch(/\blazy\(/);
+    expect(planDetail).not.toContain('fallback={null}');
+  });
 });

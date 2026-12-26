@@ -440,16 +440,16 @@ describe('分享页「在地图上看」开关', () => {
     const noBudget = renderShare();
     expect(await screen.findByText('你正在查看只读分享视图')).toBeTruthy();
     await waitFor(() => expect(noBudget.container.querySelector('#app')).toBeTruthy(), { timeout: 10000 });
-    expect(noBudget.container.querySelector('#tab-cost')).toBeNull();
+    expect(noBudget.container.querySelector('[data-tab-key="tab-cost"]')).toBeNull();
     expect(noBudget.container.querySelector('#costpanel')).toBeNull();
-    expect(noBudget.container.querySelector('label[for="tab-cost"]')).toBeNull();
-    expect(noBudget.container.querySelector('#tab-stay')).not.toBeNull();
+    expect(noBudget.container.querySelector('label[data-tab-key="tab-cost"]')).toBeNull();
+    expect(noBudget.container.querySelector('[data-tab-key="tab-stay"]')).not.toBeNull();
     cleanup();
 
     vi.mocked(getPublicPlan).mockResolvedValue(makeDto(true, true));
     const withBudget = renderShare();
     expect(await screen.findByText('你正在查看只读分享视图')).toBeTruthy();
     await waitFor(() => expect(withBudget.container.querySelector('#app')).toBeTruthy(), { timeout: 10000 });
-    expect(withBudget.container.querySelector('#tab-cost')).not.toBeNull();
+    expect(withBudget.container.querySelector('[data-tab-key="tab-cost"]')).not.toBeNull();
   });
 });

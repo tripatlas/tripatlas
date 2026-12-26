@@ -228,13 +228,31 @@ if (typeof window !== 'undefined' && window.__tripRendererBoot) {
    不要在本脚本里重新声明同名变量 —— 那会遮蔽它们，在只注入 document 的环境里直接失效。 */
 var instances = [];
 
+/* 实例级 DOM id 作用域：宿主在根元素上声明 data-trip-scope 时，tab 控件与
+   label 关联使用带后缀的 id，防止同页多个 TripSurface 互相覆盖/串选。 */
+var SCOPED_NODE_IDS = {
+  'tab-trip': true,
+  'tab-cost': true,
+  'tab-stay': true,
+  'collapse-toggle': true
+};
+
+function scopedId(root, id) {
+  if (root && root !== document && typeof root.getAttribute === 'function') {
+    var scope = root.getAttribute('data-trip-scope');
+    if (scope && SCOPED_NODE_IDS[id]) return id + '-' + scope;
+  }
+  return id;
+}
+
 function nodeOf(root, id) {
   if (!root) return null;
+  var resolved = scopedId(root, id);
   if (root === document) {
-    return typeof document.getElementById === 'function' ? document.getElementById(id) : null;
+    return typeof document.getElementById === 'function' ? document.getElementById(resolved) : null;
   }
   if (typeof root.querySelector === 'function') {
-    var hit = root.querySelector('#' + id);
+    var hit = root.querySelector('#' + resolved);
     if (hit) return hit;
   }
   return null;
@@ -260,29 +278,15 @@ function readJson(root, id) {
   try { return JSON.parse(el.textContent); } catch (e) { return null; }
 }
 
-/* 多实例隔离序号：同一文档里 radio 的 name 分组是文档级的，必须按实例改名。 */
-var instanceScopeSeq = 0;
-
 /* ── 单实例 ──────────────────────────────────────────────────────────── */
 function startInstance(root, options) {
-  var scopeId = ++instanceScopeSeq;
   // 同一文档可能同时挂多个行程渲染器（工作区 + 存档/草稿对照/覆盖层）。
-  // 渲染器的 tab 状态用的是 name=trip-tab 的 radio：同名 radio 在一个文档里
-  // 属于同一组，后挂载实例的 checked 会把先挂载实例的 tabs 全部取消选中 →
-  // 背景工作区高度塌缩、正文空白。同时组件内的 id（如 tab-trip）在多实例下重复，
-  // label 点击（runtime 的其他寻址本来就以 root 为界，不需要改）。
-  // 仅当文档里确实存在多个实例时才给本实例的 radio 加后缀：
-  // 单实例页面必须与共享包产物保持逐字节一致，且序号在模块内递增，
-  // 不能按序号判断（同进程先跑过别的实例会让序号 > 1）。
+  // 渲染器 tab 使用 radio group：多实例场景由构建产物在插入 DOM 前为本实例
+  // 的 id / name / label[for] 加上 data-trip-scope 后缀（见 renderer/index.ts），
+  // 从根上避免同名 radio 互相取消 checked。nodeOf 负责按同一后缀寻址。
   var multiInstance = false;
   if (root && root !== document && document.querySelectorAll) {
     multiInstance = document.querySelectorAll('#app[data-sk="app"]').length > 1;
-  }
-  if (multiInstance && root && typeof root.querySelectorAll === 'function') {
-    var scopedTabs = root.querySelectorAll('input.tabstate[name="trip-tab"]');
-    for (var si = 0; si < scopedTabs.length; si += 1) {
-      scopedTabs[si].setAttribute('name', 'trip-tab-' + scopeId);
-    }
   }
   var payload = readJson(root, 'trip-data');
   // 数据区载荷为 {trip, phases}；也接受直接传入 TripData。
@@ -555,8 +559,12 @@ function startInstance(root, options) {
     listen(el, 'change', function () {
       syncTabFilters(id);
       var labels = (root === document || typeof root.querySelectorAll !== 'function') ? [] : root.querySelectorAll('.tab');
+      var forId = scopedId(root, id);
       for (var i = 0; i < labels.length; i += 1) {
-        labels[i].classList.toggle('on', labels[i].getAttribute('for') === id);
+        labels[i].classList.toggle(
+          'on',
+          labels[i].getAttribute('data-sk') === id || labels[i].getAttribute('for') === forId
+        );
       }
       emit(root, 'trip:tab', { tab: id.replace('tab-', '') });
     });

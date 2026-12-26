@@ -47,13 +47,17 @@ export function buildTripArtifacts(
  * 与交互态共用同一份共享渲染器 HTML / CSS，但不内联运行时脚本与数据区，
  * 挂载后不启动任何监听、不挂地图，避免在手机上执行重型运行时。
  */
-export function buildStaticTripArtifacts(data: TripData): TripRenderArtifacts {
+export function buildStaticTripArtifacts(
+  data: TripData,
+  instanceScope?: string,
+): TripRenderArtifacts {
   return buildTripRenderArtifacts(
     renderTripHtml(data, {
       layout: 'embedded',
       includeRuntime: false,
       includeData: false,
       tabs: ['trip', 'cost', 'stay'],
+      ...(instanceScope ? { instanceScope } : {}),
     }),
     TRIP_SCOPE,
   );

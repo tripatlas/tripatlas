@@ -13,7 +13,7 @@
  * 所有路由最外层由 RouteStackRecorder 维护内存条目栈与路由切换播报。
  */
 
-import { lazy, Suspense, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import {
   createBrowserRouter,
   createHashRouter,
@@ -28,37 +28,31 @@ import CircularProgress from '@mui/material/CircularProgress';
 import Box from '@mui/material/Box';
 import { hasFeature, type CapabilityProfile } from '@tripatlas/core';
 import { AppShell } from './components/AppShell.js';
-import { Icon } from './components/Icon.js';
+import { PlanWorkspaceLayout } from './pages/PlanDetailPage.js';
 import { FocusShell } from './components/PlanShell.js';
+// 路由页面随路由表静态装配：页面级懒加载首次渲染必然先挂一次 Suspense fallback，
+// 即使分片已预取也会先闪转圈或空白；这里不再按路由分片，切页首帧直接提交目标页面。
+import { LoginPage } from './LoginPage.js';
+import { JoinPage } from './JoinPage.js';
+import { PlanListPage } from './PlanListPage.js';
+import { PlanFormPage } from './PlanFormPage.js';
+import { ImportPage } from './pages/ImportPage.js';
+import { TemplatePage } from './pages/TemplatePage.js';
+import { SharePage } from './pages/SharePage.js';
+import { AdminPage } from './pages/AdminPage.js';
+import { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
+import { InviteAcceptPage } from './InviteAcceptPage.js';
+import { AccountPage } from './pages/AccountPage.js';
+import { SettingsPage } from './pages/SettingsPage.js';
+import { NotFoundPage } from './NotFoundPage.js';
+import { SyncConflictsPage } from './pages/SyncConflictsPage.js';
 // 计划工作区四个分区不按路由单独分包：它们随工作区布局（PlanDetailPage 所在懒加载分片）
 // 一起加载、首访后保活，因此这里的分区路由只需占位匹配，由 PlanWorkspaceLayout 渲染面板。
 import { RouteStackRecorder } from './components/RouteStackRecorder.js';
 import { useSession } from './session.js';
 import { CLOUD_CAPABILITIES, useCapabilityProfile } from './appCapabilities.js';
 
-const LoginPage = lazy(() => import('./LoginPage.js').then((m) => ({ default: m.LoginPage })));
-const JoinPage = lazy(() => import('./JoinPage.js').then((m) => ({ default: m.JoinPage })));
-const PlanListPage = lazy(() => import('./PlanListPage.js').then((m) => ({ default: m.PlanListPage })));
-const PlanFormPage = lazy(() => import('./PlanFormPage.js').then((m) => ({ default: m.PlanFormPage })));
-const PlanWorkspaceLayout = lazy(() =>
-  import('./pages/PlanDetailPage.js').then((m) => ({ default: m.PlanWorkspaceLayout })),
-);
-const ImportPage = lazy(() => import('./pages/ImportPage.js').then((m) => ({ default: m.ImportPage })));
-const TemplatePage = lazy(() => import('./pages/TemplatePage.js').then((m) => ({ default: m.TemplatePage })));
-const SharePage = lazy(() => import('./pages/SharePage.js').then((m) => ({ default: m.SharePage })));
-const AdminPage = lazy(() => import('./pages/AdminPage.js').then((m) => ({ default: m.AdminPage })));
-const AdminPlanDetailPage = lazy(() =>
-  import('./pages/AdminPlanDetailPage.js').then((m) => ({ default: m.AdminPlanDetailPage })),
-);
-const InviteAcceptPage = lazy(() =>
-  import('./InviteAcceptPage.js').then((m) => ({ default: m.InviteAcceptPage })),
-);
-const AccountPage = lazy(() => import('./pages/AccountPage.js').then((m) => ({ default: m.AccountPage })));
-const SettingsPage = lazy(() => import('./pages/SettingsPage.js').then((m) => ({ default: m.SettingsPage })));
-const NotFoundPage = lazy(() => import('./NotFoundPage.js').then((m) => ({ default: m.NotFoundPage })));
-const SyncConflictsPage = lazy(() => import('./pages/SyncConflictsPage.js'));
-
-/** 全屏加载态（路由懒加载与守卫共用）。 */
+/** 全屏加载态（会话守卫初始化时使用）。 */
 function FullPageLoading(): JSX.Element {
   return (
     <Box
@@ -74,49 +68,11 @@ function FullPageLoading(): JSX.Element {
   );
 }
 
-/**
- * 工作区路由 chunk 加载期间的壳骨架（不是整页 spinner）：
- * 先到工作区的 chrome（顶栏/底栏占位），内容区用局部骨架，chunk 就绪后无缝替换。
- */
-function WorkspaceRouteFallback(): JSX.Element {
-  return (
-    <div
-      className="ta-shell ta-plan-shell ta-plan-shell--fallback"
-      aria-busy="true"
-      data-testid="plan-workspace-fallback"
-    >
-      <header className="ta-plan-fallback__bar">
-        <span className="ta-plan-fallback__back" aria-hidden="true">
-          <Icon name="arrow-left" size={22} />
-        </span>
-        <span className="ta-plan-fallback__title">加载计划中…</span>
-      </header>
-      <main className="ta-plan-body">
-        <div className="ta-page ta-page--pad ta-plan-state">
-          <div className="ta-skeleton" style={{ height: 28, width: '42%', marginBottom: 14 }} />
-          <div className="ta-skeleton" style={{ height: 160 }} />
-        </div>
-      </main>
-    </div>
-  );
-}
-
-/** 为懒加载页面提供统一的 Suspense 加载态。 */
-function lazyPage(Component: LazyExoticComponent<ComponentType>): JSX.Element {
-  return (
-    <Suspense fallback={<FullPageLoading />}>
-      <Component />
-    </Suspense>
-  );
-}
-
-/** 专注子页壳 + 懒加载页面。 */
-function focusPage(variant: 'flush' | 'scroll', Component: LazyExoticComponent<ComponentType>): JSX.Element {
+/** 专注子页壳（页面已随路由表静态装配，不再需要 Suspense fallback）。 */
+function focusPage(variant: 'flush' | 'scroll', Component: ComponentType): JSX.Element {
   return (
     <FocusShell variant={variant}>
-      <Suspense fallback={<FullPageLoading />}>
-        <Component />
-      </Suspense>
+      <Component />
     </FocusShell>
   );
 }
@@ -195,29 +151,29 @@ export function createOnlineRoutes(
   const routes: RouteObject[] = [];
 
   if (has('accounts')) {
-    routes.push({ path: '/login', element: lazyPage(LoginPage) });
-    routes.push({ path: '/join/:token', element: lazyPage(JoinPage) });
+    routes.push({ path: '/login', element: <LoginPage /> });
+    routes.push({ path: '/join/:token', element: <JoinPage /> });
   }
   if (has('publicShare')) {
-    routes.push({ path: '/s/:token', element: lazyPage(SharePage) });
+    routes.push({ path: '/s/:token', element: <SharePage /> });
   }
 
   const authedChildren: RouteObject[] = [
     { path: '/', element: <Navigate to="/plans" replace /> },
-    { path: '/plans', element: lazyPage(PlanListPage) },
-    { path: '/plans/new', element: lazyPage(PlanFormPage) },
-    { path: '/plans/:planId/import', element: lazyPage(ImportPage) },
-    { path: '/import', element: lazyPage(ImportPage) },
-    { path: '/templates', element: lazyPage(TemplatePage) },
+    { path: '/plans', element: <PlanListPage /> },
+    { path: '/plans/new', element: <PlanFormPage /> },
+    { path: '/plans/:planId/import', element: <ImportPage /> },
+    { path: '/import', element: <ImportPage /> },
+    { path: '/templates', element: <TemplatePage /> },
   ];
   if (has('collaboration')) {
-    authedChildren.push({ path: '/invite/:token', element: lazyPage(InviteAcceptPage) });
+    authedChildren.push({ path: '/invite/:token', element: <InviteAcceptPage /> });
   }
   if (has('accounts')) {
-    authedChildren.push({ path: '/account', element: lazyPage(AccountPage) });
+    authedChildren.push({ path: '/account', element: <AccountPage /> });
   }
   if (!has('accounts') || options.localSettings === true) {
-    authedChildren.push({ path: '/settings', element: lazyPage(SettingsPage) });
+    authedChildren.push({ path: '/settings', element: <SettingsPage /> });
   }
   if (has('platformAdmin')) {
     authedChildren.push({
@@ -227,8 +183,8 @@ export function createOnlineRoutes(
         </RequireSuperAdmin>
       ),
       children: [
-        { path: '/admin', element: lazyPage(AdminPage) },
-        { path: '/admin/plans/:planId', element: lazyPage(AdminPlanDetailPage) },
+        { path: '/admin', element: <AdminPage /> },
+        { path: '/admin/plans/:planId', element: <AdminPlanDetailPage /> },
       ],
     });
   }
@@ -246,9 +202,7 @@ export function createOnlineRoutes(
   routes.push({
     element: (
       <RequireAuth>
-        <Suspense fallback={<WorkspaceRouteFallback />}>
-          <PlanWorkspaceLayout />
-        </Suspense>
+        <PlanWorkspaceLayout />
       </RequireAuth>
     ),
     children: [
@@ -281,7 +235,7 @@ export function createOnlineRoutes(
     children: [{ path: '/plans/:planId/conflicts', element: focusPage('scroll', SyncConflictsPage) }],
   });
 
-  routes.push({ path: '*', element: lazyPage(NotFoundPage) });
+  routes.push({ path: '*', element: <NotFoundPage /> });
 
   return [{ element: <RouteStackRecorder />, children: routes }];
 }

@@ -19,6 +19,7 @@ import { useActiveRefresh } from '../hooks/useActiveRefresh.js';
 import type { DraftSummary } from '../types/drafts.js';
 import { isActionablePending as isActionablePendingAt } from '../lib/draftBadge.js';
 import { buildReturnState, navigateWithReturn } from '../lib/navigation.js';
+import { prefetchDraftWorkspace } from '../lib/prefetchWorkspace.js';
 
 export interface DraftsTabProps {
   planId: string;
@@ -134,7 +135,9 @@ export function DraftsTab({ planId, onPendingCountChange, active = true }: Draft
         base_version_id: active.id,
       });
       await load();
-      navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${created.id}`);
+      void prefetchDraftWorkspace(planId, created.id, services).then(() => {
+        navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${created.id}`);
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -236,9 +239,12 @@ export function DraftsTab({ planId, onPendingCountChange, active = true }: Draft
           <Button
             size="small"
             variant={actionable ? 'contained' : 'outlined'}
-            onClick={() =>
-              navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${draft.id}`)
-            }
+            onClick={() => {
+              // 等待草稿工作台分片与首屏数据就绪再切 URL，进入后首帧即完整工作台。
+              void prefetchDraftWorkspace(planId, draft.id, services).then(() => {
+                navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${draft.id}`);
+              });
+            }}
             data-testid={`draft-open-${draft.id}`}
           >
             {actionable ? '打开' : '查看'}

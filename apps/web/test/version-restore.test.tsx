@@ -257,9 +257,9 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
       expect(el).not.toBeNull();
       return el!;
     });
-    expect(host.innerHTML).toContain('for="tab-trip"');
-    expect(host.innerHTML).toContain('for="tab-cost"');
-    expect(host.innerHTML).toContain('for="tab-stay"');
+    expect(host.innerHTML).toContain('data-tab-key="tab-trip"');
+    expect(host.innerHTML).toContain('data-tab-key="tab-cost"');
+    expect(host.innerHTML).toContain('data-tab-key="tab-stay"');
     // 地图入口与共享画布同构：文字包在 .ta-action-label 里，窄屏 CSS 才能收成纯图标。
     const mapToggle = await screen.findByTestId('archive-preview-map-toggle');
     expect(mapToggle.getAttribute('aria-label')).toBe('地图');

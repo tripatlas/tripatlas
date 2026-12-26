@@ -7,7 +7,7 @@
  * - 删除为软删除，10 秒内可撤销。
  */
 
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -18,7 +18,8 @@ import Snackbar from '@mui/material/Snackbar';
 import TextField from '@mui/material/TextField';
 import { useAsyncData } from './hooks/useAsyncData.js';
 import { useAppFeature } from './appCapabilities.js';
-import { useOnlineServices, type OnlinePlanSummary } from './services.js';
+import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanSummary } from './services.js';
+import type { Member } from '@tripatlas/core/types';
 import { DeletePlanDialog } from './components/DeletePlanDialog.js';
 import { EmptyState } from './components/EmptyState.js';
 import { Icon } from './components/Icon.js';
@@ -30,14 +31,12 @@ import {
   readPendingReturnIntent,
 } from './lib/navigation.js';
 import { deleteReturnIntent } from './lib/planUiStore.js';
-import { prefetchPlanWorkspace, prefetchPlanWorkspaceData } from './lib/prefetchWorkspace.js';
-
-/** 补充资料：按需分片，就地弹窗（不跳路由、不卸载列表）。 */
-const loadProfilePage = (): Promise<typeof import('./PlanProfilePage.js')> =>
-  import('./PlanProfilePage.js');
-const PlanProfilePage = lazy(() =>
-  loadProfilePage().then((m) => ({ default: m.PlanProfilePage })),
-);
+import {
+  ensurePlanWorkspaceData,
+  prefetchPlanWorkspace,
+  prefetchPlanWorkspaceData,
+} from './lib/prefetchWorkspace.js';
+import { PlanProfilePage } from './PlanProfilePage.js';
 
 /** 封面渐变（按计划 id 稳定取色，同一个计划每次进来颜色不变）。 */
 const COVERS: ReadonlyArray<readonly [string, string]> = [
@@ -72,11 +71,49 @@ export function PlanListPage(): JSX.Element {
   const [confirmPlan, setConfirmPlan] = useState<{ id: string; title: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [profilePlanId, setProfilePlanId] = useState<string | null>(null);
+  const [profileSeed, setProfileSeed] = useState<{
+    planId: string;
+    plan: OnlinePlanDetail;
+    members: Member[];
+  } | null>(null);
+  const workspacePageAliveRef = useRef(true);
+  const workspaceOpenTicketRef = useRef(0);
+  useEffect(() => {
+    workspacePageAliveRef.current = true;
+    return () => {
+      workspacePageAliveRef.current = false;
+    };
+  }, []);
+
+  /**
+   * 从列表进入工作区统一入口：先等当前计划的预取（已在视口/悬停/触摸时发起）落定再切 URL，
+   * 避免点得快或移动端点按瞬间进入时先闪一帧「加载计划中…」整页骨架。
+   * 修饰键/新标签页仍由链接原生行为处理；等待期间再次点其他卡片以最后一次为准。
+   */
+  const openWorkspace = (to: string, planId: string): void => {
+    const ticket = ++workspaceOpenTicketRef.current;
+    void ensurePlanWorkspaceData(planId, services).then(() => {
+      if (!workspacePageAliveRef.current || workspaceOpenTicketRef.current !== ticket) return;
+      navigate(to);
+    });
+  };
 
   /** 打开「补充资料」弹窗（就地在列表之上，不离开我的计划）。 */
   const openProfile = (id: string): void => {
-    // 先等按需分片就绪再开弹窗：否则弹窗要等 Suspense 加载完才出现，看起来像闪了一下。
-    void loadProfilePage().then(() => setProfilePlanId(id));
+    // 等计划详情 + 成员权限都就绪后再开弹窗，首帧直接是完整表单（不再先闪骨架）。
+    void Promise.all([
+      services.plans.getPlan(id),
+      services.members.listMembers(id),
+    ])
+      .then(([plan, members]) => {
+        if (!plan) {
+          setProfileSeed(null);
+        } else {
+          setProfileSeed({ planId: id, plan, members });
+        }
+        setProfilePlanId(id);
+      })
+      .catch(() => setProfilePlanId(id));
   };
 
   /** 从详情页删除后回到列表（replace state 或一次性 intent）时，接续 10 秒撤销提示。 */
@@ -209,23 +246,23 @@ export function PlanListPage(): JSX.Element {
             onPrefetch={() => {
               prefetchPlanWorkspace();
               prefetchPlanWorkspaceData(plan.id, services);
-              void loadProfilePage();
             }}
             onEditProfile={() => openProfile(plan.id)}
             onDelete={() => setConfirmPlan({ id: plan.id, title: plan.title })}
+            onOpenWorkspace={(to) => openWorkspace(to, plan.id)}
           />
         ))}
       </div>
 
       {profilePlanId ? (
-        <Suspense fallback={null}>
-          <PlanProfilePage
-            planId={profilePlanId}
-            embedded
-            onClose={() => setProfilePlanId(null)}
-            onSaved={() => reload()}
-          />
-        </Suspense>
+        <PlanProfilePage
+          planId={profilePlanId}
+          embedded
+          initialPlan={profileSeed?.planId === profilePlanId ? profileSeed.plan : undefined}
+          initialMembers={profileSeed?.planId === profilePlanId ? profileSeed.members : undefined}
+          onClose={() => setProfilePlanId(null)}
+          onSaved={() => reload()}
+        />
       ) : null}
 
       <DeletePlanDialog
@@ -284,11 +321,13 @@ function PlanCard({
   onPrefetch,
   onEditProfile,
   onDelete,
+  onOpenWorkspace,
 }: {
   plan: OnlinePlanSummary;
   onPrefetch: () => void;
   onEditProfile: () => void;
   onDelete: () => void;
+  onOpenWorkspace: (to: string) => void;
 }): JSX.Element {
   const cardRef = useRef<HTMLElement | null>(null);
   const prefetchRef = useRef(onPrefetch);
@@ -313,8 +352,12 @@ function PlanCard({
   const days = plan.date_from && plan.date_to ? daysBetween(plan.date_from, plan.date_to) : null;
   const hasItinerary = plan.latest_version_no > 0;
   const hasExpense = plan.expense_total_cents > 0;
-  const navigate = useNavigate();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const handleWorkspaceLink = (event: ReactMouseEvent<HTMLAnchorElement>, to: string): void => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onOpenWorkspace(to);
+  };
 
   return (
     <article
@@ -370,14 +413,27 @@ function PlanCard({
             variant="contained"
             component={Link}
             to={`/plans/${plan.id}/itinerary`}
+            onClick={(event) => handleWorkspaceLink(event, `/plans/${plan.id}/itinerary`)}
             data-testid="open-itinerary"
           >
             打开行程
           </Button>
-          <Button size="small" variant="outlined" component={Link} to={`/plans/${plan.id}/expenses`}>
+          <Button
+            size="small"
+            variant="outlined"
+            component={Link}
+            to={`/plans/${plan.id}/expenses`}
+            onClick={(event) => handleWorkspaceLink(event, `/plans/${plan.id}/expenses`)}
+          >
             记账
           </Button>
-          <Button size="small" variant="outlined" component={Link} to={`/plans/${plan.id}/team`}>
+          <Button
+            size="small"
+            variant="outlined"
+            component={Link}
+            to={`/plans/${plan.id}/team`}
+            onClick={(event) => handleWorkspaceLink(event, `/plans/${plan.id}/team`)}
+          >
             {hasShare ? '分享' : '团队'}
           </Button>
           <span className="ta-grow" />
@@ -395,7 +451,7 @@ function PlanCard({
             <MenuItem
               onClick={() => {
                 setAnchor(null);
-                navigate(`/plans/${plan.id}/itinerary`);
+                onOpenWorkspace(`/plans/${plan.id}/itinerary`);
               }}
             >
               打开行程
