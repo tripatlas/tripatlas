@@ -117,7 +117,10 @@ describe('同步 Blob 跨账号去重与 Web 会话附件端到端', () => {
   });
 
   it('全局去重不泄露其他账号 blob 的存在性，引用建立与删除只影响本账号', async () => {
-    const bytes = Buffer.from('content-addressed-shared-receipt-bytes');
+    const bytes = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('content-addressed-shared-receipt-bytes'),
+    ]);
     const sha = createHash('sha256').update(bytes).digest('hex');
     const uploadHeaders = {
       'Content-Type': 'application/octet-stream',
@@ -198,7 +201,7 @@ describe('同步 Blob 跨账号去重与 Web 会话附件端到端', () => {
       .set('x-blob-sha256', sha)
       .set('x-blob-mime', 'image/png')
       .set('Content-Type', 'application/octet-stream')
-      .send(Buffer.from('tampered-bytes'));
+      .send(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x74, 0x61, 0x6d, 0x70, 0x65, 0x72]));
     const unknownSha = 'f'.repeat(64);
     const stagedUnknown = await harness
       .request()
@@ -208,11 +211,47 @@ describe('同步 Blob 跨账号去重与 Web 会话附件端到端', () => {
       .set('x-blob-sha256', unknownSha)
       .set('x-blob-mime', 'image/png')
       .set('Content-Type', 'application/octet-stream')
-      .send(Buffer.from('tampered-bytes'));
+      .send(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x74, 0x61, 0x6d, 0x70, 0x65, 0x72]));
     expect(stagedKnown.status).toBe(400);
     expect(stagedUnknown.status).toBe(400);
     expect(stagedKnown.body['error']?.code).toBe(stagedUnknown.body['error']?.code);
     expect(stagedKnown.body['error']?.message).toBe(stagedUnknown.body['error']?.message);
+
+    // 声明 image/png 但正文不是 PNG：统一魔数校验拒绝，且不登记为可用上传。
+    const badBytes = Buffer.from('not-a-png-payload');
+    const badSha = createHash('sha256').update(badBytes).digest('hex');
+    const badHeaders = {
+      'Content-Type': 'application/octet-stream',
+      'x-blob-sha256': badSha,
+      'x-blob-mime': 'image/png',
+    };
+    const directMismatch = await harness
+      .request()
+      .post('/api/sync/v1/blobs')
+      .set('Authorization', `Bearer ${deviceA}`)
+      .set(badHeaders)
+      .send(badBytes);
+    expect(directMismatch.status).toBe(400);
+    expect(directMismatch.body['error']).toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: { reason: 'mime_content_mismatch', mime_type: 'image/png' },
+    });
+    const commandMismatch = await harness
+      .request()
+      .post(`/api/plans/${planA.planId}/sync-commands/attachments/blobs`)
+      .set('Authorization', `Bearer ${ownerA.token}`)
+      .set(badHeaders)
+      .send(badBytes);
+    expect(commandMismatch.status).toBe(400);
+    expect(commandMismatch.body['error']).toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: { reason: 'mime_content_mismatch', mime_type: 'image/png' },
+    });
+    const badRegistered = await harness.db.query<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM sync_blob_uploads WHERE sha256 = ?',
+      [badSha],
+    );
+    expect(Number(badRegistered.rows[0]?.count ?? 0)).toBe(0);
 
     // Web 会话上传端点（不使用设备凭证）：成员能力 + 绑定校验后写入 blob。
     const sessionUpload = await harness
@@ -330,7 +369,10 @@ describe('同步 Blob 跨账号去重与 Web 会话附件端到端', () => {
   });
 
   it('跨账号/跨库引用仅可指向本库已登记上传的 blob，存在性探测返回统一错误', async () => {
-    const bytes = Buffer.from('cross-library-ownership-blob-bytes');
+    const bytes = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('cross-library-ownership-blob-bytes'),
+    ]);
     const sha = createHash('sha256').update(bytes).digest('hex');
     const headers = {
       'Content-Type': 'application/octet-stream',

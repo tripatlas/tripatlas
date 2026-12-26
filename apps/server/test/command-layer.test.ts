@@ -805,7 +805,10 @@ describe('绑定计划命令层', () => {
     expect(creds.status).toBe(201);
     const deviceToken = String(creds.body['token']);
 
-    const bytes = Buffer.from('fake-png-bytes-for-attachment-test');
+    const bytes = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('fake-png-bytes-for-attachment-test'),
+    ]);
     const hash = createHash('sha256').update(bytes).digest('hex');
     const upload = await harness
       .request()

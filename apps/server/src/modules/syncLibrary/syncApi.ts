@@ -32,6 +32,7 @@ import {
 
 import type { Config } from '../../config.js';
 import type { Database, Row, Tx } from '../../db/driver/types.js';
+import { assertBlobMimeMatches } from '../../blob/mimeSignature.js';
 import { blobRootForDataDir, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
 import { readInstanceControlLenient } from '../../instance/identity.js';
 import { writeAudit } from '../../lib/audit.js';
@@ -959,6 +960,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       if (bytes.byteLength > config.maxUploadBytes) {
         throw new AppError(413, 'SYNC_QUOTA_EXCEEDED', { reason: 'blob_too_large', max_bytes: config.maxUploadBytes }, '附件超过大小上限');
       }
+      assertBlobMimeMatches(mime, bytes);
       const now = nowIso();
       try {
         writeBlobBytes(bindingStagingDir(config.dataDir, session.id), new Uint8Array(bytes), {
@@ -1688,6 +1690,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       if (!ALLOWED_BLOB_MIME_TYPES.has(mimeType)) {
         throw new AppError(400, 'VALIDATION_FAILED', { mime_type: mimeType }, '不支持的附件类型');
       }
+      assertBlobMimeMatches(mimeType, body);
       const quota = await db.query<Row>('SELECT blob_count, storage_bytes FROM sync_quota_usage WHERE library_id = ?', [library.id]);
       const usedBlobs = Number(quota.rows[0]?.['blob_count'] ?? 0);
       const usedBytes = Number(quota.rows[0]?.['storage_bytes'] ?? 0);

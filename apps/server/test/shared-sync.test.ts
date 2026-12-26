@@ -474,6 +474,22 @@ describe('共享计划同步 API', () => {
     const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02, 0x03]);
     const sha = createHash('sha256').update(bytes).digest('hex');
 
+    const fakeBytes = Buffer.from('shared-not-a-png');
+    const fakeSha = createHash('sha256').update(fakeBytes).digest('hex');
+    const fakeUpload = await harness
+      .request()
+      .post(`/api/sync/v1/shared/plans/${planId}/blobs`)
+      .set(auth(partDevice))
+      .set('x-blob-sha256', fakeSha)
+      .set('x-blob-mime', 'image/png')
+      .set('Content-Type', 'application/octet-stream')
+      .send(fakeBytes);
+    expect(fakeUpload.status).toBe(400);
+    expect(fakeUpload.body['error']).toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: { reason: 'mime_content_mismatch', mime_type: 'image/png' },
+    });
+
     const outsiderUpload = await harness
       .request()
       .post(`/api/sync/v1/shared/plans/${planId}/blobs`)

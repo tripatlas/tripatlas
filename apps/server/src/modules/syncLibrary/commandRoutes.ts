@@ -83,6 +83,7 @@ import { loadState } from './syncApi.js';
 import { phaseSchema } from '../itinerary/phaseSchema.js';
 import { hasCapability } from '../../lib/capabilities.js';
 import type { MemberRole } from '@tripatlas/core';
+import { assertBlobMimeMatches } from '../../blob/mimeSignature.js';
 import { blobRootForDataDir, gcUnreferencedBlobs, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
 import { readQuotaLimits } from './checkpoint.js';
 import { ALLOWED_BLOB_MIME_TYPES } from './syncApi.js';
@@ -807,6 +808,7 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
       if (!ALLOWED_BLOB_MIME_TYPES.has(mimeType)) {
         throw new AppError(400, 'VALIDATION_FAILED', { mime_type: mimeType }, '不支持的附件类型');
       }
+      assertBlobMimeMatches(mimeType, body);
       const quota = await deps.db.query<Record<string, unknown>>(
         'SELECT blob_count, storage_bytes FROM sync_quota_usage WHERE library_id = ?',
         [libraryId],

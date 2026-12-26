@@ -12,6 +12,7 @@ import { createReadStream, mkdirSync, statSync } from 'node:fs';
 import { Router, type Request, type Response } from 'express';
 import multer from 'multer';
 
+import { matchesBlobMimeSignature } from '../../blob/mimeSignature.js';
 import {
   blobRootForDataDir,
   sha256HexOfBytes,
@@ -38,35 +39,6 @@ const ALLOWED_MIME: Record<string, string> = {
   'image/heic': '.heic',
   'application/pdf': '.pdf',
 };
-
-function matchesSignature(mime: string, data: Buffer): boolean {
-  if (mime === 'image/jpeg') return data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff;
-  if (mime === 'image/png') {
-    return (
-      data.length >= 8 &&
-      data[0] === 0x89 &&
-      data[1] === 0x50 &&
-      data[2] === 0x4e &&
-      data[3] === 0x47 &&
-      data[4] === 0x0d &&
-      data[5] === 0x0a &&
-      data[6] === 0x1a &&
-      data[7] === 0x0a
-    );
-  }
-  if (mime === 'image/webp') {
-    return (
-      data.length >= 12 &&
-      data.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      data.subarray(8, 12).toString('ascii') === 'WEBP'
-    );
-  }
-  if (mime === 'image/heic') {
-    return data.length >= 12 && data.subarray(4, 8).toString('ascii') === 'ftyp';
-  }
-  if (mime === 'application/pdf') return data.length >= 5 && data.subarray(0, 5).toString('ascii') === '%PDF-';
-  return false;
-}
 
 /** 票据路由依赖。 */
 export interface ReceiptRouteDeps extends ReceiptServiceDeps {
@@ -111,7 +83,7 @@ export function createReceiptsRouter(deps: ReceiptRouteDeps, rbac: RbacDeps): Ro
       const stored: Array<{ originalname: string; mimetype: string; size: number; path: string; sha256: string }> = [];
       try {
         for (const file of files) {
-          if (!matchesSignature(file.mimetype, file.buffer)) {
+          if (!matchesBlobMimeSignature(file.mimetype, file.buffer)) {
             throw new AppError(
               400,
               'VALIDATION_FAILED',

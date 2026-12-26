@@ -22,6 +22,7 @@ import { hasCapability, type Capability } from '@tripatlas/core/permissions';
 import type { MemberRole } from '@tripatlas/core';
 import { canResolveRegisterAsRole, unresolvableReasonText } from '@tripatlas/core/sync';
 import type { Database, Tx } from '../../db/driver/types.js';
+import { assertBlobMimeMatches } from '../../blob/mimeSignature.js';
 import { blobRootForDataDir, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
 import { AppError } from '../../lib/errors.js';
 import { nowIso } from '../../lib/ids.js';
@@ -393,6 +394,7 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
     if (!ALLOWED_BLOB_MIME_TYPES.has(mimeType)) {
       throw new AppError(400, 'VALIDATION_FAILED', { mime_type: mimeType }, '不支持的附件类型');
     }
+    assertBlobMimeMatches(mimeType, body);
     const libraryId = membership.library.id;
     const quota = await db.query<{ blob_count?: number | string; storage_bytes?: number | string }>(
       'SELECT blob_count, storage_bytes FROM sync_quota_usage WHERE library_id = ?',

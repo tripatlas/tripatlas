@@ -119,7 +119,10 @@ describe('首次绑定 blob 暂存与发布', () => {
   }
 
   it('先暂存、缺暂存拒绝确认且不建绑定，上传后单事务发布并可下载', async () => {
-    const bytes = Buffer.from('staged-png-bytes-001');
+    const bytes = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('staged-png-bytes-001'),
+    ]);
     const setup = await setupBind('manifest-stage-1', 'att_stage_1', bytes);
 
     const badToken = await harness
@@ -132,6 +135,28 @@ describe('首次绑定 blob 暂存与发布', () => {
       .set('Content-Type', 'application/octet-stream')
       .send(bytes);
     expect(badToken.status).toBe(403);
+
+    const badBytes = Buffer.from('not-a-png-staging-payload');
+    const badSha = (await import('node:crypto')).createHash('sha256').update(badBytes).digest('hex');
+    const mismatch = await harness
+      .request()
+      .post(`/api/sync/v1/bind/${setup.bindingSessionId}/blobs`)
+      .set('Authorization', `Bearer ${setup.deviceToken}`)
+      .set('x-preview-token', setup.previewToken)
+      .set('x-blob-sha256', badSha)
+      .set('x-blob-mime', 'image/png')
+      .set('Content-Type', 'application/octet-stream')
+      .send(badBytes);
+    expect(mismatch.status).toBe(400);
+    expect(mismatch.body['error']).toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: { reason: 'mime_content_mismatch', mime_type: 'image/png' },
+    });
+    const stagedMismatch = await harness.db.query<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM sync_binding_staged_blobs WHERE binding_session_id = ? AND sha256 = ?',
+      [setup.bindingSessionId, badSha],
+    );
+    expect(Number(stagedMismatch.rows[0]?.count ?? 0)).toBe(0);
 
     const missingConfirm = await harness
       .request()
@@ -228,7 +253,10 @@ describe('首次绑定 blob 暂存与发布', () => {
   });
 
   it('取消绑定会话清理暂存，之后确认返回 PREVIEW_STALE', async () => {
-    const bytes = Buffer.from('staged-png-bytes-002');
+    const bytes = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('staged-png-bytes-002'),
+    ]);
     const setup = await setupBind('manifest-stage-cancel', 'att_stage_cancel', bytes);
 
     const upload = await harness

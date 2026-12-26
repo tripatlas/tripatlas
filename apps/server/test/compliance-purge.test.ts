@@ -404,7 +404,10 @@ describe('后台合规单条数据物理清除', () => {
   });
 
   it('已绑定计划：移除寄存器与历史内容、提升 epoch 压缩日志并回收 blob/回执', async () => {
-    const bytes = Buffer.from('compliance-bound-attachment-bytes');
+    const bytes = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('compliance-bound-attachment-bytes'),
+    ]);
     const sha256 = sha256Hex(bytes);
     const attachmentId = 'att_compliance_1';
     const manifestHash = `manifest-compliance-${Date.now()}`;

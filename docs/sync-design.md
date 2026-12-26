@@ -592,7 +592,7 @@
 - TLS 由受支持的反向代理（Caddy 或 Nginx）终止，应用只监听私有地址或回环；`TRUST_PROXY` 配置精确代理层数；生产环境（`NODE_ENV=production`）下全部 `/api` 路径（认证、同步、计划、草稿、票据、管理、AI、MCP、公开分享读取等，含 `OPTIONS` 预检；仅 `GET`/`HEAD /api/health` 健康探针除外）在 `req.secure` 为假时返回 `403 HTTPS_REQUIRED`。路径匹配前归一化大小写、重复斜杠、点段与百分号编码（含重复编码），无法解码的路径同样拒绝；`req.secure` 取直接 TLS 或受信代理转发的 `X-Forwarded-Proto: https`（受 `TRUST_PROXY` 与 `TRUSTED_PROXY_COUNT` 约束）。应用为全部响应设置 `nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`X-Frame-Options: DENY` 与 CSP（API 严格 `default-src 'none'`，Web/分享文档允许同源、内联样式/运行时与高德/腾讯地图 SDK），并在 `req.secure` 为真时下发 HSTS（代理也可配置相同值）；PostgreSQL 连接启用 SSL 证书校验。
 - 登录：失败限流与锁定、防时序枚举、scrypt 限并发；限流始终启用，不提供关闭配置项。
 - 分享：令牌只存 `HMAC-SHA256(shareTokenSalt, token)` 哈希（前缀 `v1$`），盐缺失或为空时拒绝查询，不回退无盐哈希；受控恢复轮换盐，跨实例迁移使用目标实例盐重建令牌。公开分享 API（`GET /api/public/plans/:token`）与 `/s/:token` 预渲染统一遵守链接 `frozen` 版本、撤销/过期、最大访问次数与访问计数；同一次预渲染与 API 访问通过一次性去重凭证只计一次；`/s/:token` 与公开分享 API 各自按 IP 限流且只接受 GET。
-- Blob：上传前完成鉴权、配额与成员能力校验再解析请求体；流式写临时文件、校验大小与哈希后原子重命名；MIME 白名单（禁止 SVG 与 HTML）；响应带 `X-Content-Type-Options: nosniff`，非图片强制 `Content-Disposition: attachment`，文件名不拼入响应头；下载同时校验计划引用与当前权限；跨账号去重不泄露存在性。
+- 附件上传（设备通道、绑定暂存、共享计划与 Web 命令层）除 MIME 白名单外还校验内容魔数（PNG/JPEG/WebP/GIF/HEIC/HEIF/PDF 签名；纯文本要求合法 UTF-8 且无二进制控制字符）。Blob 写入前完成鉴权、配额与成员能力校验；流式写临时文件、校验大小与哈希后原子重命名；MIME 白名单（禁止 SVG 与 HTML）；响应带 `X-Content-Type-Options: nosniff`，非图片强制 `Content-Disposition: attachment`，文件名不拼入响应头；下载同时校验计划引用与当前权限；跨账号去重不泄露存在性。
 - 日志按事件白名单字段并做值级脱敏，不记录令牌、密码、载荷正文、标题、备注、文件名与邮箱；错误日志只含错误码、requestId 与脱敏原因；探针与 logcat 纳入扫描。审计覆盖绑定/解绑、设备注册/撤销、改密/封禁、恢复与 epoch 提升、彻底删除、配额与平台操作；审计保留期由部署方落实。
 
 ### 11.2 运维、备份与恢复

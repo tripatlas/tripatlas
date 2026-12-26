@@ -68,7 +68,10 @@ describe('已绑定计划彻底清除屏障', () => {
   });
 
   it('owner 二次确认清除计划、提升 epoch 并 GC 无引用 blob，清除后操作不复活', async () => {
-    const bytes = Buffer.from('purge-test-attachment-bytes');
+    const bytes = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('purge-test-attachment-bytes'),
+    ]);
     const sha256 = sha256Hex(bytes);
     const manifestHash = 'manifest-purge-v1';
     const attachmentId = 'att_purge_1';

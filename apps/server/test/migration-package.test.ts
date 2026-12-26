@@ -115,7 +115,10 @@ async function bindWithAttachment(
   title: string,
   fileName: string,
 ): Promise<{ deviceToken: string; libraryId: string; epoch: number; librarySeq: number; sha256: string; attachmentId: string }> {
-  const bytes = Buffer.from(`migration-package-attachment-${suffix}`);
+  const bytes = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from(`migration-package-attachment-${suffix}`),
+  ]);
   const sha256 = sha256Hex(bytes);
   const attachmentId = `att_migrate_${suffix}`;
   const manifestHash = `manifest-migrate-${suffix}`;
