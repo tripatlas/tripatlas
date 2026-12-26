@@ -40,6 +40,7 @@ import type { TripData } from '@tripatlas/core/types';
 
 import type {
   AiChannels,
+  AiGenerationJob,
   AiGenerationOptionsView,
   AiGenerationSource,
 } from '../types/ai.js';
@@ -137,6 +138,10 @@ export interface AiDrawerProps {
   permissions: Permissions;
   /** 从 AI 配置任务页返回后重开抽屉并落到对应通道。 */
   reopenRequest?: { target: 'drawer' | 'mcp' | 'config'; nonce: number } | null;
+  /** 工作区持有的平台 AI 生成任务（关闭抽屉后仍由工作区轮询）。 */
+  aiJob?: AiGenerationJob | null;
+  /** 平台 AI 生成任务创建成功后交给工作区继续跟踪。 */
+  onAiJobStarted?: (job: AiGenerationJob) => void;
 }
 
 /** 场景卡顺序。 */
@@ -170,6 +175,8 @@ export function AiDrawer({
   baseVersionNo,
   permissions,
   reopenRequest = null,
+  aiJob = null,
+  onAiJobStarted,
 }: AiDrawerProps): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
@@ -190,8 +197,6 @@ export function AiDrawer({
   const [requirement, setRequirement] = useState('');
   const [platformBusy, setPlatformBusy] = useState(false);
   const [platformError, setPlatformError] = useState<string | null>(null);
-  const [platformStatus, setPlatformStatus] = useState('');
-  const [jobId, setJobId] = useState<string | null>(null);
   const [toast, setToast] = useState('');
   const [copiedPatchPrompt, setCopiedPatchPrompt] = useState<string | null>(null);
   const [copiedFullPrompt, setCopiedFullPrompt] = useState<string | null>(null);
@@ -208,6 +213,21 @@ export function AiDrawer({
   const [fullJsonPickedName, setFullJsonPickedName] = useState('');
 
   const canWrite = permissions.can('itinerary:write');
+  const activeAiJob = aiJob?.status === 'queued' || aiJob?.status === 'running';
+  const trackedJobError =
+    aiJob?.status === 'failed'
+      ? aiJob.error_message ?? '生成失败，请稍后重试'
+      : aiJob?.status === 'cancelled'
+        ? aiJob.error_message ?? '已取消本次生成'
+        : null;
+  const platformErrorMessage = platformError ?? trackedJobError;
+  const platformStatusText = platformBusy
+    ? '正在提交…'
+    : aiJob?.status === 'queued'
+      ? '已提交，排队中…'
+      : aiJob?.status === 'running'
+        ? '正在基于当前行程生成修改草稿，请稍候…'
+        : '';
 
   const planTitle = (trip.title ?? '').trim() || '我的行程';
 
@@ -319,48 +339,6 @@ export function AiDrawer({
     );
   }, [options, source]);
 
-  /** 轮询生成任务，成功后打开草稿工作台。 */
-  useEffect(() => {
-    if (!jobId) return undefined;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async (): Promise<void> => {
-      try {
-        const job = await services.ai.getGeneration(jobId);
-        if (stopped) return;
-        if (job.status === 'succeeded' && job.draft_id) {
-          setJobId(null);
-          setPlatformBusy(false);
-          setPlatformStatus('生成完成，正在打开草稿…');
-          onClose();
-          openDraft(job.draft_id);
-          return;
-        }
-        if (job.status === 'failed' || job.status === 'cancelled') {
-          setJobId(null);
-          setPlatformBusy(false);
-          setPlatformError(job.error_message ?? (job.status === 'cancelled' ? '已取消本次生成' : '生成失败，请稍后重试'));
-          setPlatformStatus('');
-          return;
-        }
-        setPlatformStatus(job.status === 'queued' ? '已提交，排队中…' : '正在基于当前行程生成修改草稿，请稍候…');
-      } catch (cause) {
-        if (stopped) return;
-        setJobId(null);
-        setPlatformBusy(false);
-        setPlatformError(cause instanceof Error ? cause.message : '读取生成进度失败');
-        setPlatformStatus('');
-        return;
-      }
-      timer = setTimeout(() => void poll(), 1000);
-    };
-    timer = setTimeout(() => void poll(), 800);
-    return () => {
-      stopped = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [jobId, onClose, openDraft, services]);
-
   const handleCopy = useCallback(async (text: string, message: string): Promise<boolean> => {
     const ok = await copyText(text);
     setToast(ok ? message : '复制失败，请手动复制');
@@ -374,10 +352,9 @@ export function AiDrawer({
   }, [toast]);
 
   const handlePlatformSubmit = useCallback(async (): Promise<void> => {
-    if (!source || platformBusy) return;
+    if (!source || platformBusy || activeAiJob) return;
     setPlatformBusy(true);
     setPlatformError(null);
-    setPlatformStatus('正在提交…');
     const parts = [scenarioGuide.trim(), requirement.trim()].filter(Boolean);
     try {
       const job = await services.ai.startGeneration(planId, {
@@ -388,14 +365,13 @@ export function AiDrawer({
         scope: editScope,
         client_mutation_id: newId('mut'),
       });
-      setJobId(job.id);
-      setPlatformStatus(job.status === 'queued' ? '已提交，排队中…' : '正在基于当前行程生成修改草稿，请稍候…');
+      setPlatformBusy(false);
+      onAiJobStarted?.(job);
     } catch (cause) {
       setPlatformBusy(false);
-      setPlatformStatus('');
       setPlatformError(cause instanceof Error ? cause.message : '提交生成任务失败');
     }
-  }, [baseVersionId, editScope, planId, platformBusy, requirement, scenarioGuide, source]);
+  }, [activeAiJob, baseVersionId, editScope, onAiJobStarted, planId, platformBusy, requirement, scenarioGuide, services, source]);
 
   const mcpAccess = mcp.access;
   const mcpEndpoint = mcpAccess?.endpoint ?? channels.mcp.endpoint;
@@ -1313,25 +1289,40 @@ export function AiDrawer({
                 配置个人 AI。
               </Alert>
             ) : null}
-            {platformError ? (
+            {platformErrorMessage ? (
               <Alert severity="error" data-testid="ai-platform-error">
-                {platformError}
+                {platformErrorMessage}
               </Alert>
             ) : null}
-            {platformStatus ? (
+            {platformStatusText ? (
               <Typography role="status" data-testid="ai-platform-status" sx={{ fontSize: 12.5, color: 'text.secondary' }}>
-                {platformStatus}
+                {platformStatusText}
               </Typography>
+            ) : null}
+            {aiJob?.status === 'succeeded' && aiJob.draft_id ? (
+              <Alert severity="success" data-testid="ai-platform-success">
+                AI 修改草稿已生成。
+                <Button
+                  size="small"
+                  data-testid="ai-platform-open-draft"
+                  onClick={() => {
+                    onClose();
+                    openDraft(aiJob.draft_id as string);
+                  }}
+                >
+                  查看草稿
+                </Button>
+              </Alert>
             ) : null}
             <div className="ta-flow-dock__row">
               <Button
                 variant="contained"
                 fullWidth
                 data-testid="ai-platform-submit"
-                disabled={!platformAvailable || platformBusy || jobId !== null}
+                disabled={!platformAvailable || platformBusy || activeAiJob}
                 onClick={() => void handlePlatformSubmit()}
               >
-                {platformBusy ? '生成中…' : '让平台 AI 生成修改草稿'}
+                {platformBusy || activeAiJob ? '生成中…' : '让平台 AI 生成修改草稿'}
               </Button>
             </div>
           </div>

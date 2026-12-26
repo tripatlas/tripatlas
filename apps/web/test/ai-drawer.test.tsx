@@ -171,6 +171,7 @@ function renderDrawer(
     baseVersionNo?: number;
     baseTrip?: Trip;
     plan?: unknown;
+    onAiJobStarted?: (job: unknown) => void;
   } = {},
 ): HTMLElement {
   const permissions = options.permissions ?? makePermissions(['itinerary:read', 'itinerary:write']);
@@ -190,6 +191,7 @@ function renderDrawer(
               baseVersionId={options.baseVersionId ?? 'ver_active'}
               baseVersionNo={options.baseVersionNo ?? 2}
               permissions={permissions}
+              onAiJobStarted={options.onAiJobStarted}
             />
           }
         />
@@ -374,8 +376,9 @@ describe('平台 AI 生成修改草稿', () => {
     expect(String(call['extra_requirements'])).toContain('第 2 天');
   });
 
-  it('提交后带当前版本 ID 与场景要求发起生成，完成后打开对比修改', async () => {
-    renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
+  it('提交后带当前版本 ID 与场景要求发起生成，完成时不自动跳转草稿', async () => {
+    const onAiJobStarted = vi.fn();
+    renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2, onAiJobStarted });
     await waitFor(() =>
       expect(screen.getByTestId('ai-source-personal').getAttribute('aria-disabled')).toBe('false'),
     );
@@ -399,9 +402,10 @@ describe('平台 AI 生成修改草稿', () => {
     expect(String(call['extra_requirements'])).toContain('第二天下午改成洱海骑行');
     expect(String(call['client_mutation_id'])).toMatch(/^mut_/);
 
-    const draftRoute = await screen.findByTestId('draft-route', {}, { timeout: 4000 });
-    expect(draftRoute.getAttribute('data-pathname')).toBe('/plans/plan_edit/drafts/draft_1');
-    expect(String(draftRoute.getAttribute('data-state'))).toContain('"returnTo":"/"');
+    await waitFor(() => expect(onAiJobStarted).toHaveBeenCalledTimes(1));
+    expect(onAiJobStarted.mock.calls[0]?.[0]).toMatchObject({ id: 'aigen_1', status: 'queued' });
+    expect(screen.queryByTestId('draft-route')).toBeNull();
+    expect(screen.getByTestId('ai-drawer')).toBeTruthy();
   });
 
   it('不提供生成后打开位置选择，平台与外部入口都不渲染切换', async () => {

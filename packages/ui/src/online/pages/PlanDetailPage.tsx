@@ -28,6 +28,8 @@ import { useAsyncData } from '../hooks/useAsyncData.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useTripShell } from '../hooks/useTripShell.js';
 import { useManualPlanSync } from '../hooks/useManualPlanSync.js';
+import { useAiGenerationJob } from '../hooks/useAiGenerationJob.js';
+import { AiJobBanner } from '../components/AiJobBanner.js';
 import { getHostPort } from '../host.js';
 import type { Member } from '@tripatlas/core/types';
 import {
@@ -303,6 +305,11 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const showArchivesAction = readyMember && tab === 'itinerary' && canReadItinerary;
   const showAiAction = readyMember && tab === 'itinerary' && aiEnabled && Boolean(version) && canReadItinerary;
   const showSyncAction = readyMember && plan?.sync_bound === true && Boolean(services.sync) && canReadItinerary;
+  const {
+    job: aiJob,
+    trackJob: trackAiJob,
+    dismissJob: dismissAiJob,
+  } = useAiGenerationJob(planId || null, aiEnabled && canReadItinerary);
 
   const noticeKey = `${uiStore.identity}::${planId}`;
   const notices = uiStore.notices[noticeKey] ?? [];
@@ -335,6 +342,17 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const lastShareUrlRef = useRef<string | null>(null);
   const appliedIntentKeyRef = useRef<string | null>(null);
   const draftsRedirectedRef = useRef<string | null>(null);
+  const openAiJobDraft = useCallback(
+    (draftId: string) => {
+      dismissAiJob();
+      navigateWithReturn(
+        navigate,
+        location,
+        `/plans/${encodeURIComponent(planId)}/drafts/${encodeURIComponent(draftId)}`,
+      );
+    },
+    [dismissAiJob, location, navigate, planId],
+  );
 
   const openArchives = useCallback((showAuto = false) => {
     setArchivesShowAuto(showAuto);
@@ -1397,6 +1415,19 @@ export function PlanWorkspaceLayout(): JSX.Element {
       )}
 
       <main id="ta-plan-body" className="ta-plan-body">
+        {showNormal && aiEnabled && canReadItinerary && aiJob ? (
+          <AiJobBanner
+            job={aiJob}
+            onOpenDrawer={() => {
+              if (tab !== 'itinerary') {
+                navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`);
+              }
+              setAiOpen(true);
+            }}
+            onOpenDraft={openAiJobDraft}
+            onDismiss={dismissAiJob}
+          />
+        ) : null}
         {renderStateBody()}
       </main>
 
@@ -1446,6 +1477,8 @@ export function PlanWorkspaceLayout(): JSX.Element {
           baseVersionNo={version.version_no}
           permissions={permissions}
           reopenRequest={aiReopenRequest}
+          aiJob={aiJob}
+          onAiJobStarted={trackAiJob}
         />
       ) : null}
 
