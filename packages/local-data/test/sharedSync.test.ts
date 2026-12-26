@@ -792,6 +792,171 @@ describe('共享计划本地副本同步', () => {
     expect(switched.removedPlans).toEqual([{ planId: 'plan-e', reason: 'account_changed' }]);
     expect(switched.removedPlanIds).toEqual(['plan-e']);
   });
+
+  it('快照阶段返回设备撤销时保留共享副本并按需重新登录', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-auth', 'lib-auth', '计划Auth');
+    await bootstrapSharedCopy(driver, {
+      planId: 'plan-auth',
+      accountId: 'acct-1',
+      memberId: 'part-plan-auth',
+      role: 'participant',
+      libraryId: 'lib-auth',
+      epoch: 1,
+      librarySeq: plan.ops.length,
+      snapshot: plan.snapshot,
+      now: NOW,
+      replicaId: 'shared-replica-auth',
+    });
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/shared/plans', () => ({
+      status: 200,
+      json: {
+        plans: [
+          {
+            plan_id: 'plan-auth',
+            library_id: 'lib-auth',
+            epoch: 2,
+            library_seq: plan.ops.length,
+            role: 'participant',
+            member_id: 'part-plan-auth',
+          },
+        ],
+      },
+    }));
+    transport.onGet('/api/sync/v1/shared/plans/plan-auth/snapshot', () => ({
+      status: 403,
+      json: { error: { code: 'DEVICE_REVOKED', message: '设备凭证已撤销', details: { reason: 'device_revoked' } } },
+    }));
+
+    const result = await runSharedSyncPass(deps(driver, transport));
+    expect(result.outcome).toBe('needs_relogin');
+    expect(result.failure).toEqual({ code: 'DEVICE_REVOKED', retryAfterAt: null });
+    expect(result.removedPlanIds).toEqual([]);
+    expect(result.removedPlans).toEqual([]);
+    expect((await listSharedCopies(driver)).map((copy) => copy.plan_id)).toEqual(['plan-auth']);
+    expect(await driver.query<Row>("SELECT id FROM plans WHERE id = 'plan-auth'")).toHaveLength(1);
+  });
+
+  it('推送返回设备撤销或封禁时保留待发操作、共享副本与本地数据', async () => {
+    for (const scenario of [
+      { code: 'DEVICE_REVOKED', reason: 'device_revoked', outcome: 'needs_relogin' },
+      { code: 'ACCOUNT_BANNED', reason: 'account_banned', outcome: 'blocked' },
+    ] as const) {
+      const driver = await openDriver();
+      const plan = seedPlanState('plan-push', 'lib-push', '计划Push');
+      await bootstrapSharedCopy(driver, {
+        planId: 'plan-push',
+        accountId: 'acct-1',
+        memberId: 'part-plan-push',
+        role: 'participant',
+        libraryId: 'lib-push',
+        epoch: 1,
+        librarySeq: plan.ops.length,
+        snapshot: plan.snapshot,
+        now: NOW,
+        replicaId: 'shared-replica-push',
+      });
+      const store = createSqliteSyncedWorkspaceStore(driver, { now: () => NOW });
+      const current = await store.plans.findById('plan-push');
+      await store.plans.update({ ...current!, title: '计划Push-本地待发' });
+
+      const transport = new FakeSyncServerTransport();
+      transport.onGet('/api/sync/v1/shared/plans', () => ({
+        status: 200,
+        json: {
+          plans: [
+            {
+              plan_id: 'plan-push',
+              library_id: 'lib-push',
+              epoch: 1,
+              library_seq: plan.ops.length,
+              role: 'participant',
+              member_id: 'part-plan-push',
+            },
+          ],
+        },
+      }));
+      transport.onPost('/api/sync/v1/shared/plans/plan-push/ops', () => ({
+        status: 403,
+        json: { error: { code: scenario.code, message: scenario.code, details: { reason: scenario.reason } } },
+      }));
+
+      const result = await runSharedSyncPass(deps(driver, transport));
+      expect(result.outcome).toBe(scenario.outcome);
+      expect(result.failure?.code).toBe(scenario.code);
+      expect(result.removedPlanIds).toEqual([]);
+      expect(result.removedPlans).toEqual([]);
+      expect((await listSharedCopies(driver)).map((copy) => copy.plan_id)).toEqual(['plan-push']);
+      const outbox = await driver.query<Row>(
+        "SELECT state FROM sync_shared_outbox WHERE plan_id = 'plan-push'",
+      );
+      expect(outbox.map((row) => row['state'])).toEqual(['pending']);
+      const stored = await store.plans.findById('plan-push');
+      expect(stored?.title).toBe('计划Push-本地待发');
+    }
+  });
+
+  it('拉取返回封禁类 403 保留副本，成员移除类 403 仍清理副本', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-pull', 'lib-pull', '计划Pull');
+    await bootstrapSharedCopy(driver, {
+      planId: 'plan-pull',
+      accountId: 'acct-1',
+      memberId: 'part-plan-pull',
+      role: 'participant',
+      libraryId: 'lib-pull',
+      epoch: 1,
+      librarySeq: plan.ops.length,
+      snapshot: plan.snapshot,
+      now: NOW,
+      replicaId: 'shared-replica-pull',
+    });
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/shared/plans', () => ({
+      status: 200,
+      json: {
+        plans: [
+          {
+            plan_id: 'plan-pull',
+            library_id: 'lib-pull',
+            epoch: 1,
+            library_seq: plan.ops.length,
+            role: 'participant',
+            member_id: 'part-plan-pull',
+          },
+        ],
+      },
+    }));
+    transport.onGet('/api/sync/v1/shared/plans/plan-pull/ops', () => ({
+      status: 403,
+      json: { error: { code: 'ACCOUNT_BANNED', message: '账号已被封禁', details: { reason: 'account_banned' } } },
+    }));
+
+    const banned = await runSharedSyncPass(deps(driver, transport));
+    expect(banned.outcome).toBe('blocked');
+    expect(banned.failure?.code).toBe('ACCOUNT_BANNED');
+    expect(banned.removedPlanIds).toEqual([]);
+    expect(banned.removedPlans).toEqual([]);
+    expect((await listSharedCopies(driver)).map((copy) => copy.plan_id)).toEqual(['plan-pull']);
+    expect(await driver.query<Row>("SELECT id FROM plans WHERE id = 'plan-pull'")).toHaveLength(1);
+
+    transport.onGet('/api/sync/v1/shared/plans/plan-pull/ops', () => ({
+      status: 403,
+      json: {
+        error: {
+          code: 'FORBIDDEN',
+          message: '你不是该计划的有效成员',
+          details: { reason: 'shared_plan_not_member', plan_id: 'plan-pull' },
+        },
+      },
+    }));
+    const removed = await runSharedSyncPass(deps(driver, transport));
+    expect(removed.removedPlanIds).toEqual(['plan-pull']);
+    expect(removed.removedPlans).toEqual([{ planId: 'plan-pull', reason: 'membership_removed' }]);
+    expect(await listSharedCopies(driver)).toEqual([]);
+    expect(await driver.query<Row>("SELECT id FROM plans WHERE id = 'plan-pull'")).toHaveLength(0);
+  });
 });
 
 describe('SyncPort 共享计划集成', () => {

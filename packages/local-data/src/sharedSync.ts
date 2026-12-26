@@ -875,13 +875,12 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
   function removalReasonFromResponse(
     status: number,
     json: unknown,
-    fallback: SharedPlanRemovalReason = 'membership_removed',
-  ): SharedPlanRemovalReason {
+  ): SharedPlanRemovalReason | null {
     const wire = readWireError(json);
     if (wire.reason === 'shared_plan_not_member') return 'membership_removed';
     if (status === 404) return 'plan_unavailable';
     if (wire.reason === 'plan_purged' || wire.reason === 'plan_deleted') return 'plan_unavailable';
-    return fallback;
+    return null;
   }
 
   const existsCopies = await hasSharedCopies(driver);
@@ -957,9 +956,11 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
           timeoutMs: 120_000,
         });
         if (snapshotResp.status === 403 || snapshotResp.status === 404) {
+          const removalReason = removalReasonFromResponse(snapshotResp.status, snapshotResp.json);
+          if (!removalReason) return failFromResponse(snapshotResp);
           if (copy) {
             await purgeSharedCopy(driver, plan.planId, now);
-            markRemoved(plan.planId, removalReasonFromResponse(snapshotResp.status, snapshotResp.json));
+            markRemoved(plan.planId, removalReason);
           }
           continue;
         }
@@ -1071,8 +1072,10 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
           json: { ops },
         });
         if (pushResp.status === 403 || pushResp.status === 404) {
+          const removalReason = removalReasonFromResponse(pushResp.status, pushResp.json);
+          if (!removalReason) return failFromResponse(pushResp);
           await purgeSharedCopy(driver, plan.planId, clock.nowIso());
-          markRemoved(plan.planId, removalReasonFromResponse(pushResp.status, pushResp.json));
+          markRemoved(plan.planId, removalReason);
           copy = undefined;
           break;
         }
@@ -1135,8 +1138,10 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
           query: { since: String(pullCursor), limit: String(PULL_PAGE_SIZE) },
         });
         if (pullResp.status === 403 || pullResp.status === 404) {
+          const removalReason = removalReasonFromResponse(pullResp.status, pullResp.json);
+          if (!removalReason) return failFromResponse(pullResp);
           await purgeSharedCopy(driver, plan.planId, clock.nowIso());
-          markRemoved(plan.planId, removalReasonFromResponse(pullResp.status, pullResp.json));
+          markRemoved(plan.planId, removalReason);
           copy = undefined;
           break;
         }
