@@ -597,3 +597,35 @@ describe('core 服务账单阶段投影（行程外统一为空）', () => {
     expect(listedStale?.out_of_trip).toBe(true);
   });
 });
+
+describe('core 服务账单软删除同步推进计划版本', () => {
+  it('删除/恢复账单在同一事务推进计划 revision 与 updated_at，幂等重复调用不再推进', async () => {
+    const { store, bind, expenses } = await setup();
+    bind('m-owner');
+    const before = await store.plans.findById('p1');
+    expect(before?.revision).toBe(0);
+    expect(before?.updated_at).toBe(NOW);
+
+    await expenses.delete('p1', 'e-owner');
+    const afterDelete = await store.plans.findById('p1');
+    expect(afterDelete?.revision).toBe(1);
+    expect(afterDelete?.updated_at).toBe(LATER);
+    const deletedRecord = await store.expenses.findById('p1', 'e-owner');
+    expect(deletedRecord?.deletedAt).toBe(LATER);
+    expect(deletedRecord?.revision).toBe(1);
+
+    await expenses.delete('p1', 'e-owner');
+    expect((await store.plans.findById('p1'))?.revision).toBe(1);
+
+    await expenses.restore('p1', 'e-owner');
+    const afterRestore = await store.plans.findById('p1');
+    expect(afterRestore?.revision).toBe(2);
+    const restoredRecord = await store.expenses.findById('p1', 'e-owner');
+    expect(restoredRecord?.deletedAt).toBeUndefined();
+    expect(restoredRecord?.revision).toBe(2);
+
+    await expenses.restore('p1', 'e-owner');
+    expect((await store.plans.findById('p1'))?.revision).toBe(2);
+    expect((await store.expenses.findById('p1', 'e-owner'))?.revision).toBe(2);
+  });
+});

@@ -6,10 +6,6 @@
 
 优先级：`P0` 上线阻断，`P1` 上线前应修，`P2` 重要加固，`P3` 清理与体验优化；完成后删除对应条目。
 
-### 记账与费用规则
-
-- [ ] `[P2]` 账单删除/恢复同步更新计划 `revision`/`updated_at` 或明确事务语义并测试：`packages/core/src/services/expenseService.ts`。
-
 ### 同步与本地数据
 
 - [ ] `[P0]` 操作被隔离后本地写入不再永久失败：隔离后归零序号并轮换 `replicaId`（绑定空间与共享副本分别更新），或按计划维护独立副本：`packages/local-data/src/boundSyncState.ts`、`boundCommands.ts`、`sharedSync.ts`、`packages/sync/src/merge.ts`；补“隔离后继续写入成功”测试。

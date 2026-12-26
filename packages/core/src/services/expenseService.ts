@@ -528,7 +528,11 @@ export function createExpenseService(deps: {
       requireExpenseOwnership(access, 'expense:delete', existing, '只能删除自己付款的账单');
       if (existing.deletedAt) return;
       const now = clock.nowIso();
-      await store.expenses.update({ ...existing, deletedAt: now, updatedAt: now, revision: existing.revision + 1 });
+      await store.transaction(async (tx) => {
+        await tx.expenses.update({ ...existing, deletedAt: now, updatedAt: now, revision: existing.revision + 1 });
+        const current = await tx.plans.findById(planId);
+        if (current) await tx.plans.update({ ...current, updated_at: now, revision: current.revision + 1 });
+      });
     },
 
     async restore(planId: string, expenseId: string): Promise<ExpenseWithPhase> {
@@ -543,7 +547,11 @@ export function createExpenseService(deps: {
       const now = clock.nowIso();
       const restored: ExpenseRecord = { ...existing, updatedAt: now, revision: existing.revision + 1 };
       delete restored.deletedAt;
-      await store.expenses.update(restored);
+      await store.transaction(async (tx) => {
+        await tx.expenses.update(restored);
+        const current = await tx.plans.findById(planId);
+        if (current) await tx.plans.update({ ...current, updated_at: now, revision: current.revision + 1 });
+      });
       const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
       return decorate(restored, activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null);
     },
