@@ -14,7 +14,7 @@
 
 ### 共享 UI 与 Web
 
-- [ ] `[P3]` 拆分超大页面/全局样式并压缩 `fakeServer` 与服务端重复规则：`onlineApi.ts`、`global.css`、`inlineEdit.ts`、`PlanDetailPage.tsx`、`DraftWorkspacePage.tsx`、`AiDrawer.tsx`、`TeamTab.tsx`、`fakeServer.ts` 等。
+- [ ] `[P3]` 收敛 `fakeServer` 与服务端重复的纯规则（优先公开分享 DTO 白名单、版本/草稿/成员等视图与校验），抽到共享核心或测试公共层保持同源；超大页面与全局样式不做专门拆分，仅在相关功能改动时顺势整理。
 
 ### 渲染器、分享与导出
 
