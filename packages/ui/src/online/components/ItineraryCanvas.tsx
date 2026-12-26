@@ -23,6 +23,7 @@ import {
   opsForCycleSegmentMode,
   opsForMovePlaceToDay,
   opsForRemovePlaceFromDay,
+  opsForRemoveSegmentMove,
   opsForReorderPlace,
   opsForReorderPlaceByKey,
   opsForSetSegmentMode,
@@ -427,6 +428,13 @@ export function ItineraryCanvas({
     [applyOps, selectedSegment],
   );
 
+  const handleRemoveSegment = useCallback((): void => {
+    const target = selectedSegment;
+    if (!target) return;
+    applyOps((current) => opsForRemoveSegmentMove(current, target.segmentId));
+    setSelectedSegment(null);
+  }, [applyOps, selectedSegment]);
+
   /** 默认坐标保存：把手动坐标写进行程（source = manual，不直接调高德）。 */
   const applyCoordPoint = useCallback(
     (placeKey: string, point: CoordinatePoint): boolean => {
@@ -616,6 +624,7 @@ export function ItineraryCanvas({
             onClose={handleCloseSegmentPanel}
             onModeChange={handleSegmentModeChange}
             onFieldCommit={handleSegmentFieldCommit}
+            onRemoveSegment={handleRemoveSegment}
           />
         </>
       ) : null}

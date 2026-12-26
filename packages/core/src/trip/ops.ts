@@ -1011,6 +1011,17 @@ export function opsForRemovePlaceFromDay(trip: Trip, dayNo: number, placeKey: st
 }
 
 /**
+ * 移除某个真实步骤的到达交通（只删 move，保留地点步骤本身）。
+ * 隐式接驳段由编译器生成，不能直接移除；步骤本来没有 move 时返回空操作列表。
+ */
+export function opsForRemoveSegmentMove(trip: Trip, segmentId: string): TripOp[] {
+  if (isSyntheticSegmentId(segmentId)) throw new TripOpError('接驳段由编译器生成，不能直接移除');
+  const loc = findStep(trip, segmentId);
+  if (!loc.step.move) return [];
+  return [{ op: 'setStepMove', step_id: segmentId, move: null }];
+}
+
+/**
  * 把某个真实步骤的交通方式切到指定方式（隐式接驳段不可切换）。
  *
  * 用户手写的「怎么走」（不等于上一方式的默认名）会保留；只有当它是空的或仍是

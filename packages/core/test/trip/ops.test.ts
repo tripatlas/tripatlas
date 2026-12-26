@@ -11,6 +11,7 @@ import {
   opsForCycleSegmentMode,
   opsForMovePlaceToDay,
   opsForRemovePlaceFromDay,
+  opsForRemoveSegmentMove,
   opsForReorderPlace,
   opsForReorderPlaceByKey,
   opsForSetSegmentMode,
@@ -501,6 +502,20 @@ describe('行程语义操作 helpers', () => {
 
     expect(() => opsForUpdateSegmentMove(base, 'd2-2', { how: '   ' })).toThrow(TripOpError);
     expect(() => opsForUpdateSegmentMove(base, '__stay-2', { how: '接驳' })).toThrow(TripOpError);
+  });
+
+  it('opsForRemoveSegmentMove 只移除到达交通、保留步骤，重复移除为空操作并拒绝合成段', () => {
+    const base = golden();
+    expect(compiled(base).view.segments.some((segment) => segment.id === 'd2-2')).toBe(true);
+
+    const removed = applyTripOps(base, opsForRemoveSegmentMove(base, 'd2-2'));
+    const step = removed.days[1]?.steps.find((item) => item.id === 'd2-2');
+    expect(step).toBeDefined();
+    expect(step?.move).toBeUndefined();
+    expect(compiled(removed).view.segments.some((segment) => segment.id === 'd2-2')).toBe(false);
+
+    expect(opsForRemoveSegmentMove(removed, 'd2-2')).toEqual([]);
+    expect(() => opsForRemoveSegmentMove(base, '__stay-2')).toThrow(TripOpError);
   });
 
   it('非法 op 载荷在执行时拒绝而不是静默忽略', () => {

@@ -281,6 +281,37 @@ describe('结构级就地编辑', () => {
     expect(vi.mocked(saveItineraryVersion).mock.calls.length).toBe(saveCallsBefore);
   });
 
+  it('添加交通后可在交通详情里移除，移除后恢复「添加交通」入口', async () => {
+    const { container } = renderTab();
+    const card = (): HTMLElement => container.querySelector('article.daycard[data-d="1"]')!;
+    const segmentsBefore = card().querySelectorAll('.livenode[data-kind="segment"]').length;
+
+    fireEvent.click(card().querySelector(`[data-testid="${ADD_SEGMENT_TESTID}"]`) as HTMLElement);
+    const addPanel = await screen.findByTestId('add-segment-panel');
+    fireEvent.click(within(addPanel).getByTestId('add-segment-submit'));
+    await waitFor(() => expect(screen.queryByTestId('add-segment-panel')).toBeNull());
+
+    // 新交通挂在后一个地点所在步骤（s2）上，该处的添加入口随之消失。
+    expect(card().querySelectorAll('.livenode[data-kind="segment"]').length).toBe(segmentsBefore + 1);
+    expect(card().querySelector('.mini[data-segment-id="s2"]')).not.toBeNull();
+    expect(card().querySelectorAll(`[data-testid="${ADD_SEGMENT_TESTID}"]`).length).toBe(0);
+
+    const editButton = card().querySelector(
+      `.mini[data-segment-id="s2"] [data-testid="${EDIT_ROW_TESTID}"]`,
+    ) as HTMLElement;
+    fireEvent.click(editButton);
+    const detail = screen.getByTestId('segment-detail-panel');
+    fireEvent.click(within(detail).getByTestId('segment-remove'));
+
+    await waitFor(() => expect(screen.queryByTestId('segment-detail-panel')).toBeNull());
+    expect(card().querySelector('.mini[data-segment-id="s2"]')).toBeNull();
+    expect(card().querySelectorAll('.livenode[data-kind="segment"]').length).toBe(segmentsBefore);
+    await waitFor(() => {
+      const restored = card().querySelector(`[data-testid="${ADD_SEGMENT_TESTID}"]`);
+      expect(restored?.getAttribute('aria-label')).toBe('添加交通：从长水机场到听松客栈');
+    });
+  });
+
   it('添加地点后的提示条带「加交通」快捷动作，点开即可给新地点补交通', async () => {
     const { container } = renderTab();
 

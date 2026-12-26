@@ -2,8 +2,8 @@
  * 交通段详情栏（路线级编辑）。
  * ---------------------------------------------------------------
  * 点交通卡片上的编辑图标打开详情抽屉（桌面右侧 / 移动端底部），可修改交通方式、
- * 怎么走、耗时、费用、提醒、线路、首末班与购票方式——字段顺序与行程正文的
- * 交通卡片展示一致。卡片上的方式标签仍可循环切换方式（快捷入口）。
+ * 怎么走、耗时、费用、提醒、线路、首末班与购票方式，也可移除整段交通（保留地点步骤）
+ * ——字段顺序与行程正文的交通卡片展示一致。卡片上的方式标签仍可循环切换方式（快捷入口）。
  *
  * 与地点详情栏一致：文本输入采用「本地草稿 + 失焦 / 回车提交」，字段描述与
  * 补丁解析放在 `lib/segmentEditFields.ts`（不产出 JSX 的数据侧）；提交被拒绝
@@ -39,6 +39,8 @@ export interface SegmentDetailPanelProps {
   onModeChange: (mode: TripMoveMode) => void;
   /** 提交单个字段的文本：`true` 表示已接受；字符串表示被拒绝的原因。 */
   onFieldCommit: (key: string, text: string) => true | string;
+  /** 移除这段交通（步骤本身保留）。 */
+  onRemoveSegment: () => void;
 }
 
 /** 草稿输入：本地 state 跟随外部真源，失焦 / 回车才提交一次。 */
@@ -107,7 +109,8 @@ function DraftField(props: {
 
 /** 交通段详情栏。 */
 export function SegmentDetailPanel(props: SegmentDetailPanelProps): JSX.Element {
-  const { open, dayNo, fromName, toName, mode, fields, onClose, onModeChange, onFieldCommit } = props;
+  const { open, dayNo, fromName, toName, mode, fields, onClose, onModeChange, onFieldCommit, onRemoveSegment } =
+    props;
   const narrow = useIsNarrowViewport();
   return (
     <Drawer
@@ -175,6 +178,16 @@ export function SegmentDetailPanel(props: SegmentDetailPanelProps): JSX.Element 
         </div>
 
         <div className="ta-place-panel__foot">
+          <Button
+            variant="text"
+            color="inherit"
+            data-testid="segment-remove"
+            aria-label="移除交通"
+            onClick={onRemoveSegment}
+            disabled={fields.length === 0}
+          >
+            移除交通
+          </Button>
           <Button
             variant="contained"
             onClick={onClose}
