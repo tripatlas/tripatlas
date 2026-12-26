@@ -34,7 +34,6 @@
 - [ ] `[P2]` 备份目录/文件显式 0700/0600、`umask 077`、`pg_dump` 口令经环境变量传递：`apps/server/src/backup/backup.ts`、`docker/backup.sh`。
 - [ ] `[P2]` 共享计划快照裁剪 owner 计划库级元数据（`purgedPlanIds`、知识前沿等），仅返回目标计划所需内容：`apps/server/src/modules/syncLibrary/sharedSync.ts`、`packages/sync/src/merge.ts`。
 - [ ] `[P2]` 超管白名单来源区分并回收移出项（保留最后超管保护）；默认管理员明确一次性引导语义或启动告警，口令下限提高：`apps/server/src/modules/admin/service.ts`、`modules/auth/seedAdmin.ts`、`src/config.ts`、`index.ts`。
-- [ ] `[P2]` 管理端搜索 LIKE 转义 `%`/`_`/`\` 并加 `ESCAPE`：`apps/server/src/modules/admin/repository.ts`。
 - [ ] `[P2]` 同步附件上传增加魔数/内容类型校验，不仅信任客户端声明：`apps/server/src/modules/syncLibrary/syncApi.ts`、`sharedSync.ts`、`commandRoutes.ts`。
 - [ ] `[P3]` 清理未引用导出与死代码（含 `issueShareToken`、`adminMask`、`saveReceipt` 等），统一环境变量别名并提高 `DEFAULT_PASSWORD` 最低长度：`apps/server/src/modules/admin/service.ts`、`share/service.ts`、`access/mailConfig.ts`、`receipts/service.ts`、`config.ts`。
 
