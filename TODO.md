@@ -72,7 +72,6 @@
 
 ### 文档与仓库合规
 
-- [ ] `[P2]` 修正文档错误：`docs/sync-design.md` 中 `receipts` 列名 `byte_size`→`size_bytes`、blob HTTPS fail-closed 描述、共享快照/DTO 说明；补升级/回退与 SQLite↔PostgreSQL 不原地切换及导入导出说明：`docs/sync-design.md`、`docs/sync-deployment.md`、`README.md`。
 - [ ] `[P2]` 修正默认管理员与备份保留文档：`.env.example`/README 说明 DEFAULT_ADMIN/PASSWORD 为 env 唯一真相源且重启覆盖改密、口令 ≥12；`BACKUP_RETENTION_DAYS` 与 Compose 透传、容器内备份示例：`.env.example`、`README.md`、`docker-compose.yml`。
 - [ ] `[P2]` 文档细节：`LOG_FORMAT` 默认 JSON、`.env.example` 补 `REQUIRE_EXPLICIT_SECRETS`/`PG_*`/`BACKUP_RETENTION_DAYS`、`apps/mobile/.env.example` 补 `VITE_SYNC_ALLOW_INSECURE_LOCALHOST`、CORS 文档指向修正：`docs/sync-operations.md`、`docs/sync-design.md`、`.env.example`、`apps/mobile/.env.example`。
 - [ ] `[P3]` 统一产品名为 TripAtlas、删除旧实现对比措辞、移除不存在的 README/迁移文件名引用与 `apps/server/src/db/migrations/003_schema_extensions.sql` 旧注释、修正 `VITE_OPENROUTER_KEY` 内联说明：`docs/*.md`、`AGENTS.md`、`README.md`、`apps/web/vite.config.ts`、`.dockerignore`、`apps/server/src/db/migrations/003_schema_extensions.sql`。

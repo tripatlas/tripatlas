@@ -457,9 +457,11 @@
 - 草稿采纳走命令层单事务且幂等：声明草稿（仅作者本人可采纳）→ 创建确定性版本 → 生效指针操作 → 推进草稿状态与同步序号 → 审计，重试不重复落版本。
 - 已绑定计划支持 MCP 与平台 AI 的读取与正式写回：`create_version` / `POST /api/ai-generations/:jobId/adopt` 在已绑定计划上分别执行 `version.create` / `draft.adopt` 命令，按目标计划当前有效成员身份解析 actor，复用命令层实体上限/配额、幂等回执、`plan.command.apply` 审计与 `409 CONFLICT` 冲突错误（不跟随 Web 基线令牌，凭 `expected_active_version_id` 校验并发）；未绑定计划沿用在线服务（版本幂等/草稿采纳）；临时草稿生成保持原路径。MCP 直写工具（`create_version` / `adopt_draft`）默认不暴露，需超管在平台 MCP 接入配置中显式开启 `allow_direct_write`，关闭 MCP 接入时不保留该能力。
 
-### 8.6 受控恢复
+### 8.6 升级、回退与数据库切换
 
-- 版本升级或数据恢复后禁止直接启动较早版本的程序；需要回退时停写并通过受控恢复 CLI 恢复备份（`epoch = max(控制值, DB 值, 备份值) + 1`），客户端按 `LIBRARY_EPOCH_CHANGED` 走 fork 预览或快照引导重新收敛，并明确告知恢复后写入会丢失。
+- 升级：先做一次一致性备份并保留上一版本；单实例运行，应停止旧实例后再启动新版本。容器入口依次执行 `wait-for-db` 与 `migrate-cli`；迁移文件逐个在事务内执行并校验已应用迁移的 checksum，失败时回滚当前文件、记录维护状态并让启动失败。
+- 回退：不得直接启动较早版本的程序指向已前进的数据库；需要回退时停写并通过受控恢复 CLI 从升级前备份恢复（`epoch = max(控制值, DB 值, 备份值) + 1`），客户端按 `LIBRARY_EPOCH_CHANGED` 走 fork 预览或快照引导重新收敛，并明确告知恢复后写入会丢失。
+- SQLite 与 PostgreSQL 不可原地切换：`DATABASE_URL` 的 scheme 决定驱动、备份格式与实例控制元数据，不能修改连接串让已有数据原地换库，也不能把一种引擎的备份恢复到另一种引擎。迁移须搭建目标引擎的新实例，用跨实例离线账号导入导出 CLI（`npm run migration --workspace=@tripatlas/server -- export-account` / `import-account`）按账号迁移计划、附件与同步库数据；导出会撤销原会话与设备凭证，导入会重建分享链接且不自动合并账号。操作细节见 [README](../README.md#部署升级回退与数据库切换) 与 [docs/sync-operations.md](sync-operations.md)。
 
 ### 8.7 计划类型 × 路由 × 能力矩阵
 
@@ -526,7 +528,7 @@
 - 快照回收：保留（1）当前生效指针指向的快照，（2）被草稿 `base_version_id` / `adopted_version_id`、冻结分享 `frozen_version_id`、其他版本 `derived_from_version_id` 引用的快照，以及（3）最近一条未被引用的快照；其余未引用快照写 `deleted_at` 墓碑（不物理删除，保证投影一致）。快照不提供普通删除/激活入口（`version.delete` / `version.activate` 仅接受编号版本），并受与版本相同的清除引用保护。
 - 版本标识：草稿、AI 编辑、MCP 与冻结分享以 `version_id` 作为版本身份（可指向编号版本或未封存快照）；草稿与 AI 仅以 `base_version_id` 定位基准版本（基准不存在或已删除返回 409；首版草稿为 `null`），数字版本号仅用于展示与版本编号，不参与基线定位；从快照派生编号版本时 `derived_from_version_id` 归一到其基线编号版本。采纳记录 `derived_from_version_id` 与 `adopted_version_id`。冻结分享保存 `frozen_version_id`，按 ID 读取包含墓碑版本的内容，阶段更新不改变冻结分享内容。
 - 彻底清除前引用预检：`collectPlanPurgeReferences` 盘点未撤销冻结分享、未采纳草稿的基准版本引用与已采纳草稿的落成版本引用（覆盖编号版本与未封存快照）；普通软删除时已自动撤销全部公开/冻结分享链接（恢复不重新生效），owner 彻底删除（统一 `POST /api/plans/:planId/purge` 与已绑定 `sync-commands/purge`）在预检存在阻塞引用时返回 `409 CONFLICT`（`reason=purge_references_unresolved`）并写失败审计，不直接删除仍被引用的版本行；回收站过期自动清除在存在任一阻塞引用时跳过并记录告警与跳过审计。
-- 统一模型：`plan_members` 只存同步档案（`role`、`display_name`、`avatar_url`、`joined_at`、`seq`、`status`），账号联系信息拆分到 `plan_member_accounts`（`user_id`、`contact_type`、`contact_value`）；备份不导出真实账号 ID 与账号链接，`created_by` 使用计划内成员 ID。`receipts` 为统一附件模型（`file_name`、`sha256`、`byte_size`、`deleted_at`），`expenses.receipts_json` 是活跃 `receipts` 的派生投影列，命令层不直接写入；账单修订固化金额、币种、汇率、分摊与附件 ID 集。
+- 统一模型：`plan_members` 只存同步档案（`role`、`display_name`、`avatar_url`、`joined_at`、`seq`、`status`），账号联系信息拆分到 `plan_member_accounts`（`user_id`、`contact_type`、`contact_value`）；备份不导出真实账号 ID 与账号链接，`created_by` 使用计划内成员 ID。`receipts` 为统一附件模型（`file_name`、`sha256`、`size_bytes`、`deleted_at`），`expenses.receipts_json` 是活跃 `receipts` 的派生投影列，命令层不直接写入；账单修订固化金额、币种、汇率、分摊与附件 ID 集。
 - `importLevel`：同步寄存器、导入与命令层要求显式提供 `L0`–`L3` 之一，缺失或非法值拒绝导入/迁移并回滚，不设默认值、不静默归一。
 - 本地迁移与备份：`LOCAL_MIGRATIONS` 保留已发布基线并按版本追加结构迁移；备份格式 `formatVersion: 2` 用 `missingFiles` 显式记录元数据存在但内容未取回的附件，恢复只接受版本 `2` 并拒绝其它版本。恢复校验每个附件的大小、大小上限（5 MiB）与 SHA-256，拒绝重复/未知/矛盾文件与哈希不一致；恢复与清空共用 `RESET_TABLES`（`SYNC_TABLES` + 本地业务表）在单事务内清空后回填，得到未绑定空间。
 - Android 本地数据保护：`allowBackup="false"`，`dataExtractionRules` 与 `fullBackupContent` 排除云备份和设备迁移；升级迁移前用 `VACUUM INTO` 生成副本并移入 `no_backup` 目录（按前缀保留最近 3 份），迁移失败停止启动并保留原库与副本。同步凭证使用 `sync:<instanceId>[:<spaceId>]:<accountId>:<key>` 命名空间，`clearSyncCredentials` 只删除指定或全部 `sync:` 前缀键，不触碰 `ai.*` 等 AI Key；原生安全存储删除同步 `commit()` 落盘。
@@ -585,7 +587,7 @@
 ### 11.1 安全
 
 - 设备凭证独立签发与撤销；改密、管理员重置密码、封禁与恢复备份撤销全部会话、设备凭证与 MCP 令牌；Web 退出只撤销当前会话。管理员在 `POST /api/admin/users/:userId/password-reset` 只于本次响应返回一次性 `reset_token`，公开端点 `POST /api/admin/password-reset/consume` 凭令牌设置新密码并撤销全部凭证。临时封禁到期后，登录、会话鉴权与设备鉴权自动恢复账号为 `active` 并清除封禁字段；永久封禁（`banned_until` 为空）不自动恢复。
-- TLS 由受支持的反向代理（Caddy 或 Nginx）终止，应用只监听私有地址或回环；`TRUST_PROXY` 配置精确代理层数；生产 `/api/auth`、`/api/sync/v1` 与 blob 端点非 HTTPS fail-closed；HSTS 在代理层设置；PostgreSQL 连接启用 SSL 证书校验。
+- TLS 由受支持的反向代理（Caddy 或 Nginx）终止，应用只监听私有地址或回环；`TRUST_PROXY` 配置精确代理层数；生产环境（`NODE_ENV=production`）下全部 `/api` 路径（认证、同步、计划、草稿、票据、管理、AI、MCP、公开分享读取等，含 `OPTIONS` 预检；仅 `GET`/`HEAD /api/health` 健康探针除外）在 `req.secure` 为假时返回 `403 HTTPS_REQUIRED`。路径匹配前归一化大小写、重复斜杠、点段与百分号编码（含重复编码），无法解码的路径同样拒绝；`req.secure` 取直接 TLS 或受信代理转发的 `X-Forwarded-Proto: https`（受 `TRUST_PROXY` 与 `TRUSTED_PROXY_COUNT` 约束）。HSTS 在代理层设置；PostgreSQL 连接启用 SSL 证书校验。
 - 登录：失败限流与锁定、防时序枚举、scrypt 限并发；限流始终启用，不提供关闭配置项。
 - 分享：令牌只存 `HMAC-SHA256(shareTokenSalt, token)` 哈希（前缀 `v1$`），盐缺失或为空时拒绝查询，不回退无盐哈希；受控恢复轮换盐，跨实例迁移使用目标实例盐重建令牌。公开分享 API（`GET /api/public/plans/:token`）与 `/s/:token` 预渲染统一遵守链接 `frozen` 版本、撤销/过期、最大访问次数与访问计数；同一次预渲染与 API 访问通过一次性去重凭证只计一次；`/s/:token` 与公开分享 API 各自按 IP 限流且只接受 GET。
 - Blob：上传前完成鉴权、配额与成员能力校验再解析请求体；流式写临时文件、校验大小与哈希后原子重命名；MIME 白名单（禁止 SVG 与 HTML）；响应带 `X-Content-Type-Options: nosniff`，非图片强制 `Content-Disposition: attachment`，文件名不拼入响应头；下载同时校验计划引用与当前权限；跨账号去重不泄露存在性。
@@ -650,6 +652,7 @@
 ### 13.2 客户端本地副本
 
 - 本地共享副本表：`sync_shared_copies` 每计划一行副本元数据、账号归属与基线合并状态（`plan_id`、`account_id`、`library_id`、`epoch`、`library_seq` 游标、`member_id`、`role`、`replica_id`、基线 `state_json`），`sync_shared_outbox` 共享发件箱，`sync_shared_applied_ops` 已应用操作，`sync_shared_conflicts` 冲突投影；业务数据仍物化到现有本地业务表（`plans`、`plan_members`、`itinerary_versions`、`expenses`、`attachments` 等）。操作者绑定按共享副本提供账号成员映射（即使自有库未绑定），按角色解析能力。
+- 服务端共享端点响应：`GET /api/sync/v1/shared/plans` 返回 `{ plans: [{ plan_id, library_id, epoch, library_seq, role, member_id, account_links }] }`，仅含当前账号作为协作成员参与、尚未彻底删除的已绑定计划（计划所有者不出现在此列表）；`GET /api/sync/v1/shared/plans/:planId/snapshot` 返回 `{ plan_id, library_id, epoch, library_seq, state_hash, snapshot, account_links }`，其中 `snapshot` 为整库合并快照切片展开后仅 `plans` 保留目标计划（库级 `knowledge`、`maxLamport`、`purgedPlanIds` 等元数据仍随快照下发），`state_hash` 为对 `snapshot` 按 `hashCanonicalValue` 计算的内容摘要；`account_links` 为该计划有效成员到账号 ID 的映射（`member_id -> user_id | null`，未绑定账号的成员为 `null`），供离线副本还原匿名/账号身份。
 - 同步流程：设备凭证调用 `/shared/plans` 发现账号可同步计划；新计划或库/epoch 变化时拉取单计划快照重建基线并物化，已有计划按 `since` 增量拉取并应用操作、推进游标、重算冲突；副本被移出发现列表、账号归属不同或收到权限错误（`shared_plan_not_member` 等）时清理该计划本地业务数据、共享同步表、发件箱与附件引用并回收无引用 blob。pass 结果区分 `removedPlans` 原因（`membership_removed` 成员移除/解绑、`plan_unavailable` 计划不可用、`account_changed` 账号切换）并记录 `roleChanges`（成员角色变化）；`SyncPort.syncNow` 将其转为 `notices` 并在 `data-changed` 事件携带 `removedPlanIds`，同步面板展示清理与角色变更提示，提示超出新角色的离线修改会在推送时被隔离。
 - 离线修改：`syncedWorkspaceStore` 对共享计划写入路由到对应共享副本，基于基线 + 待发覆盖层生成差异操作写入共享发件箱，并物化本地投影、维护冲突。联网后按计划批量推送，`rejected_retryable` 保留重试，`rejected_permanent` 隔离到 `quarantined` 并对其因果依赖传递隔离；拉取确认已接收操作后从发件箱消解，冲突经同一冲突解决入口生成解决操作。`SyncPort` 读模型、状态、`syncNow` 与 `resolveConflict` 聚合自有绑定与共享副本；`listConflicts`/`resolveConflict` 对共享计划使用共享运行时与共享同步 pass。
 - 分享与生命周期边界：公开分享链接由拥有 `itinerary:export` 的成员在线创建（创建者记录为成员 id，非 `share:manage` 角色创建的链接强制不展示同行人名单）；列出与撤销仅限自己创建的链接，`share:manage`（owner/admin）可管理全部链接；创建/撤销写 `plan.share_link.create` / `plan.share_link.revoke` 审计（`revoked=1` 的链接公开访问返回 `410 LINK_REVOKED`）；已撤销链接在计划恢复后不会自动重新生效。创建时未指定 `expires_at` 按默认天数（7 天）过期，显式传 `null` 表示永久有效。`include_budget=false` 时分享 DTO 不仅省略 `budget_items`，还剔除由预算派生或汇总的金额字段与文案（总览预算 KPI、住宿参考价、阶段预算合计、交通费用标签、门票价格说明与口碑门票字段），公开页面不渲染预算页签；用户/AI 自由文本不做关键词改写。公开分享 API 与 `/s/:token` 预渲染共用 `frozen` 版本、撤销/过期、最大访问次数与访问计数规则，令牌只存带盐 HMAC 哈希，详见 §11.1。

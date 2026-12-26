@@ -11,6 +11,7 @@
 - `TRUST_PROXY=true` 仅在确实位于可信反向代理之后启用，并设置 `TRUSTED_PROXY_COUNT=1`（每增加一层受控代理递增）；不要对公网直连的实例启用。
 - 生产环境（`NODE_ENV=production`）下全部 `/api` 路径（认证、同步、计划、草稿、票据、管理、AI、MCP、公开分享读取等，含 `OPTIONS` 预检；仅 `GET`/`HEAD /api/health` 健康探针除外）在 `req.secure` 为假时返回 `403 HTTPS_REQUIRED`。路径匹配前会归一化大小写、重复斜杠、点段与百分号编码（含重复编码），无法解码的路径同样拒绝。`req.secure` 取直接 TLS 或受信代理转发的 `X-Forwarded-Proto: https`（受 `TRUST_PROXY` 与 `TRUSTED_PROXY_COUNT` 约束，未受信来源伪造该头无效）；代理需正确转发协议（Caddy 自动处理，Nginx 设置 `X-Forwarded-Proto`）。
 - HSTS 由反向代理设置，确认整站 HTTPS 可用后再启用长 `max-age`。
+- 升级前先做一致性备份并停止旧实例，新版本启动时依次执行 `wait-for-db` 与 `migrate-cli`；不得让较早版本程序直接指向已前进的数据库，需要回退时停写并用升级前备份走受控恢复 CLI（`--backup <备份目录> --apply`）。SQLite 与 PostgreSQL 不可原地切换，也不可跨引擎恢复备份；迁移须新建目标引擎实例并用离线账号导入导出 CLI 按账号迁移。详见 [README](../README.md#部署升级回退与数据库切换)。
 
 ## 2. Caddy 示例
 
