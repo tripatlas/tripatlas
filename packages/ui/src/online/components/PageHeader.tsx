@@ -22,6 +22,8 @@ export interface PageHeaderProps {
   backAriaLabel?: string;
   /** 右侧操作区。 */
   actions?: ReactNode;
+  /** 手机端铺满视口宽度、贴齐全局顶栏（用于 AppShell 内容区内的二级页）。 */
+  fullBleed?: boolean;
 }
 
 export function PageHeader({
@@ -33,10 +35,11 @@ export function PageHeader({
   backLabel = '返回',
   backAriaLabel,
   actions,
+  fullBleed = false,
 }: PageHeaderProps): JSX.Element {
   const backAria = backAriaLabel ?? backLabel;
   return (
-    <header className="ta-page-header">
+    <header className={fullBleed ? 'ta-page-header ta-page-header--bleed' : 'ta-page-header'}>
       {typeof onBack === 'function' ? (
         <IconButton
           className="ta-back-button"

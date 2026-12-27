@@ -218,6 +218,7 @@ export function TemplatePage(): JSX.Element {
         subtitle="用平台内 AI 或任意外部 AI 生成行程草稿，确认后再生效。"
         onBack={handleBack}
         backTestId="template-back"
+        fullBleed
       />
 
       <Tabs

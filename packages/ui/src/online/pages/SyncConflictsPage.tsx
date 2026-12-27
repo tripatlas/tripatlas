@@ -200,10 +200,7 @@ export function SyncConflictsPage(): JSX.Element {
   const showHeader = !noAccess;
 
   return (
-    <Box
-      sx={{ maxWidth: 960, mx: 'auto', width: '100%', px: { xs: 2, md: 3 }, py: 3 }}
-      data-testid="sync-conflicts-page"
-    >
+    <>
       {showHeader ? (
         <PageHeader
           title="同步冲突"
@@ -224,7 +221,12 @@ export function SyncConflictsPage(): JSX.Element {
         />
       ) : null}
 
-      {error ? (
+      <Box
+        className="ta-conflicts-body"
+        sx={{ maxWidth: 960, mx: 'auto', width: '100%', px: { xs: 2, md: 3 }, pt: 0, pb: 3 }}
+        data-testid="sync-conflicts-page"
+      >
+        {error ? (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>
           {error}
         </Alert>
@@ -367,7 +369,8 @@ export function SyncConflictsPage(): JSX.Element {
           );
         })}
       </Stack>
-    </Box>
+      </Box>
+    </>
   );
 }
 

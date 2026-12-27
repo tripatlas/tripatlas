@@ -2310,7 +2310,7 @@ article.daycard > .ta-rec__panel{
     flex-wrap: nowrap;
   }
 
-  .ta-share-head{
+  .ta-share-head:not(.ta-archive-head){
     padding: calc(6px + env(safe-area-inset-top)) 10px 6px !important;
     row-gap: 2px;
   }
@@ -7847,6 +7847,11 @@ body.ti-edit-drag-active{
   color: var(--ink);
 }
 
+.ta-archive-head__titles,
+.ta-archive-head__titlerow{
+  display: contents;
+}
+
 .ta-archive-head .ta-share-meta{
   flex: 1 1 160px;
 }
@@ -7868,21 +7873,47 @@ body.ti-edit-drag-active{
 
 @media (max-width: 768px){
   .ta-archive-head{
-    padding: calc(6px + env(safe-area-inset-top)) 10px 6px;
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left));
+  }
+
+  /* 存档预览：标题与只读标记同排，元信息压在标题下方单行，不再因换行撑高页头。 */
+  .ta-archive-head .ta-archive-head__titles{
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: center;
+  }
+
+  .ta-archive-head .ta-archive-head__titlerow{
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
   }
 
   .ta-archive-head .ta-share-head__title{
-    font-size: 16px;
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.3;
   }
 
   .ta-archive-head .ta-share-meta{
-    flex-basis: 100%;
-    order: 5;
+    flex: 0 0 auto;
+    margin-top: 2px;
+    font-size: 11.5px;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .ta-archive-head .ta-archive-head__restore.MuiButton-root{
-    margin-left: auto;
-    min-height: 36px;
+    flex: none;
+    margin-left: 0;
+    min-height: 44px;
   }
 }
 
@@ -8867,6 +8898,14 @@ body[data-plan-shell="focus"]{
   padding-top: calc(var(--ta-gutter) + env(safe-area-inset-top, 0px));
   padding-left: calc(var(--ta-gutter) + env(safe-area-inset-left, 0px));
   padding-right: calc(var(--ta-gutter) + env(safe-area-inset-right, 0px));
+}
+
+/* 专注滚动页的页头独立于内容卡片，桌面端保持与 960px 内容列对齐（手机端在下方统一规范里改为满宽）。 */
+.ta-focus-shell > .ta-content:not(.ta-content--flush) > .ta-page-header{
+  max-width: 960px;
+  margin: 0 auto 16px;
+  padding: 24px 24px 0;
+  box-sizing: border-box;
 }
 
 /* 手机全屏分享弹窗：标题栏与底部动作区避开状态栏和手势条。 */
@@ -10757,8 +10796,14 @@ body[data-plan-shell="focus"]{
   }
   .ta-import-page > .ta-page-header{
     flex: none;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    height: calc(58px + env(safe-area-inset-top));
+    min-height: calc(58px + env(safe-area-inset-top));
     margin: 0;
-    padding: calc(8px + env(safe-area-inset-top)) 14px 10px 10px;
+    padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left));
+    gap: 6px;
     background: var(--card);
     border-bottom: 1px solid var(--line);
   }
@@ -10791,23 +10836,43 @@ body[data-plan-shell="focus"]{
   }
 }
 
-/* ══════════ 手机端页头统一规范 + 本轮（第四轮反馈）修复 ══════════
-   所有任务页/二级页页头同一高度、同一内边距、同一标题字号；返回/关闭按钮固定 44px 同一左位。 */
+/* ══════════ 手机端页头统一规范 ══════════
+   所有任务页/二级页/弹窗抽屉页头共用同一几何：满宽 58px + 安全区、上下 6px、
+   左 8px / 右 12px 内边距；返回/关闭按钮 44px 贴左，标题起点 58px、17px/600。
+   本段位于文件末尾，负责压过各组件早先的局部页头规则。 */
 @media (max-width: 768px){
   .ta-plan-topbar,
   .ta-archive-head,
-  .ta-share-head,
   .ta-sheet-head,
   .ta-profile-head.MuiDialogTitle-root{
     box-sizing: border-box;
     display: flex;
     align-items: center;
-    /* 56px 内容高度 + 上下 6px 内边距的取整余量，避免高 DPI 下亚像素舍入少于 52px 内容区。 */
+    height: calc(58px + env(safe-area-inset-top));
     min-height: calc(58px + env(safe-area-inset-top));
-    padding-top: calc(6px + env(safe-area-inset-top));
-    padding-bottom: 6px;
-    padding-left: calc(8px + env(safe-area-inset-left));
-    padding-right: calc(12px + env(safe-area-inset-right));
+    padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left));
+  }
+
+  /* 公开分享页没有返回按钮，元信息可换行，保持自适应高度。 */
+  .ta-share-head:not(.ta-archive-head){
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    min-height: calc(58px + env(safe-area-inset-top));
+    padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left));
+  }
+
+  /* 资料弹窗 / 存档面板 / AI 抽屉：更高优先级压过组件自身的 10px/14px 上下内边距。 */
+  .ta-sheet-head.ta-profile-head.MuiDialogTitle-root,
+  .ta-sheet-head.ta-archives-head.MuiDialogTitle-root,
+  .ta-sheet-head.ta-flow-head{
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    height: calc(58px + env(safe-area-inset-top));
+    min-height: calc(58px + env(safe-area-inset-top));
+    padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left));
+    gap: 6px;
   }
 
   /* 壳内二级页的页头位于全局顶栏下方，顶栏已消费顶部安全区，此处不再重复叠加。 */
@@ -10815,27 +10880,48 @@ body[data-plan-shell="focus"]{
     box-sizing: border-box;
     display: flex;
     align-items: center;
-    min-height: 56px;
+    height: 58px;
+    min-height: 58px;
     padding: 6px 12px 6px 8px;
-    gap: 4px;
+    gap: 6px;
     margin: 0 0 14px;
     background: var(--card);
     border-bottom: 1px solid var(--line);
   }
 
-  .ta-page-header__title{
-    min-height: 0;
-    font-size: 17px;
-    line-height: 1.3;
+  .ta-page-header__titles{
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
-  .ta-page-header__subtitle{
-    margin-top: 2px;
-    font-size: 12px;
+  /* AppShell 内容区内直接铺满视口宽度，不再缩在 14px 内容留白里。 */
+  .ta-page-header--bleed{
+    margin-left: calc(-1 * (var(--ta-gutter) + env(safe-area-inset-left, 0px)));
+    margin-right: calc(-1 * (var(--ta-gutter) + env(safe-area-inset-right, 0px)));
+    margin-bottom: 14px;
   }
 
-  .ta-page-header__actions{
-    align-items: center;
+  .ta-content > * > .ta-page-header--bleed:first-child{
+    margin-top: calc(-1 * var(--ta-gutter));
+  }
+
+  /* 专注滚动页（同步冲突）：页头脱离内容留白，满宽吸顶；正文保留自己的内边距。 */
+  .ta-focus-shell > .ta-content:not(.ta-content--flush){
+    padding: 0;
+  }
+
+  .ta-focus-shell > .ta-content:not(.ta-content--flush) > .ta-page-header{
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    max-width: none;
+    height: calc(58px + env(safe-area-inset-top));
+    min-height: calc(58px + env(safe-area-inset-top));
+    margin: 0;
+    padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left));
+    gap: 6px;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
   }
 
   .ta-back-button.MuiIconButton-root,
@@ -10848,25 +10934,62 @@ body[data-plan-shell="focus"]{
     min-width: 44px;
     min-height: 44px;
     margin-left: 0;
+    padding: 0;
     flex: none;
   }
 
   .ta-plan-topbar__title,
   .ta-profile-head__title,
+  .ta-page-header__title,
+  .ta-archives-head__row,
+  .ta-archives-head__title,
+  .ta-flow-head__title,
+  .ta-archive-head .ta-share-head__title{
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
   .ta-share-head__title{
     font-size: 17px;
     line-height: 1.3;
   }
 
-  .ta-sheet-head{
-    gap: 2px;
+  .ta-page-header__title,
+  .ta-plan-topbar__title,
+  .ta-profile-head__title,
+  .ta-archives-head__title,
+  .ta-flow-head__title{
+    display: block;
+    min-height: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ta-archives-head__title{
+    min-width: 0;
+  }
+
+  /* 副标题固定单行省略，长文案不再把页头撑高。 */
+  .ta-page-header__subtitle,
+  .ta-flow-head__subtitle{
+    margin-top: 2px;
+    font-size: 12px;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ta-page-header__actions{
+    flex: none;
+    align-items: center;
+    min-height: 0;
+    gap: 8px;
   }
 
   /* 计划资料：标题与正文之间留出明确间距，表单首字段不再贴标题 */
-  .ta-profile-head.MuiDialogTitle-root{
-    padding-bottom: 10px;
-  }
-
   .ta-profile-content.MuiDialogContent-root{
     padding-top: 28px;
   }

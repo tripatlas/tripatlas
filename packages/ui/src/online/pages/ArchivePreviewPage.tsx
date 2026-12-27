@@ -158,11 +158,15 @@ export function ArchivePreviewPage({
         onClick={handleBack}
         data-testid="archive-preview-back"
       >
-        <Icon name="arrow-left" size={18} />
+        <Icon name="arrow-left" size={20} />
       </IconButton>
-      <h1 className="ta-share-head__title" data-testid="archive-preview-title">
-        {title}
-      </h1>
+      <div className="ta-archive-head__titles">
+        <div className="ta-archive-head__titlerow">
+          <h1 className="ta-share-head__title" data-testid="archive-preview-title">
+            {title}
+          </h1>
+        </div>
+      </div>
       {actions ?? null}
     </div>
   );
@@ -262,15 +266,19 @@ export function ArchivePreviewPage({
           onClick={handleBack}
           data-testid="archive-preview-back"
         >
-          <Icon name="arrow-left" size={18} />
+          <Icon name="arrow-left" size={20} />
         </IconButton>
-        <h1 className="ta-share-head__title" data-testid="archive-preview-title">
-          {title}
-        </h1>
-        <span className="ta-share-badge">只读存档</span>
-        <div className="ta-share-meta" data-testid="archive-preview-meta">
-          {formatTime(detail.created_at)} · 只读快照，不影响当前行程
-          {detail.note?.trim() ? ` · ${detail.note.trim()}` : ''}
+        <div className="ta-archive-head__titles">
+          <div className="ta-archive-head__titlerow">
+            <h1 className="ta-share-head__title" data-testid="archive-preview-title">
+              {title}
+            </h1>
+            <span className="ta-share-badge">只读存档</span>
+          </div>
+          <div className="ta-share-meta" data-testid="archive-preview-meta">
+            {formatTime(detail.created_at)} · 只读快照，不影响当前行程
+            {detail.note?.trim() ? ` · ${detail.note.trim()}` : ''}
+          </div>
         </div>
         {canWrite ? (
           <Button

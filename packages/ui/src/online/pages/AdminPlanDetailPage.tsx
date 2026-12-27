@@ -130,7 +130,7 @@ export function AdminPlanDetailPage(): JSX.Element {
 
   return (
     <div style={{ maxWidth: 960, margin: '0 auto' }}>
-      <PageHeader title="计划只读详情" backTo="/admin" backTestId="admin-plan-back" />
+      <PageHeader title="计划只读详情" backTo="/admin" backTestId="admin-plan-back" fullBleed />
 
       {detail.loading ? <div className="ta-small ta-muted">正在加载…</div> : null}
       {detail.error ? (

@@ -59,6 +59,15 @@ const focusChromeCheck = () => ({
   targets: MOBILE_TARGETS,
 });
 
+const mobileHeaderCheck = ({ header, back, title, top = 0 }) => ({
+  type: 'mobile-header-bar',
+  targets: MOBILE_TARGETS,
+  header,
+  back,
+  title,
+  top,
+});
+
 const PAGES = [
   {
     name: 'plans',
@@ -77,6 +86,11 @@ const PAGES = [
       workspaceChromeCheck(),
       { type: 'sticky-head-visible' },
       { type: 'compact-toolbar', targets: MOBILE_TARGETS },
+      mobileHeaderCheck({
+        header: '.ta-plan-topbar',
+        back: '.ta-plan-back--mobile',
+        title: '.ta-plan-topbar__title',
+      }),
     ],
   },
   {
@@ -85,7 +99,14 @@ const PAGES = [
     ready: '[data-testid="plan-workspace-header"]',
     readyAfter: '[data-testid="edit-expense-e1"]',
     targets: KEY_TARGETS,
-    checks: [workspaceChromeCheck()],
+    checks: [
+      workspaceChromeCheck(),
+      mobileHeaderCheck({
+        header: '.ta-plan-topbar',
+        back: '.ta-plan-back--mobile',
+        title: '.ta-plan-topbar__title',
+      }),
+    ],
   },
   {
     name: 'team',
@@ -94,7 +115,14 @@ const PAGES = [
     readyAfter: '[data-testid="share-links-section"]',
     settle: { ms: 400 },
     targets: KEY_TARGETS,
-    checks: [workspaceChromeCheck()],
+    checks: [
+      workspaceChromeCheck(),
+      mobileHeaderCheck({
+        header: '.ta-plan-topbar',
+        back: '.ta-plan-back--mobile',
+        title: '.ta-plan-topbar__title',
+      }),
+    ],
   },
   {
     name: 'team-share',
@@ -104,13 +132,27 @@ const PAGES = [
     steps: [{ scrollTo: '[data-testid="share-links-section"]' }],
     settle: { ms: 400 },
     targets: KEY_TARGETS,
-    checks: [workspaceChromeCheck()],
+    checks: [
+      workspaceChromeCheck(),
+      mobileHeaderCheck({
+        header: '.ta-plan-topbar',
+        back: '.ta-plan-back--mobile',
+        title: '.ta-plan-topbar__title',
+      }),
+    ],
   },
   {
     name: 'import',
     path: '/plans/p1/import',
     ready: '[data-testid="import-page"]',
     targets: STANDARD_TARGETS,
+    checks: [
+      mobileHeaderCheck({
+        header: '.ta-import-page > .ta-page-header',
+        back: '.ta-back-button',
+        title: '.ta-page-header__title',
+      }),
+    ],
   },
   {
     // 粘贴一大段 JSON：手机端必须是固定视口任务页，只有内容区单一滚动（问题 15 回归守卫）。
@@ -137,7 +179,14 @@ const PAGES = [
     ready: '[data-testid="sync-conflicts-back"]',
     readyAfter: '[data-testid="sync-conflict-conf-visual-1"]',
     targets: KEY_TARGETS,
-    checks: [focusChromeCheck()],
+    checks: [
+      focusChromeCheck(),
+      mobileHeaderCheck({
+        header: '.ta-page-header',
+        back: '.ta-back-button',
+        title: '.ta-page-header__title',
+      }),
+    ],
   },
   {
     name: 'draft',
@@ -146,7 +195,14 @@ const PAGES = [
     readyAfter: '[data-testid="draft-itinerary-pane"]',
     settle: { ms: 500 },
     targets: KEY_TARGETS,
-    checks: [focusChromeCheck()],
+    checks: [
+      focusChromeCheck(),
+      mobileHeaderCheck({
+        header: '.ta-workspace__head',
+        back: '.ta-page-header .ta-back-button',
+        title: '.ta-workspace__trip-title',
+      }),
+    ],
   },
   {
     name: 'draft-compare',
@@ -161,7 +217,14 @@ const PAGES = [
     readyAfter: '[data-testid="draft-compare-pane"]',
     settle: { ms: 500 },
     targets: STANDARD_TARGETS,
-    checks: [focusChromeCheck()],
+    checks: [
+      focusChromeCheck(),
+      mobileHeaderCheck({
+        header: '.ta-workspace__head',
+        back: '.ta-page-header .ta-back-button',
+        title: '.ta-workspace__trip-title',
+      }),
+    ],
   },
   {
     name: 'archives',
@@ -179,7 +242,44 @@ const PAGES = [
     readyAfter: '[data-testid="archives-panel"]',
     settle: { ms: 500 },
     targets: KEY_TARGETS,
-    checks: [workspaceChromeCheck({ requireBackdrop: true })],
+    checks: [
+      workspaceChromeCheck({ requireBackdrop: true }),
+      mobileHeaderCheck({
+        header: '.ta-archives-head',
+        back: '.ta-sheet-head__close',
+        title: '.ta-archives-head__title',
+      }),
+    ],
+  },
+  {
+    name: 'archive-preview',
+    path: '/plans/p1/archives/archive-visual-1',
+    ready: '[data-testid="archive-preview-page"]',
+    readyAfter: '[data-testid="archive-preview-title"]',
+    settle: { ms: 400 },
+    targets: KEY_TARGETS,
+    checks: [
+      mobileHeaderCheck({
+        header: '.ta-archive-head',
+        back: '.ta-back-button',
+        title: '.ta-share-head__title',
+      }),
+    ],
+  },
+  {
+    name: 'template',
+    path: '/templates',
+    ready: '[data-testid="template-back"]',
+    settle: { ms: 400 },
+    targets: KEY_TARGETS,
+    checks: [
+      mobileHeaderCheck({
+        header: '.ta-page-header',
+        back: '.ta-back-button',
+        title: '.ta-page-header__title',
+        top: 48,
+      }),
+    ],
   },
   {
     name: 'share',
@@ -263,7 +363,14 @@ const PAGES = [
     settle: { ms: 300 },
     targets: KEY_TARGETS,
     // 计划资料已改为工作区上的任务弹窗（桌面居中 / 移动全屏 sheet），不再走专注子页壳。
-    checks: [{ type: 'visible-within-viewport', selector: '[data-testid="profile-dialog"]' }],
+    checks: [
+      { type: 'visible-within-viewport', selector: '[data-testid="profile-dialog"]' },
+      mobileHeaderCheck({
+        header: '.ta-profile-head',
+        back: '.ta-sheet-head__close',
+        title: '.ta-profile-head__title',
+      }),
+    ],
   },
   {
     name: 'profile-participant',
@@ -273,7 +380,14 @@ const PAGES = [
     readyAfter: '[data-testid="profile-readonly"]',
     settle: { ms: 300 },
     targets: KEY_TARGETS,
-    checks: [{ type: 'visible-within-viewport', selector: '[data-testid="profile-dialog"]' }],
+    checks: [
+      { type: 'visible-within-viewport', selector: '[data-testid="profile-dialog"]' },
+      mobileHeaderCheck({
+        header: '.ta-profile-head',
+        back: '.ta-sheet-head__close',
+        title: '.ta-profile-head__title',
+      }),
+    ],
   },
 ];
 
@@ -756,6 +870,81 @@ async function runLayoutChecks(page, pageDef, targetName) {
     }
     if (check.type === 'chrome-geometry') {
       await runChromeGeometryCheck(page, check);
+      continue;
+    }
+    if (check.type === 'mobile-header-bar') {
+      // E 类回归守卫：手机端「返回 + 标题」页头统一几何（满宽 58px、返回 44px 贴左、标题起点 58px / 17px / 600）。
+      const result = await page.evaluate(
+        ({ headerSelector, backSelector, titleSelector }) => {
+          const header = document.querySelector(headerSelector);
+          if (!header) return { ok: false, reason: `未找到页头 ${headerSelector}` };
+          const hs = getComputedStyle(header);
+          const hr = header.getBoundingClientRect();
+          if (hs.display === 'none' || hs.visibility === 'hidden' || hr.width === 0 || hr.height === 0) {
+            return { ok: false, reason: `页头不可见 ${headerSelector}` };
+          }
+          const back = header.querySelector(backSelector);
+          if (!back) return { ok: false, reason: `未找到返回按钮 ${backSelector}` };
+          const title = header.querySelector(titleSelector);
+          if (!title) return { ok: false, reason: `未找到标题 ${titleSelector}` };
+          const br = back.getBoundingClientRect();
+          const tr = title.getBoundingClientRect();
+          const ts = getComputedStyle(title);
+          return {
+            ok: true,
+            viewportWidth: window.innerWidth,
+            header: { left: hr.left, right: hr.right, top: hr.top, height: hr.height },
+            back: { left: br.left, top: br.top, width: br.width, height: br.height },
+            title: {
+              left: tr.left,
+              fontSize: parseFloat(ts.fontSize),
+              fontWeight: Number(ts.fontWeight),
+              lineHeight: parseFloat(ts.lineHeight),
+              whiteSpace: ts.whiteSpace,
+              overflow: ts.overflow,
+              textOverflow: ts.textOverflow,
+            },
+          };
+        },
+        { headerSelector: check.header, backSelector: check.back, titleSelector: check.title },
+      );
+      if (!result.ok) throw new Error(`布局检查失败（mobile-header-bar）：${result.reason}`);
+      const errors = [];
+      const near = (a, b, tolerance = 1.5) => Math.abs(a - b) <= tolerance;
+      if (!near(result.header.left, 0) || !near(result.header.right, result.viewportWidth)) {
+        errors.push(`页头未满宽 (左=${result.header.left.toFixed(1)}, 右=${result.header.right.toFixed(1)}, 视口=${result.viewportWidth})`);
+      }
+      if (!near(result.header.top, check.top ?? 0)) {
+        errors.push(`页头顶部=${result.header.top.toFixed(1)}px，应为 ${check.top ?? 0}px`);
+      }
+      if (!near(result.header.height, 58)) {
+        errors.push(`页头高度=${result.header.height.toFixed(1)}px，应为 58px`);
+      }
+      if (!near(result.back.left, 8)) {
+        errors.push(`返回按钮 x=${result.back.left.toFixed(1)}px，应为 8px`);
+      }
+      if (!near(result.back.width, 44) || !near(result.back.height, 44)) {
+        errors.push(`返回按钮尺寸=${result.back.width.toFixed(1)}×${result.back.height.toFixed(1)}px，应为 44×44px`);
+      }
+      const expectedBackTop = result.header.top + (result.header.height - result.back.height) / 2;
+      if (!near(result.back.top, expectedBackTop)) {
+        errors.push(`返回按钮未垂直居中 (top=${result.back.top.toFixed(1)}px，应为 ${expectedBackTop.toFixed(1)}px)`);
+      }
+      if (!near(result.title.left, 58)) {
+        errors.push(`标题起点 x=${result.title.left.toFixed(1)}px，应为 58px`);
+      }
+      if (!near(result.title.fontSize, 17, 0.1)) {
+        errors.push(`标题字号=${result.title.fontSize}px，应为 17px`);
+      }
+      if (result.title.fontWeight !== 600) {
+        errors.push(`标题字重=${result.title.fontWeight}，应为 600`);
+      }
+      if (result.title.whiteSpace !== 'nowrap') {
+        errors.push(`标题未限制单行 (white-space=${result.title.whiteSpace})`);
+      }
+      if (errors.length > 0) {
+        throw new Error(`布局检查失败（mobile-header-bar）：${errors.join('；')}`);
+      }
       continue;
     }
     if (check.type === 'sticky-head-visible') {
