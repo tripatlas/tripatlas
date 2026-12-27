@@ -66,6 +66,31 @@ describe('在线共享会话与登录页（注入认证端口）', () => {
     expect(auth.restoreSession).toHaveBeenCalledTimes(1);
   });
 
+  it('宿主提供初始会话时直接完成加载，会话切换不回到 loading', async () => {
+    const auth = makeAuth();
+    const firstSession = makeSession();
+    const secondSession = { ...makeSession(), user: { ...makeSession().user, display_name: '小周' } };
+    const view = render(
+      <OnlineAuthProvider auth={auth}>
+        <SessionProvider initialSession={firstSession}>
+          <SessionProbe />
+        </SessionProvider>
+      </OnlineAuthProvider>,
+    );
+
+    expect(screen.getByTestId('probe').textContent).toBe('小林:false');
+    view.rerender(
+      <OnlineAuthProvider auth={auth}>
+        <SessionProvider initialSession={secondSession}>
+          <SessionProbe />
+        </SessionProvider>
+      </OnlineAuthProvider>,
+    );
+    expect(screen.getByTestId('probe').textContent).toBe('小周:false');
+    expect(screen.getByTestId('probe').textContent).not.toBe('loading');
+    expect(auth.restoreSession).not.toHaveBeenCalled();
+  });
+
   it('登录页通过注入端口登录并导航到 /plans', async () => {
     const auth = makeAuth();
     render(

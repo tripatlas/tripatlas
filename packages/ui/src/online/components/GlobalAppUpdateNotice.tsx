@@ -14,7 +14,6 @@ export function GlobalAppUpdateNotice(): JSX.Element | null {
     () => service?.getView() ?? null,
   );
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
-  const updateVersion = view?.update?.version ?? null;
 
   if (!enabled || !service || !view || view.phase !== 'available' || !view.update) return null;
   if (view.update.version === dismissedVersion) return null;
