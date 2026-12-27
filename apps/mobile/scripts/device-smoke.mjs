@@ -608,6 +608,28 @@ async function waitForAndroidResource(serial, resourceId, timeoutMs = 15000) {
   throw new Error(`等待系统界面控件超时：${resourceId}`);
 }
 
+function findAndroidTextNodeCenter(xml, text) {
+  for (const match of xml.matchAll(/<node\b[^>]*\/?\s*>/g)) {
+    const node = match[0];
+    if (!node.includes(`text="${text}"`) && !node.includes(`content-desc="${text}"`)) continue;
+    const bounds = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node);
+    if (!bounds) continue;
+    const [, left, top, right, bottom] = bounds.map(Number);
+    return { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) };
+  }
+  return null;
+}
+
+async function waitForAndroidText(serial, text, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const center = findAndroidTextNodeCenter(dumpDeviceUi(serial), text);
+    if (center) return center;
+    await sleep(500);
+  }
+  throw new Error(`等待系统界面文本超时：${text}`);
+}
+
 /** 通过设置页「导出备份」触发系统保存界面并读取保存后的 JSON。 */
 async function exportBackupViaSaf(serial, evaluate) {
   const clicked = await clickSelector(evaluate, SMOKE_SELECTORS.backupExport);
@@ -660,19 +682,47 @@ async function exportBackupViaSaf(serial, evaluate) {
   return { filename, json, parsed, devicePath };
 }
 
-/** 通过隐藏的恢复文件输入框注入备份 JSON（等价于用户选择文件）。 */
-async function injectBackupJson(evaluate, backupJson) {
-  const result = await evaluate(`(() => {
-    const input = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.restoreInput)});
-    if (!input) return { ok: false, reason: '未找到备份恢复文件输入框' };
-    const dataTransfer = new DataTransfer();
-    dataTransfer.items.add(new File([${JSON.stringify(backupJson)}], 'backup.json', { type: 'application/json' }));
-    input.files = dataTransfer.files;
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    return { ok: true, size: input.files?.[0]?.size ?? 0 };
-  })()`);
-  if (!result?.ok) throw new Error(result?.reason ?? '注入备份文件失败');
-  return result;
+/** 将备份推入模拟器的 Download 目录，返回可供原生文件选择器读取的路径。 */
+function stageBackupJson(serial, backupJson) {
+  const remoteName = `tripatlas-smoke-restore-${Date.now()}.json`;
+  const localPath = join(tmpdir(), remoteName);
+  const remotePath = `/sdcard/Download/${remoteName}`;
+  writeFileSync(localPath, backupJson, 'utf8');
+  try {
+    adb(serial, ['push', localPath, remotePath]);
+    return { remoteName, remotePath, size: Buffer.byteLength(backupJson, 'utf8') };
+  } finally {
+    rmSync(localPath, { force: true });
+  }
+}
+
+function removeStagedBackup(serial, remotePath) {
+  try {
+    adb(serial, ['shell', 'rm', '-f', remotePath]);
+  } catch {
+    // 文件可能已由系统文件选择器移动或清理，继续执行验证。
+  }
+}
+
+/** 通过原生 ACTION_OPEN_DOCUMENT 选择已经推入 Download 的备份。 */
+async function selectStagedBackup(serial, evaluate, staged) {
+  const clicked = await clickSelector(evaluate, SMOKE_SELECTORS.backupRestore);
+  if (!clicked) throw new Error('未找到选择备份恢复按钮');
+  const fileNode = await waitForAndroidText(serial, staged.remoteName);
+  adb(serial, ['shell', 'input', 'tap', String(fileNode.x), String(fileNode.y)]);
+  await waitForSelector(evaluate, SMOKE_SELECTORS.restoreDialog, 20000);
+}
+
+/** 将备份推入模拟器的 Download 目录，再通过原生 ACTION_OPEN_DOCUMENT 选择它。 */
+async function injectBackupJson(serial, evaluate, backupJson) {
+  const staged = stageBackupJson(serial, backupJson);
+  try {
+    await selectStagedBackup(serial, evaluate, staged);
+    return { ok: true, size: staged.size, filename: staged.remoteName };
+  } finally {
+    // 出现预检对话框表示 ContentResolver 已经完成读取，此时才清理远端文件。
+    removeStagedBackup(serial, staged.remotePath);
+  }
 }
 
 async function runLowStorageFault(serial, port, check, planTitle) {
@@ -689,25 +739,50 @@ async function runLowStorageFault(serial, port, check, planTitle) {
     const exported = await exportBackupViaSaf(serial, app.cdp.evaluate);
     check('低存储前通过系统界面导出备份', exported.parsed.tables?.plans?.length > 0, exported.filename);
     const bulkBackup = buildBulkPlanBackup(exported.parsed, 5000);
-    check('准备低存储恢复数据', bulkBackup.length > 1_000_000, `${bulkBackup.length} 字节`);
+    check('准备低存储恢复数据', bulkBackup.length > 2_000_000, `${bulkBackup.length} 字节`);
 
-    const availableKb = parseDfAvailableKb(adb(serial, ['shell', 'df', '-k', '/data']));
-    check('读取 /data 可用空间', availableKb > 0, `${availableKb} KB`);
-    // 保留约 1MB 空间：足以容纳日志与界面刷新，但不足以完成 5000 条计划的恢复事务。
-    const fillKb = Math.max(0, availableKb - 1024);
-    const fillBlocks = Math.floor(fillKb / 1024);
-    if (fillBlocks > 0) {
-      try {
-        adb(serial, ['shell', `run-as ${PACKAGE_NAME} dd if=/dev/zero of=${fillRel} bs=1048576 count=${fillBlocks}`]);
-      } catch {
-        // 写满文件系统时 dd 以非零状态退出，属于预期
+    // 先推入恢复文件再填充同一文件系统，否则填充后的剩余空间会被文件传输消耗。
+    const staged = stageBackupJson(serial, bulkBackup);
+    try {
+      const availableKb = parseDfAvailableKb(adb(serial, ['shell', 'df', '-k', '/data']));
+      check('读取 /data 可用空间', availableKb > 0, `${availableKb} KB`);
+      // 只保留 8MB 文件系统余量，足以完成文件读取与 JSON 预检，但不足以完成恢复事务。
+      const fillKb = Math.max(0, availableKb - 8 * 1024);
+      if (fillKb > 0) {
+        try {
+          adb(serial, ['shell', `run-as ${PACKAGE_NAME} dd if=/dev/zero of=${fillRel} bs=1024 count=${fillKb}`]);
+        } catch {
+          // 写满文件系统时 dd 以非零状态退出，属于预期
+        }
+        adb(serial, ['shell', 'sync']);
       }
-      adb(serial, ['shell', 'sync']);
-    }
-    const remainingKb = parseDfAvailableKb(adb(serial, ['shell', 'df', '-k', '/data']));
-    check('写入大文件占满 /data 可用空间', remainingKb <= 4096, `剩余 ${remainingKb} KB`);
+      const remainingKb = parseDfAvailableKb(adb(serial, ['shell', 'df', '-k', '/data']));
+      check('写入大文件占满 /data 可用空间', remainingKb <= 10 * 1024, `剩余 ${remainingKb} KB`);
 
-    await injectBackupJson(app.cdp.evaluate, bulkBackup);
+      await selectStagedBackup(serial, app.cdp.evaluate, staged);
+      removeStagedBackup(serial, staged.remotePath);
+      check('低存储恢复预检对话框已打开', await clickSelector(app.cdp.evaluate, SMOKE_SELECTORS.restoreConfirm));
+
+      // 预检已经完成，继续把同一填充文件扩展到只剩 256KB；恢复事务现在才开始，
+      // 不会影响原生文件选择器读取 JSON，但会让 SQLite 批量写入稳定遇到空间不足。
+      const beforeRestoreKb = parseDfAvailableKb(adb(serial, ['shell', 'df', '-k', '/data']));
+      const extraKb = Math.max(0, beforeRestoreKb - 256);
+      if (extraKb > 0) {
+        try {
+          adb(serial, [
+            'shell',
+            `run-as ${PACKAGE_NAME} dd if=/dev/zero of=${fillRel} bs=1024 count=${extraKb} seek=${fillKb}`,
+          ]);
+        } catch {
+          // 写满文件系统时 dd 以非零状态退出，属于预期
+        }
+        adb(serial, ['shell', 'sync']);
+      }
+      const restoreRemainingKb = parseDfAvailableKb(adb(serial, ['shell', 'df', '-k', '/data']));
+      check('恢复确认前继续压缩 /data 可用空间', restoreRemainingKb <= 512, `剩余 ${restoreRemainingKb} KB`);
+    } finally {
+      removeStagedBackup(serial, staged.remotePath);
+    }
     const alertText = await waitForSelectorMatch(
       app.cdp.evaluate,
       SMOKE_SELECTORS.backupError,
@@ -763,8 +838,9 @@ async function runFaultChecks(options, check, existingTitle) {
     await waitForSelector(app.cdp.evaluate, SMOKE_SELECTORS.settingsPage);
     await waitForText(app.cdp.evaluate, '备份与恢复');
     const badBackup = buildDuplicatePlanBackup(planTitle);
-    const injected = await injectBackupJson(app.cdp.evaluate, badBackup);
+    const injected = await injectBackupJson(serial, app.cdp.evaluate, badBackup);
     check('注入含重复主键的备份 JSON', injected.ok && injected.size > 0, `${injected.size} 字节`);
+    check('重复主键恢复确认已提交', await clickSelector(app.cdp.evaluate, SMOKE_SELECTORS.restoreConfirm));
     const alertText = await waitForSelectorMatch(
       app.cdp.evaluate,
       SMOKE_SELECTORS.backupError,
@@ -942,7 +1018,7 @@ export async function runDeviceSmoke(options) {
     check('切到交给外部 AI 模式', await clickSelector(cdp.evaluate, SMOKE_SELECTORS.generateModeTemplate));
     await waitForSelector(cdp.evaluate, SMOKE_SELECTORS.copyPrompt);
     const promptLength = await (async () => {
-      const deadline = Date.now() + 15000;
+      const deadline = Date.now() + 30000;
       let length = 0;
       while (Date.now() < deadline) {
         length = Number(
@@ -993,8 +1069,9 @@ export async function runDeviceSmoke(options) {
         exported.filename.endsWith('.json') && exported.parsed.format === 'tripatlas-local-backup' && exportedPlans > 0,
         `${exported.filename} · ${exportedPlans} 个计划`,
       );
-      const injected = await injectBackupJson(cdp.evaluate, exported.json);
+      const injected = await injectBackupJson(serial, cdp.evaluate, exported.json);
       check('注入导出的备份文件进行恢复', injected.ok && injected.size > 0, `${injected.size} 字节`);
+      check('提交备份恢复确认', await clickSelector(cdp.evaluate, SMOKE_SELECTORS.restoreConfirm));
       await sleep(1200);
       cdp.close();
       const afterReload = await reconnectAfterReload(serial, port, pid);
