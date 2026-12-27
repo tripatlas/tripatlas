@@ -469,7 +469,7 @@ function startInstance(root, options) {
 
   /**
    * 写入最新行程数据并只重画数据相关区块（不替换外壳 / #map、不重绑监听）。
-   * 宿主在数据更新时优先走这里，避免每次编辑都整页重挂与地图重建。
+   * 宿主在数据更新时优先走这里，避免每次改动都整页重挂与地图重建。
    */
   function setData(next) {
     var nextData = next && next.trip ? next.trip : next;
