@@ -5,6 +5,7 @@
  * 超级管理员**不出现在任何旅行的成员列表**（平台级角色与计划级角色分表正交 的硬约束）。
  */
 import type { Database, Row } from '../../db/driver/types.js';
+import { chunkUnique } from '../../lib/batch.js';
 
 /** 成员行。 */
 export interface MemberRow extends Row {
@@ -88,6 +89,22 @@ export class MemberRepository {
       [planId],
     );
     return Number(rows[0]?.total ?? 0);
+  }
+
+  /** 批量统计计划的有效成员数（按批聚合，供计划列表摘要使用）。 */
+  async countActiveByPlans(planIds: readonly string[]): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    for (const batch of chunkUnique(planIds)) {
+      const placeholders = batch.map(() => '?').join(', ');
+      const { rows } = await this.db.query<{ plan_id: string; total: number }>(
+        `SELECT plan_id, COUNT(*) AS total FROM plan_members
+          WHERE status = 'active' AND plan_id IN (${placeholders})
+          GROUP BY plan_id`,
+        batch,
+      );
+      for (const row of rows) counts.set(row.plan_id, Number(row.total ?? 0));
+    }
+    return counts;
   }
 
   /**

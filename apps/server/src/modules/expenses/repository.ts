@@ -5,6 +5,7 @@
  * 【时间口径】一律 ISO 8601 UTC 文本（`occurred_on` 为 YYYY-MM-DD）。
  */
 import type { Database, Row } from '../../db/driver/types.js';
+import { chunkValues } from '../../lib/batch.js';
 import { nowIso } from '../../lib/ids.js';
 
 /** 账单行。 */
@@ -59,18 +60,15 @@ export class ExpenseRepository {
   /**
    * participant 视野的 SQL 谓词：「本人付款 或 本人参与」。
    *
-   * 这是 participant 角色裁剪的**唯一实现** —— 列表（`listByPlan`）与 
-   * 摘要合计（`totalCents`）都复用它，避免两处 `LIKE "%id%"` 写法漂移
-   * （AGENTS §8「同一能力只允许一处实现」）。
+   * 这是 participant 角色裁剪的唯一实现：列表、单计划合计与批量合计都复用它，
+   * 避免多处 `LIKE "%id%"` 写法漂移（AGENTS §8「同一能力只允许一处实现」）。
    *
-   * @param memberId 当前成员 id。
-   * @returns 可直接并入 WHERE 的子句与参数。
+   * @param memberExpr 当前成员 id 的 SQL 表达式（一个占位符 `?` 或列引用）。
+   * @returns 可直接并入 WHERE 的条件；`?` 表达式会出现两次，调用方需传两次成员 id。
    */
-  private participantScope(memberId: string): { clause: string; params: string[] } {
-    return {
-      clause: '(payer_id = ? OR participants_json LIKE ?)',
-      params: [memberId, `%"${memberId}"%`],
-    };
+  private participantScope(memberExpr: string): string {
+    const member = `CAST(${memberExpr} AS TEXT)`;
+    return `(payer_id = ${member} OR participants_json LIKE '%"' || ${member} || '"%')`;
   }
 
   /** 列出计划账单（可按付款人/参与人过滤）。 */
@@ -104,15 +102,14 @@ export class ExpenseRepository {
       params.push(filters.method);
     }
     if (filters.member) {
-      where.push('(payer_id = ? OR participants_json LIKE ?)');
-      params.push(filters.member, `%"${filters.member}"%`);
+      where.push(this.participantScope('?'));
+      params.push(filters.member, filters.member);
     }
 
     // 【角色裁剪】participant 只看「自己付款 或 自己参与」的账单（服务端接口清单）。
     if (restrictTo?.payerId) {
-      const scope = this.participantScope(restrictTo.payerId);
-      where.push(scope.clause);
-      params.push(...scope.params);
+      where.push(this.participantScope('?'));
+      params.push(restrictTo.payerId, restrictTo.payerId);
     }
 
     const page = Math.max(1, filters.page ?? 1);
@@ -335,15 +332,47 @@ export class ExpenseRepository {
     const where: string[] = ['plan_id = ?', 'deleted_at IS NULL', 'sync_conflict = 0'];
     const params: (string | number | null)[] = [planId];
     if (restrictToMemberId !== null) {
-      const scope = this.participantScope(restrictToMemberId);
-      where.push(scope.clause);
-      params.push(...scope.params);
+      where.push(this.participantScope('?'));
+      params.push(restrictToMemberId, restrictToMemberId);
     }
     const { rows } = await this.db.query<{ total: number | null }>(
       `SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE ${where.join(' AND ')}`,
       params,
     );
     return Number(rows[0]?.total ?? 0);
+  }
+
+  /**
+   * 批量读取计划列表的费用合计；participant 计划只累计「本人付款或本人参与」的账单。
+   *
+   * 每项按 planId 去重（保留首次出现），按批构造作用域表后一次聚合。
+   */
+  async totalCentsByPlanScopes(
+    scopes: readonly { planId: string; restrictToMemberId: string | null }[],
+  ): Promise<Map<string, number>> {
+    const uniqueScopes = new Map<string, { planId: string; restrictToMemberId: string | null }>();
+    for (const scope of scopes) {
+      if (!uniqueScopes.has(scope.planId)) uniqueScopes.set(scope.planId, scope);
+    }
+    const totals = new Map<string, number>();
+    for (const batch of chunkValues([...uniqueScopes.values()])) {
+      const scopeRows = batch
+        .map(() => 'SELECT CAST(? AS TEXT) AS plan_id, CAST(? AS TEXT) AS member_id')
+        .join(' UNION ALL ');
+      const params = batch.flatMap((scope) => [scope.planId, scope.restrictToMemberId]);
+      const { rows } = await this.db.query<{ plan_id: string; total: number | null }>(
+        `SELECT e.plan_id AS plan_id,
+                COALESCE(SUM(CASE WHEN s.member_id IS NULL OR ${this.participantScope('s.member_id')}
+                                  THEN e.amount ELSE 0 END), 0) AS total
+           FROM expenses e
+           JOIN (${scopeRows}) s ON s.plan_id = e.plan_id
+          WHERE e.deleted_at IS NULL AND e.sync_conflict = 0
+          GROUP BY e.plan_id`,
+        params,
+      );
+      for (const row of rows) totals.set(row.plan_id, Number(row.total ?? 0));
+    }
+    return totals;
   }
 
   /** 判断计划是否存在账单。 */

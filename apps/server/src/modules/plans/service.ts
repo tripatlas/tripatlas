@@ -177,34 +177,35 @@ export async function listPlans(
   sort: PlanSortField = 'created_at',
 ): Promise<PlanSummaryView[]> {
   const rows = await deps.plans.listForUser(userId, sort);
+  if (rows.length === 0) return [];
+
+  const planIds = rows.map((row) => row.id);
+  // 计划行之后固定批量读取成员、行程与费用摘要；超出单批上限由仓储分批，不再逐计划查询。
+  const memberCounts = await deps.members.countActiveByPlans(planIds);
+  const itinerarySummaries = await deps.itinerary.summariesByPlans(planIds);
+  // participant 只看「自己付款或自己参与」的合计（不得泄漏团队总额）；
+  // owner / admin 收团队总额；找不到成员记录时按 0 处理（不把未授权数据当成可见）。
+  const expenseTotals = await deps.expenses.totalCentsByPlanScopes(
+    rows.map((row) => ({
+      planId: row.id,
+      restrictToMemberId: row.my_role === 'participant' ? row.my_member_id : null,
+    })),
+  );
+
   const summaries: PlanSummaryView[] = [];
   for (const row of rows) {
-    const member = await deps.members.findByPlanAndUser(row.id, userId);
-    const role: PlanRole = member?.role ?? 'participant';
-
-    // 当前生效版本的预算估算：只在 active_version_id 存在时取一次该版本。
-    const activeVersion = row.active_version_id
-      ? await deps.itinerary.findByPlanAndId(row.id, row.active_version_id)
-      : undefined;
-
-    // participant 只看「自己付款或自己参与」的合计（不得泄漏团队总额）；
-    // owner / admin 收团队总额；找不到成员记录时按 0 处理（不把未授权数据当成可见）。
-    let expenseTotal: number;
-    if (role === 'participant') {
-      expenseTotal = member ? await deps.expenses.totalCents(row.id, member.member_id) : 0;
-    } else {
-      expenseTotal = await deps.expenses.totalCents(row.id, null);
-    }
-
+    const itinerary = itinerarySummaries.get(row.id);
+    const activeVersionDataJson = itinerary?.activeVersionDataJson ?? null;
     const metrics = summarizePlanMetrics({
-      memberCount: await deps.members.countActive(row.id),
-      itineraryVersionCount: await deps.itinerary.countByPlan(row.id),
-      latestVersionNo: await deps.itinerary.currentVersionNo(row.id),
-      activeVersionData: activeVersion
-        ? compileStoredTripText(activeVersion.data_json, row).data
-        : undefined,
+      memberCount: memberCounts.get(row.id) ?? 0,
+      itineraryVersionCount: itinerary?.versionCount ?? 0,
+      latestVersionNo: itinerary?.latestVersionNo ?? 0,
+      activeVersionData:
+        activeVersionDataJson !== null
+          ? compileStoredTripText(activeVersionDataJson, row).data
+          : undefined,
       travelers: row.headcount ?? 1,
-      expenseTotalCents: expenseTotal,
+      expenseTotalCents: expenseTotals.get(row.id) ?? 0,
     });
 
     summaries.push({
@@ -223,7 +224,7 @@ export async function listPlans(
       revision: row.revision,
       created_at: row.created_at,
       updated_at: row.updated_at,
-      my_role: role,
+      my_role: row.my_role,
       budget_low_cents: row.budget_low_cents,
       budget_high_cents: row.budget_high_cents,
       latest_version_no: metrics.latest_version_no,

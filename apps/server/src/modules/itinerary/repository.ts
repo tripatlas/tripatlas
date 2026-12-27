@@ -6,6 +6,7 @@
  * 【墓碑】删除版本写 `deleted_at`，不物理删除，冻结分享仍可按 id 读取历史版本。
  */
 import type { Database, Row } from '../../db/driver/types.js';
+import { chunkUnique } from '../../lib/batch.js';
 import { nowIso } from '../../lib/ids.js';
 
 /** 行程版本行。 */
@@ -50,6 +51,13 @@ const VERSION_SELECT = `
          CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active
     FROM itinerary_versions v
     LEFT JOIN plans p ON p.id = v.plan_id`;
+
+/** 计划列表的行程摘要（由批量查询读取）。 */
+export interface PlanItinerarySummary {
+  versionCount: number;
+  latestVersionNo: number;
+  activeVersionDataJson: string | null;
+}
 
 /** 行程仓储。 */
 export class ItineraryRepository {
@@ -163,6 +171,46 @@ export class ItineraryRepository {
       [planId],
     );
     return Number(rows[0]?.max_no ?? 0);
+  }
+
+  /**
+   * 批量读取计划的版本摘要与当前生效版本数据。
+   *
+   * 版本条数、最新编号与生效数据分别保持 `countByPlan`、`currentVersionNo` 和
+   * `findByPlanAndId` 的既有口径（生效数据只排除墓碑，不按 kind/archive_kind 筛选）。
+   */
+  async summariesByPlans(planIds: readonly string[]): Promise<Map<string, PlanItinerarySummary>> {
+    const summaries = new Map<string, PlanItinerarySummary>();
+    for (const batch of chunkUnique(planIds)) {
+      const placeholders = batch.map(() => '?').join(', ');
+      const { rows } = await this.db.query<{
+        plan_id: string;
+        version_count: number;
+        latest_version_no: number | null;
+        active_version_data_json: string | null;
+      }>(
+        `SELECT v.plan_id AS plan_id,
+                SUM(CASE WHEN v.deleted_at IS NULL AND v.kind = 'version' AND v.archive_kind IS NULL
+                         THEN 1 ELSE 0 END) AS version_count,
+                MAX(CASE WHEN v.kind = 'version' AND v.archive_kind IS NULL
+                         THEN v.version_no END) AS latest_version_no,
+                MAX(CASE WHEN p.active_version_id = v.id AND v.deleted_at IS NULL
+                         THEN v.data_json END) AS active_version_data_json
+           FROM itinerary_versions v
+           JOIN plans p ON p.id = v.plan_id
+          WHERE v.plan_id IN (${placeholders})
+          GROUP BY v.plan_id`,
+        batch,
+      );
+      for (const row of rows) {
+        summaries.set(row.plan_id, {
+          versionCount: Number(row.version_count ?? 0),
+          latestVersionNo: Number(row.latest_version_no ?? 0),
+          activeVersionDataJson: row.active_version_data_json ?? null,
+        });
+      }
+    }
+    return summaries;
   }
 
   /** 下一个版本号。 */

@@ -6,6 +6,7 @@
 import { derivePlanSearchText } from '@tripatlas/sync';
 
 import type { Database, Row } from '../../db/driver/types.js';
+import type { PlanRole } from '../../lib/capabilities.js';
 import { nowIso } from '../../lib/ids.js';
 
 function parseStringArray(text: string | null | undefined): string[] {
@@ -53,6 +54,12 @@ export interface PlanRow extends Row {
   origin_coords_json: string | null;
 }
 
+/** 计划列表行：附带当前用户在该计划内的成员 id 与角色。 */
+export interface PlanListRow extends PlanRow {
+  my_member_id: string;
+  my_role: PlanRole;
+}
+
 /** 计划列表排序白名单（的 `sort` 参数）。 */
 export const PLAN_SORT_WHITELIST = ['created_at', 'start_date'] as const;
 
@@ -69,12 +76,12 @@ export class PlanRepository {
     return rows[0];
   }
 
-  /** 列出用户参与的计划（未删除），按排序白名单排序。 */
-  async listForUser(userId: string, sort: PlanSortField = 'created_at'): Promise<PlanRow[]> {
+  /** 列出用户参与的计划（未删除），按排序白名单排序，并附带当前成员身份。 */
+  async listForUser(userId: string, sort: PlanSortField = 'created_at'): Promise<PlanListRow[]> {
     // 排序字段来自白名单常量，不接受任意字段排序（平台级查询接口的通用要求 排序字段走白名单）。
     const orderBy = sort === 'start_date' ? 'p.start_date IS NULL, p.start_date ASC, p.id ASC' : 'p.created_at DESC, p.id ASC';
-    const { rows } = await this.db.query<PlanRow>(
-      `SELECT p.*
+    const { rows } = await this.db.query<PlanListRow>(
+      `SELECT p.*, m.member_id AS my_member_id, m.role AS my_role
          FROM plans p
          JOIN plan_members m ON m.plan_id = p.id AND m.status = 'active'
          JOIN plan_member_accounts a ON a.plan_id = m.plan_id AND a.member_id = m.member_id AND a.user_id = ?
