@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { validateWorkspaceBackupTables } from '@tripatlas/core';
 
 import {
   buildBulkPlanBackup,
@@ -17,6 +18,20 @@ import {
 } from '../scripts/device-smoke.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
+
+const REQUIRED_TABLES = [
+  'meta',
+  'plans',
+  'plan_members',
+  'plan_member_accounts',
+  'itinerary_versions',
+  'expenses',
+  'drafts',
+  'templates',
+  'ai_configs',
+  'ai_jobs',
+  'attachments',
+];
 
 describe('设备冒烟脚本参数', () => {
   it('默认参数指向 debug APK 与 9222 端口', () => {
@@ -82,32 +97,51 @@ describe('设备冒烟故障注入辅助', () => {
     expect(isEmulatorDevice('R5CT123', { 'ro.product.model': 'SM-S918B', 'ro.hardware': 'qcom' })).toBe(false);
   });
 
-  it('重复主键备份 JSON 通过基础字段结构并含两条相同 ID 的计划', () => {
+  it('重复主键备份 JSON 使用当前格式、含全部必需表与两条相同 ID 的计划', () => {
     const parsed = JSON.parse(buildDuplicatePlanBackup('测试计划'));
     expect(parsed.format).toBe('tripatlas-local-backup');
-    expect(parsed.formatVersion).toBe(1);
+    expect(parsed.formatVersion).toBe(2);
+    expect(Object.keys(parsed.tables)).toEqual(REQUIRED_TABLES);
     expect(parsed.tables.plans).toHaveLength(2);
     expect(parsed.tables.plans[0].id).toBe(parsed.tables.plans[1].id);
     expect(parsed.files).toEqual({});
+    expect(() => validateWorkspaceBackupTables(parsed.tables)).not.toThrow();
   });
 
-  it('低存储批量备份以真实导出备份为模板并生成唯一 ID 的大量计划', () => {
+  it('低存储批量备份以真实导出备份为模板并保留完整表结构，生成唯一 ID 的大量计划', () => {
     const template = { id: 'p1', title: '模板计划', owner_user_id: 'u1', created_at: 't', updated_at: 't' };
+    const meta = [{ key: 'workspace', value: '{"id":"local"}' }];
     const base = {
       format: 'tripatlas-local-backup',
       formatVersion: 2,
       exportedAt: 't',
       workspace: { id: 'local', name: '我的旅行空间', createdAt: 't', mode: 'local' },
-      tables: { meta: [], plans: [template] },
+      tables: {
+        meta,
+        plans: [template],
+        plan_members: [],
+        plan_member_accounts: [],
+        itinerary_versions: [],
+        expenses: [],
+        drafts: [],
+        templates: [],
+        ai_configs: [],
+        ai_jobs: [],
+        attachments: [],
+      },
       files: {},
       missingFiles: [],
     };
     const parsed = JSON.parse(buildBulkPlanBackup(base, 3));
     expect(parsed.formatVersion).toBe(2);
+    expect(Object.keys(parsed.tables)).toEqual(REQUIRED_TABLES);
+    expect(parsed.tables.meta).toEqual(meta);
     expect(parsed.tables.plans).toHaveLength(3);
     expect(new Set(parsed.tables.plans.map((plan: { id: string }) => plan.id)).size).toBe(3);
     expect(parsed.tables.plans[0].title).toBe('低存储恢复计划 1');
     expect(parsed.files).toEqual({});
+    expect(parsed.missingFiles).toEqual([]);
+    expect(() => validateWorkspaceBackupTables(parsed.tables)).not.toThrow();
     expect(() => buildBulkPlanBackup({ tables: { plans: [] } })).toThrow('计划模板行');
   });
 

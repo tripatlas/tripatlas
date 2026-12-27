@@ -63,13 +63,14 @@ async function setup(transport?: AiTransport) {
     async send() { return { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: 'ok' } }] }) }; },
   };
   const files = createMemoryAttachmentFileStore();
+  const backup = createSqliteBackupPort(driver, clock.nowIso, files);
   const app = createWorkspaceApp({
     store,
     clock,
     ids,
     secrets,
     transport: aiTransport,
-    backup: createSqliteBackupPort(driver, clock.nowIso, files),
+    backup,
     files,
   });
   const probeStore: ProbeStore = {
@@ -78,7 +79,7 @@ async function setup(transport?: AiTransport) {
     async count() { return 301; },
   };
   const probe = createProbeService({ store: probeStore, clock, ids });
-  return { dir, driver, store, app, secrets, probe, files, capabilities: createCapabilityProfile('local') };
+  return { dir, driver, store, app, secrets, probe, files, backup, capabilities: createCapabilityProfile('local') };
 }
 
 describe('local workspace app', () => {
@@ -250,6 +251,104 @@ describe('local workspace app', () => {
     expect(restored.restored).toBe(true);
     expect(restored.plans).toBe(1);
     expect(await app.plans.list()).toHaveLength(1);
+  });
+
+  it('本地恢复在写入前拒绝缺少必需表的 v2 备份并保留现有数据与附件', async () => {
+    const { app, backup, driver, files } = await setup();
+    const plan = await app.plans.create({
+      title: '保留计划', origin: '上海', destinations: ['杭州'], travelers: 1, preferences: {},
+    });
+    const version = await app.itinerary.saveVersion(plan.id, {
+      trip: minimalTrip('保留计划', { days: 1, origin: '上海', destination: '杭州' }),
+    });
+    const original = new TextEncoder().encode('keep-attachment');
+    const attachment = await app.attachments.add({
+      planId: plan.id, fileName: 'keep.png', mimeType: 'image/png', bytes: original,
+    });
+    const exported = JSON.parse((await app.data.exportBackup()).json) as {
+      tables: Record<string, unknown[]>;
+    };
+
+    const allMissing = structuredClone(exported);
+    allMissing.tables = {};
+    await expect(backup.importSnapshot(allMissing)).rejects.toThrow('备份文件缺少必需数据表：meta');
+
+    const requiredTables = [
+      'meta',
+      'plans',
+      'plan_members',
+      'plan_member_accounts',
+      'itinerary_versions',
+      'expenses',
+      'drafts',
+      'templates',
+      'ai_configs',
+      'ai_jobs',
+      'attachments',
+    ] as const;
+    for (const table of requiredTables) {
+      const missing = structuredClone(exported);
+      delete missing.tables[table];
+      await expect(backup.importSnapshot(missing), table).rejects.toThrow(
+        `备份文件缺少必需数据表：${table}`,
+      );
+    }
+
+    expect((await app.plans.list()).map((item) => item.id)).toEqual([plan.id]);
+    expect(await driver.query('SELECT id FROM itinerary_versions WHERE id = ?', [version.id])).toHaveLength(1);
+    expect(await files.listIds()).toEqual([attachment.id]);
+    expect((await app.attachments.read(attachment.id)).bytes).toEqual(original);
+  });
+
+  it('本地恢复接受包含全部必需表的空工作区 v2 备份', async () => {
+    const { app, driver, files } = await setup();
+    const plan = await app.plans.create({
+      title: '待清空计划', origin: '上海', destinations: ['杭州'], travelers: 1, preferences: {},
+    });
+    const original = new TextEncoder().encode('clear-attachment');
+    const attachment = await app.attachments.add({
+      planId: plan.id, fileName: 'clear.png', mimeType: 'image/png', bytes: original,
+    });
+    const emptyBackup = {
+      format: 'tripatlas-local-backup',
+      formatVersion: 2,
+      exportedAt: '2026-01-01T00:00:00.000Z',
+      workspace: {
+        id: 'ws_empty',
+        name: '空工作区',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        mode: 'local' as const,
+      },
+      tables: {
+        meta: [],
+        plans: [],
+        plan_members: [],
+        plan_member_accounts: [],
+        itinerary_versions: [],
+        expenses: [],
+        drafts: [],
+        templates: [],
+        ai_configs: [],
+        ai_jobs: [],
+        attachments: [],
+      },
+      files: {},
+      missingFiles: [],
+    };
+
+    const restored = await app.data.restoreBackup(JSON.stringify(emptyBackup));
+    expect(restored).toEqual({
+      restored: true,
+      plans: 0,
+      expenses: 0,
+      versions: 0,
+      attachments: 0,
+      missingAttachments: 0,
+    });
+    expect(await app.plans.list(true)).toHaveLength(0);
+    expect(await files.listIds()).toEqual([]);
+    expect(await driver.query('SELECT id FROM itinerary_versions')).toHaveLength(0);
+    await expect(app.attachments.read(attachment.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('备份导出与恢复将 deleted_at 空串统一归一为 NULL', async () => {

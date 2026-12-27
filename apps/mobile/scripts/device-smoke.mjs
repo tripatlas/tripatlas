@@ -75,7 +75,7 @@ export function isEmulatorDevice(serial, props = {}) {
   return /sdk_gphone|emulator/i.test(`${props['ro.product.model'] ?? ''} ${props['ro.hardware'] ?? ''}`);
 }
 
-/** 构造一份能通过字段白名单校验、但插入时触发重复主键失败的备份 JSON。 */
+/** 构造一份能通过备份表结构校验、但插入时触发重复主键失败的 v2 备份 JSON。 */
 export function buildDuplicatePlanBackup(planTitle = '设备冒烟计划') {
   const now = new Date().toISOString();
   const plan = {
@@ -87,10 +87,22 @@ export function buildDuplicatePlanBackup(planTitle = '设备冒烟计划') {
   };
   return JSON.stringify({
     format: 'tripatlas-local-backup',
-    formatVersion: 1,
+    formatVersion: 2,
     exportedAt: now,
     workspace: { id: 'local', name: '我的旅行空间', createdAt: now, mode: 'local' },
-    tables: { plans: [plan, { ...plan, title: `${planTitle}（重复主键）` }] },
+    tables: {
+      meta: [],
+      plans: [plan, { ...plan, title: `${planTitle}（重复主键）` }],
+      plan_members: [],
+      plan_member_accounts: [],
+      itinerary_versions: [],
+      expenses: [],
+      drafts: [],
+      templates: [],
+      ai_configs: [],
+      ai_jobs: [],
+      attachments: [],
+    },
     files: {},
   });
 }
@@ -110,9 +122,9 @@ export function buildBulkPlanBackup(baseBackup, count = 5000) {
     formatVersion: base.formatVersion,
     exportedAt: base.exportedAt,
     workspace: base.workspace,
-    tables: { meta: base.tables.meta ?? [], plans },
-    files: {},
-    missingFiles: [],
+    tables: { ...base.tables, plans },
+    files: base.files ?? {},
+    missingFiles: base.missingFiles ?? [],
   });
 }
 

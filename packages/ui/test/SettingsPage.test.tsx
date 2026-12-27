@@ -15,6 +15,23 @@ import {
 import { createStubServices } from './support/serviceStubs.js';
 import { BOUND_BASIC, LOCAL_UNBOUND } from './support/capabilityProfiles.js';
 
+function completeTables(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    meta: [],
+    plans: [],
+    plan_members: [],
+    plan_member_accounts: [],
+    itinerary_versions: [],
+    expenses: [],
+    drafts: [],
+    templates: [],
+    ai_configs: [],
+    ai_jobs: [],
+    attachments: [],
+    ...overrides,
+  };
+}
+
 function renderSettings(services: OnlineServices, capabilities = LOCAL_UNBOUND) {
   return render(
     <CapabilityProvider capabilities={capabilities}>
@@ -250,13 +267,12 @@ describe('共享设置页（本地模式）', () => {
       formatVersion: 2,
       exportedAt: '2026-01-02T03:04:05.000Z',
       workspace: { id: 'ws_1', name: '导入空间', createdAt: '2026-01-01T00:00:00.000Z', mode: 'local' },
-      tables: {
-        meta: [],
+      tables: completeTables({
         plans: [{ id: 'p1' }],
         expenses: [{ id: 'e1' }, { id: 'e2' }],
         itinerary_versions: [{ id: 'v1' }],
         attachments: [{ id: 'a1' }],
-      },
+      }),
       files: { a1: 'QQ==' },
       missingFiles: [],
     };
@@ -318,12 +334,41 @@ describe('共享设置页（本地模式）', () => {
     }
   });
 
+  it('缺少必需数据表的备份预检失败时不弹确认框也不调用恢复', async () => {
+    const { services } = makeServices();
+    const tables = completeTables();
+    delete tables['attachments'];
+    const json = JSON.stringify({
+      format: 'tripatlas-local-backup',
+      formatVersion: 2,
+      tables,
+    });
+    const previousHost = getHostPort();
+    setHostPort({
+      ...previousHost,
+      pickFiles: vi.fn(async () => [
+        { name: 'missing-table.json', text: async () => json } as unknown as File,
+      ]),
+    });
+    try {
+      renderSettings(services);
+      fireEvent.click(await screen.findByTestId('backup-restore'));
+      expect((await screen.findByTestId('backup-error')).textContent).toContain(
+        '缺少必需数据表：attachments',
+      );
+      expect(screen.queryByTestId('restore-backup-dialog')).toBeNull();
+      expect(services.data!.restoreBackup).not.toHaveBeenCalled();
+    } finally {
+      setHostPort(previousHost);
+    }
+  });
+
   it('恢复执行失败时关闭确认框并展示原因', async () => {
     const { services } = makeServices();
     const json = JSON.stringify({
       format: 'tripatlas-local-backup',
       formatVersion: 2,
-      tables: { plans: [] },
+      tables: completeTables(),
     });
     services.data = {
       ...services.data!,

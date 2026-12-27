@@ -1,24 +1,11 @@
+import { validateWorkspaceBackupTables } from '@tripatlas/core';
+
 /**
  * 本地备份恢复预检（纯函数，不触碰任何现有数据）。
  * ---------------------------------------------------------------
  * 在用户确认恢复前检查备份 JSON 的格式、版本、数据表结构并汇总记录数，
  * 避免选择错误文件后直接触发替换；真正的写入与回滚仍由本地数据层完成。
  */
-
-/** 备份/恢复涉及的业务表白名单（与本地数据层一致，不含同步元数据）。 */
-export const BACKUP_TABLE_NAMES = [
-  'meta',
-  'plans',
-  'plan_members',
-  'plan_member_accounts',
-  'itinerary_versions',
-  'expenses',
-  'drafts',
-  'templates',
-  'ai_configs',
-  'ai_jobs',
-  'attachments',
-] as const;
 
 export interface BackupPreflightSummary {
   exportedAt: string | null;
@@ -37,11 +24,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function tableLength(tables: Record<string, unknown>, name: string): number {
-  const rows = tables[name];
-  return Array.isArray(rows) ? rows.length : 0;
-}
-
 /** 预检备份 JSON：不合法时抛出可直接展示给用户的错误，合法时返回记录数摘要。 */
 export function preflightBackupJson(json: string): BackupPreflightSummary {
   let parsed: unknown;
@@ -57,17 +39,9 @@ export function preflightBackupJson(json: string): BackupPreflightSummary {
   if (parsed['formatVersion'] !== 2) {
     throw new Error(`不支持的备份版本：${String(parsed['formatVersion'])}`);
   }
-  const rawTables = parsed['tables'];
-  if (!isRecord(rawTables)) throw new Error('备份文件缺少数据表内容');
-
-  const allowed = new Set<string>(BACKUP_TABLE_NAMES);
+  const tables = validateWorkspaceBackupTables(parsed['tables']);
   let totalRows = 0;
-  for (const [name, rows] of Object.entries(rawTables)) {
-    if (!allowed.has(name)) throw new Error(`备份包含未知数据表：${name}`);
-    if (!Array.isArray(rows)) throw new Error(`备份数据表 ${name} 格式不正确`);
-    for (const row of rows) {
-      if (!isRecord(row)) throw new Error(`备份数据表 ${name} 含无效行`);
-    }
+  for (const rows of Object.values(tables)) {
     totalRows += rows.length;
   }
 
@@ -98,12 +72,12 @@ export function preflightBackupJson(json: string): BackupPreflightSummary {
   return {
     exportedAt,
     workspaceName,
-    tableCount: Object.keys(rawTables).length,
+    tableCount: Object.keys(tables).length,
     totalRows,
-    plans: tableLength(rawTables, 'plans'),
-    expenses: tableLength(rawTables, 'expenses'),
-    versions: tableLength(rawTables, 'itinerary_versions'),
-    attachments: tableLength(rawTables, 'attachments'),
+    plans: tables['plans'].length,
+    expenses: tables['expenses'].length,
+    versions: tables['itinerary_versions'].length,
+    attachments: tables['attachments'].length,
     embeddedFiles: isRecord(files) ? Object.keys(files).length : 0,
     missingFiles: Array.isArray(missingFiles) ? missingFiles.length : 0,
   };

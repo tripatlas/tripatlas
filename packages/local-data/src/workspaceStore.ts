@@ -3,6 +3,7 @@ import {
   decodeBase64,
   encodeBase64,
   isAiReasoningEffort,
+  validateWorkspaceBackupTables,
 } from '@tripatlas/core';
 import { sha256Bytes } from '@tripatlas/core/contract';
 import {
@@ -996,24 +997,14 @@ export function createSqliteBackupPort(
       if (data.format !== 'tripatlas-local-backup' || data.formatVersion !== 2) {
         throw new Error('备份文件格式或版本不受支持');
       }
-      const rawTables = data.tables;
-      if (!rawTables || typeof rawTables !== 'object' || Array.isArray(rawTables)) {
-        throw new Error('备份文件缺少数据表');
-      }
-      const tables: Record<string, Row[]> = {};
-      for (const table of Object.keys(rawTables)) {
-        if (!BACKUP_TABLES.includes(table)) throw new Error(`备份包含未知数据表：${table}`);
-        const rows = (rawTables as Record<string, unknown>)[table];
-        if (!Array.isArray(rows)) throw new Error(`备份数据表 ${table} 格式不正确`);
-        for (const row of rows) {
-          if (!row || typeof row !== 'object') throw new Error(`备份数据表 ${table} 含无效行`);
-        }
-        tables[table] = rows.map((row) => normalizeBackupDeletedAt({ ...(row as Row) }));
+      const tables = { ...validateWorkspaceBackupTables(data.tables) };
+      for (const table of BACKUP_TABLES) {
+        tables[table] = tables[table].map((row) => normalizeBackupDeletedAt({ ...row }));
       }
 
       // 恢复时防御性剥离账号链接信息（导出已剥离，此处对导入内容再次强制）。
       const hasOwn = (row: Row, column: string): boolean => Object.prototype.hasOwnProperty.call(row, column);
-      for (const row of tables['itinerary_versions'] ?? []) {
+      for (const row of tables.itinerary_versions) {
         const level = typeof row['import_level'] === 'string' ? row['import_level'].trim() : '';
         if (level && level !== 'L0' && level !== 'L1' && level !== 'L2' && level !== 'L3') {
           throw new Error(`备份行程版本含无效 import_level：${level}`);
@@ -1029,31 +1020,30 @@ export function createSqliteBackupPort(
           throw new Error('备份未封存快照不应带 version_no');
         }
       }
-      tables['plans'] = (tables['plans'] ?? []).map((row) => ({
+      tables.plans = tables.plans.map((row) => ({
         ...row,
         owner_user_id: 'local-owner',
       }));
-      tables['plan_member_accounts'] = (tables['plan_member_accounts'] ?? []).map((row) => ({
+      tables.plan_member_accounts = tables.plan_member_accounts.map((row) => ({
         ...row,
         user_id: null,
         contact_type: 'none',
         contact_value: null,
       }));
-      for (const row of tables['plan_members'] ?? []) {
+      for (const row of tables.plan_members) {
         if (hasOwn(row, 'user_id') || hasOwn(row, 'contact_type') || hasOwn(row, 'contact_value')) {
           throw new Error('备份成员表包含账号列，结构不受支持');
         }
       }
-      tables['attachments'] = (tables['attachments'] ?? []).map((row) => ({
+      tables.attachments = tables.attachments.map((row) => ({
         ...row,
         sha256: row['sha256'] ?? null,
         deleted_at: row['deleted_at'] ?? null,
       }));
 
-      for (const table of Object.keys(tables)) {
-        const rows = tables[table] ?? [];
+      for (const table of BACKUP_TABLES) {
         const allowed = new Set(LOCAL_TABLE_COLUMNS[table] ?? []);
-        for (const row of rows) {
+        for (const row of tables[table]) {
           for (const column of Object.keys(row)) {
             if (!allowed.has(column)) throw new Error(`备份数据表 ${table} 含未知列 ${column}`);
           }
@@ -1061,8 +1051,7 @@ export function createSqliteBackupPort(
       }
 
       // 附件完整性校验：仅未删除附件需要处理；missingFiles 显式声明“元数据有、内容未下载”。
-      const attachmentRows = tables['attachments'] ?? [];
-      const activeAttachmentRows = attachmentRows.filter(isBackupRowActive);
+      const activeAttachmentRows = tables.attachments.filter(isBackupRowActive);
       const expected = new Map<string, { size: number; row: Row }>();
       for (const row of activeAttachmentRows) {
         const id = typeof row['id'] === 'string' ? row['id'] : '';
@@ -1160,9 +1149,8 @@ export function createSqliteBackupPort(
             [generation, new Date().toISOString()],
           );
           for (const table of BACKUP_TABLES) {
-            const rows = tables[table] ?? [];
             const columns = LOCAL_TABLE_COLUMNS[table] ?? [];
-            for (const row of rows) {
+            for (const row of tables[table]) {
               const present = columns.filter((column) => Object.prototype.hasOwnProperty.call(row, column));
               if (present.length === 0) continue;
               const placeholders = present.map(() => '?').join(', ');
@@ -1192,14 +1180,11 @@ export function createSqliteBackupPort(
         }
       }
 
-      const restoredPlans = (tables['plans'] ?? []).length;
-      const restoredExpenses = (tables['expenses'] ?? []).length;
-      const restoredVersions = (tables['itinerary_versions'] ?? []).length;
       return {
         restored: true,
-        plans: restoredPlans,
-        expenses: restoredExpenses,
-        versions: restoredVersions,
+        plans: tables.plans.length,
+        expenses: tables.expenses.length,
+        versions: tables.itinerary_versions.length,
         attachments: activeAttachmentRows.length,
         missingAttachments: missingIds.size,
       };

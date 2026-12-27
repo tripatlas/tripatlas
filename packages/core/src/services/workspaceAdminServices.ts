@@ -8,6 +8,7 @@ import {
   type TripIssue,
 } from '../trip/index.js';
 
+import { validateWorkspaceBackupTables } from '../backupSchema.js';
 import { AppError } from '../errors.js';
 import type {
   DraftRecord,
@@ -479,8 +480,13 @@ export function createDataService(deps: {
       if (snapshot.formatVersion !== 2) {
         throw new AppError('VALIDATION', `不支持的备份版本：${String(snapshot.formatVersion)}`);
       }
-      if (!snapshot.tables || typeof snapshot.tables !== 'object') {
-        throw new AppError('VALIDATION', '备份文件缺少数据表内容');
+      try {
+        validateWorkspaceBackupTables(snapshot.tables);
+      } catch (error) {
+        throw new AppError(
+          'VALIDATION',
+          error instanceof Error ? error.message : '备份文件数据表格式不正确',
+        );
       }
       const cleanupSyncCredentials = deps.prepareSyncCredentialCleanup
         ? await deps.prepareSyncCredentialCleanup()

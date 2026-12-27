@@ -17,7 +17,19 @@ const NOW = '2026-05-01T00:00:00.000Z';
 const validBackupJson = JSON.stringify({
   format: 'tripatlas-local-backup',
   formatVersion: 2,
-  tables: {},
+  tables: {
+    meta: [],
+    plans: [],
+    plan_members: [],
+    plan_member_accounts: [],
+    itinerary_versions: [],
+    expenses: [],
+    drafts: [],
+    templates: [],
+    ai_configs: [],
+    ai_jobs: [],
+    attachments: [],
+  },
 });
 
 function fakeBackup(importImplementation?: () => Promise<void>): WorkspaceBackupPort {
@@ -130,22 +142,35 @@ describe('本地清空与恢复的同步凭证清理', () => {
 
     events.length = 0;
     const cleanup = vi.fn(async () => undefined);
+    const prepareAfterFailure = vi.fn(async () => cleanup);
     failImport = true;
     const failing = createDataService({
       store,
       clock: { nowIso: () => NOW },
       itinerary: {} as never,
       backup,
-      prepareSyncCredentialCleanup: async () => cleanup,
+      prepareSyncCredentialCleanup: prepareAfterFailure,
     });
     await expect(failing.restoreBackup(validBackupJson)).rejects.toThrow('bad backup');
     expect(events).toEqual(['import']);
+    expect(prepareAfterFailure).toHaveBeenCalledTimes(1);
     expect(cleanup).not.toHaveBeenCalled();
 
     events.length = 0;
-    await expect(failing.restoreBackup('not json')).rejects.toThrow('备份文件不是有效的 JSON');
-    expect(prepare).toHaveBeenCalledTimes(1);
+    await expect(failing.restoreBackup('not json')).rejects.toMatchObject({
+      code: 'VALIDATION',
+      message: '备份文件不是有效的 JSON',
+    });
+    const missingTable = JSON.parse(validBackupJson) as { tables: Record<string, unknown> };
+    delete missingTable.tables['attachments'];
+    await expect(failing.restoreBackup(JSON.stringify(missingTable))).rejects.toMatchObject({
+      code: 'VALIDATION',
+      message: '备份文件缺少必需数据表：attachments',
+    });
+    expect(events).toEqual([]);
+    expect(prepareAfterFailure).toHaveBeenCalledTimes(1);
     expect(cleanup).not.toHaveBeenCalled();
+    expect(prepare).toHaveBeenCalledTimes(1);
   });
 });
 

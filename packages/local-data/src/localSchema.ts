@@ -4,6 +4,7 @@
  * 已发布的迁移版本不修改；后续结构变更追加新的迁移版本，并同步更新表清单与测试。
  * 业务表与同步元数据表同库，备份仅导出业务表。
  */
+import { WORKSPACE_BACKUP_TABLE_NAMES } from '@tripatlas/core';
 import type { Migration } from './migrations.js';
 
 export const LOCAL_MIGRATIONS: readonly Migration[] = [
@@ -498,23 +499,11 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
   },
 ];
 
-/** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
-export const LOCAL_TABLES: readonly string[] = [
-  'meta',
-  'plans',
-  'plan_members',
-  'plan_member_accounts',
-  'itinerary_versions',
-  'expenses',
-  'drafts',
-  'templates',
-  'ai_configs',
-  'ai_jobs',
-  'attachments',
-];
+/** 备份格式 v2 导出与恢复的业务表；同步元数据永不进入备份。 */
+export const BACKUP_TABLES = WORKSPACE_BACKUP_TABLE_NAMES;
 
-/** 备份导出白名单（当前与业务表一致；同步元数据永不进入备份）。 */
-export const BACKUP_TABLES: readonly string[] = LOCAL_TABLES;
+/** 本地业务表清单，不含同步元数据与 SQLite 系统表。 */
+export const LOCAL_TABLES: readonly string[] = BACKUP_TABLES;
 
 /**
  * 同步元数据表（绑定、副本身份、游标、发件箱、已应用操作、ack 回执、冲突、blob 缓存状态、快照元数据）。

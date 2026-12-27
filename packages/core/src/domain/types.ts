@@ -399,7 +399,7 @@ export interface ImportResult {
 
 export interface WorkspaceSnapshot {
   format: 'tripatlas-local-backup';
-  /** v1 旧格式长期可导入；v2 增加 missingFiles 显式记录“元数据有、内容未下载”的附件。 */
+  /** 本地空间备份文件格式版本，独立于应用版本。 */
   formatVersion: 2;
   exportedAt: string;
   workspace: WorkspaceInfo;

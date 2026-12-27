@@ -1,4 +1,8 @@
 export { encodeBase64, decodeBase64 } from './base64.js';
+export {
+  WORKSPACE_BACKUP_TABLE_NAMES,
+  validateWorkspaceBackupTables,
+} from './backupSchema.js';
 export { AppError, type AppErrorCode } from './errors.js';
 export type { ActorContext, PlatformRole } from './context.js';
 export {
