@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { OnlineServicesProvider, PlanListPage, type OnlineServices } from '../src/online/index.js';
 import { createStubServices } from './support/serviceStubs.js';
@@ -204,6 +204,34 @@ describe('PlanListPage 预取与进入反馈', () => {
     const openButton = await screen.findByTestId('open-itinerary');
     fireEvent.click(openButton);
 
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toBe('/plans/plan-a/itinerary');
+    });
+  });
+
+  it('更多菜单不再重复打开行程，主按钮保留原生链接与键盘触控路径', async () => {
+    const services = makeServices();
+    services.plans.listPlans = vi.fn(async () => [planSummary('plan-a', '成都四日')]);
+    services.itinerary.getItineraryBundle = vi.fn(async (planId: string) => ({ planId }) as never);
+    services.plans.getPlanRecord = vi.fn(async (planId: string) => ({ id: planId }) as never);
+    services.members.listMembers = vi.fn(async (planId: string) => [{ id: planId }] as never);
+
+    renderList(services);
+    const openLink = await screen.findByTestId('open-itinerary');
+    expect(openLink.tagName).toBe('A');
+    expect(openLink.getAttribute('href')).toBe('/plans/plan-a/itinerary');
+    expect(openLink.getAttribute('aria-disabled')).toBeNull();
+    openLink.focus();
+    expect(document.activeElement).toBe(openLink);
+
+    fireEvent.click(screen.getByTestId('plan-more'));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: '打开行程' })).toBeNull();
+    expect(within(menu).getByTestId('plan-edit-profile').textContent).toContain('补充资料');
+    expect(within(menu).getByTestId('plan-delete').textContent).toContain('删除计划');
+    fireEvent.keyDown(menu, { key: 'Escape' });
+
+    fireEvent.click(openLink);
     await waitFor(() => {
       expect(screen.getByTestId('location').textContent).toBe('/plans/plan-a/itinerary');
     });

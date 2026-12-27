@@ -330,8 +330,8 @@ export function PlanListPage(): JSX.Element {
  *
  * 【右上角「⋯」是菜单，不是删除按钮】
  * 早期版本点「⋯」直接软删除计划 —— 一个误触就删掉整趟行程。
- * 现在「⋯」只负责展开菜单（打开行程 / 补充资料 / 删除），
- * 删除还要再过一道确认对话框。
+ * 现在「⋯」只负责展开菜单（补充资料 / 删除），
+ * 删除还要再过一道确认对话框；打开行程保留卡片底部主按钮作为唯一入口。
  */
 function PlanCard({
   plan,
@@ -486,15 +486,6 @@ function PlanCard({
             <Icon name="more" size={18} />
           </IconButton>
           <Menu anchorEl={anchor} open={anchor !== null} onClose={() => setAnchor(null)}>
-            <MenuItem
-              disabled={openingItinerary}
-              onClick={() => {
-                setAnchor(null);
-                onOpenWorkspace(itineraryTo);
-              }}
-            >
-              {openingItinerary ? '正在打开…' : '打开行程'}
-            </MenuItem>
             <MenuItem
               onClick={() => {
                 setAnchor(null);
