@@ -327,6 +327,114 @@ export function ratingVerdictField(rating?: PlaceRating): EditSelectField {
   };
 }
 
+/** 详情栏字段提交的去向：地点属性 / 贴士票务 / 口碑。 */
+export type PlacePanelTarget = 'attrs' | 'tips' | 'rating';
+
+/** 详情栏字段卡片的强调语气（注意事项沿用行程的提醒配色）。 */
+export type PlacePanelTone = 'warn';
+
+/** 分组内的文本字段卡片。 */
+export interface PlacePanelTextField {
+  kind: 'text';
+  target: PlacePanelTarget;
+  field: EditTextField;
+  tone?: PlacePanelTone;
+}
+
+/** 分组内的下拉字段卡片。 */
+export interface PlacePanelSelectField {
+  kind: 'select';
+  target: 'attrs' | 'rating';
+  field: EditSelectField;
+  tone?: PlacePanelTone;
+}
+
+/** 地点详情栏的一张字段卡片。 */
+export type PlacePanelField = PlacePanelTextField | PlacePanelSelectField;
+
+/** 详情栏分组标识：概览 + 与地点卡片一致的三组详情。 */
+export type PlacePanelSectionKey = 'overview' | 'info' | 'tips' | 'rating';
+
+/** 地点详情栏的字段分组。 */
+export interface PlacePanelSection {
+  key: PlacePanelSectionKey;
+  title: string;
+  fields: PlacePanelField[];
+}
+
+/** 从既有字段描述器里按 key 取字段（缺失说明描述器被改坏，直接报错）。 */
+function requireTextField(fields: EditTextField[], key: EditTextField['key']): EditTextField {
+  const field = fields.find((item) => item.key === key);
+  if (!field) throw new Error(`缺少地点字段描述：${key}`);
+  return field;
+}
+
+/**
+ * 地点详情栏的分组与字段顺序（数据侧）。
+ *
+ * 顺序 = 每日行程地点卡片的阅读顺序：
+ * 标题行（名称 → 取舍 → 类型 → 建议时长）→ 实用信息（地址 → 开放说明）
+ * → 看点与贴士（看点 → 怎么到 → 吃什么 → 着装 → 票务说明 → 注意事项）→ 口碑依据。
+ * 每个字段自带提交去向，`.tsx` 只按描述器渲染，不按字段 key 自行路由。
+ *
+ * @param place 地点（视图）
+ * @param rating 口碑条目（可缺省）
+ * @param rawPlace 原始行程地点（贴士 / 票务说明的真源）
+ * @returns 分组列表
+ */
+export function placePanelSections(
+  place: Place,
+  rating?: PlaceRating,
+  rawPlace?: TripPlace | null,
+): PlacePanelSection[] {
+  const attrs = placeAttrTextFields(place);
+  const ratings = placeRatingTextFields(rating);
+  const tips = placeTipsTextFields(rawPlace);
+  const text = (target: PlacePanelTarget, field: EditTextField, tone?: PlacePanelTone): PlacePanelTextField => ({
+    kind: 'text',
+    target,
+    field,
+    ...(tone ? { tone } : {}),
+  });
+  return [
+    {
+      key: 'overview',
+      title: '概览',
+      fields: [
+        text('attrs', requireTextField(attrs, 'name')),
+        { kind: 'select', target: 'rating', field: ratingVerdictField(rating) },
+        { kind: 'select', target: 'attrs', field: placeTypeField(place) },
+        text('rating', requireTextField(ratings, 'duration')),
+      ],
+    },
+    {
+      key: 'info',
+      title: '实用信息',
+      fields: [
+        text('attrs', requireTextField(attrs, 'address')),
+        text('attrs', requireTextField(attrs, 'open_note')),
+      ],
+    },
+    {
+      key: 'tips',
+      title: '看点与贴士',
+      fields: [
+        text('tips', requireTextField(tips, 'tips_note')),
+        text('tips', requireTextField(tips, 'getting_there')),
+        text('tips', requireTextField(tips, 'food')),
+        text('tips', requireTextField(tips, 'dress')),
+        text('tips', requireTextField(tips, 'ticket_note')),
+        text('rating', requireTextField(ratings, 'risk'), 'warn'),
+      ],
+    },
+    {
+      key: 'rating',
+      title: '口碑依据',
+      fields: [text('rating', requireTextField(ratings, 'evidence'))],
+    },
+  ];
+}
+
 /**
  * 把「属性表单项的一次提交」翻译成 `PlaceAttrsPatch`。
  *

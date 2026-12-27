@@ -8,6 +8,12 @@
  * 不做逐键盘保存；每次提交只改写本地工作副本，由上方工具栏「保存」统一落库。
  * 字段名与每日地点行、地图弹窗使用同一组名称（类型/地址/开放说明/取舍/建议时长/口碑依据/注意事项/看点/怎么到/吃什么/着装/票务说明）。
  *
+ * 【阅读顺序 = 编辑顺序】分组与字段顺序取自 `placePanelSections`（数据侧），
+ * 与每日地点卡片一致：概览（名称 → 取舍 → 类型 → 建议时长）→ 实用信息（地址 → 开放说明）
+ * → 看点与贴士（看点 → 怎么到 → 吃什么 → 着装 → 票务说明 → 注意事项）→ 口碑依据。
+ * 样式沿用行程正文的「怎么坐 / 提醒」：accent 小标题 + 三角箭头的折叠分组，
+ * 分组内是一张张字段卡片；注意事项用提醒卡片（warn）配色。
+ *
  * 【坐标】在标题下方用共享 CoordinateStatus 图标按钮展示定位来源（手动标点 /
  * AI 估算 / 在线解析 / 未定位），点击打开共享手工输入弹层（CoordinatePickerDialog，
  * 手机端自动为底部抽屉），二次确认后通过 onAttrsChange 写入 manual 坐标；
@@ -21,8 +27,6 @@
 import { useEffect, useState } from 'react';
 import Button from '@mui/material/Button';
 import { BackDrawer as Drawer } from './BackOverlays.js';
-import MenuItem from '@mui/material/MenuItem';
-import TextField from '@mui/material/TextField';
 import type { Place, PlaceRating } from '@tripatlas/core/types';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
 import type { TripPlace } from '@tripatlas/core';
@@ -33,17 +37,16 @@ import {
   type CoordinatePickerTarget,
 } from './coords/CoordinatePickerDialog.js';
 import {
-  placeAttrTextFields,
   placeGeoStatus,
-  placeRatingTextFields,
-  placeTipsTextFields,
-  placeTypeField,
-  ratingVerdictField,
+  placePanelSections,
   toAttrsPatch,
   toRatingPatch,
   toTipsPatch,
   type EditSelectField,
   type EditTextField,
+  type PlacePanelField,
+  type PlacePanelTarget,
+  type PlacePanelTone,
 } from '../lib/placeEditFields.js';
 
 /** 详情栏属性。 */
@@ -68,6 +71,17 @@ export interface PlaceDetailPanelProps {
   onRemoveFromDay: () => void;
 }
 
+/** 字段卡片类名（warn = 注意事项的提醒样式）。 */
+function fieldClassName(kind: 'text' | 'select', tone?: PlacePanelTone): string {
+  return [
+    'ta-pe-field',
+    kind === 'select' ? 'ta-pe-field--select' : '',
+    tone === 'warn' ? 'ta-pe-field--warn' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /**
  * 草稿输入：本地 state 跟随外部真源，**失焦 / 回车**才提交一次。
  *
@@ -75,35 +89,37 @@ export interface PlaceDetailPanelProps {
  */
 function DraftField(props: {
   field: EditTextField;
+  tone?: PlacePanelTone | undefined;
   onCommit: (key: string, text: string) => void;
 }): JSX.Element {
-  const { field, onCommit } = props;
+  const { field, tone, onCommit } = props;
   const [draft, setDraft] = useState(field.value);
 
   // 真源变化（提交成功 / 切了另一个地点）时同步草稿，避免显示过期值。
   useEffect(() => setDraft(field.value), [field.value, field.testId]);
 
+  // 行数随草稿增长（1–4 行），不再随长度切换 input / textarea，避免输入过程中丢焦点。
+  const rows = Math.min(4, Math.max(1, draft.split('\n').length + Math.floor(draft.length / 18)));
+
   return (
-    <TextField
-      fullWidth
-      multiline={draft.length > 14 || (field.placeholder?.length ?? 0) > 14}
-      minRows={1}
-      maxRows={4}
-      size="small"
-      label={field.label}
-      InputLabelProps={{ shrink: true }}
-      value={draft}
-      placeholder={field.placeholder ?? ''}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => onCommit(field.key, draft)}
-      onKeyDown={(event) => {
-        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-        event.preventDefault();
-        onCommit(field.key, draft);
-      }}
-      inputProps={{ 'data-testid': field.testId, 'aria-label': field.label }}
-      sx={{ mb: 2.5 }}
-    />
+    <label className={fieldClassName('text', tone)}>
+      <span className="ta-pe-field__label">{field.label}</span>
+      <textarea
+        className="ta-pe-field__control"
+        rows={rows}
+        value={draft}
+        placeholder={field.placeholder ?? ''}
+        data-testid={field.testId}
+        aria-label={field.label}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => onCommit(field.key, draft)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          onCommit(field.key, draft);
+        }}
+      />
+    </label>
   );
 }
 
@@ -114,34 +130,29 @@ function DraftField(props: {
  */
 function SelectField(props: {
   field: EditSelectField;
+  tone?: PlacePanelTone | undefined;
   onCommit: (key: string, value: string) => void;
 }): JSX.Element {
-  const { field, onCommit } = props;
+  const { field, tone, onCommit } = props;
   return (
-    <TextField
-      select
-      fullWidth
-      size="small"
-      label={field.label}
-      InputLabelProps={{ shrink: true }}
-      value={field.value}
-      onChange={(event) => onCommit(field.key, String(event.target.value))}
-      SelectProps={{
-        displayEmpty: true,
-        renderValue: (selected) =>
-          field.options.find((option) => option.value === selected)?.label ??
-          field.options[0]?.label ??
-          '',
-        inputProps: { 'data-testid': field.testId },
-      }}
-      sx={{ mb: 2.5 }}
-    >
-      {field.options.map((option) => (
-        <MenuItem key={option.value} value={option.value}>
-          {option.label}
-        </MenuItem>
-      ))}
-    </TextField>
+    <label className={fieldClassName('select', tone)}>
+      <span className="ta-pe-field__label">{field.label}</span>
+      <span className="ta-pe-select">
+        <select
+          className="ta-pe-field__control"
+          value={field.value}
+          data-testid={field.testId}
+          aria-label={field.label}
+          onChange={(event) => onCommit(field.key, String(event.target.value))}
+        >
+          {field.options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </span>
+    </label>
   );
 }
 
@@ -157,14 +168,19 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
     setCoordOpen(false);
   }, [place?.key, open]);
 
-  const commitAttrs = (key: string, text: string): void => {
-    if (!place) return;
-    const isTips = /^(?:tips_note|getting_there|food|dress|ticket_note)$/.test(key);
-    const patch = isTips ? toTipsPatch(key, text, rawPlace) : toAttrsPatch(key, text, place);
-    if (patch) onAttrsChange(patch);
-  };
-
-  const commitRating = (key: string, text: string): void => {
+  /** 按字段描述器的提交去向分发到属性 / 贴士 / 口碑三类解析。 */
+  const commitField = (target: PlacePanelTarget, key: string, text: string): void => {
+    if (target === 'attrs') {
+      if (!place) return;
+      const patch = toAttrsPatch(key, text, place);
+      if (patch) onAttrsChange(patch);
+      return;
+    }
+    if (target === 'tips') {
+      const patch = toTipsPatch(key, text, rawPlace);
+      if (patch) onAttrsChange(patch);
+      return;
+    }
     const patch = toRatingPatch(key, text, rating);
     if (patch) onRatingChange(patch);
   };
@@ -187,11 +203,16 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
       }
     : null;
 
-  /** 除经纬度以外的地点文本字段（坐标为共享弹层负责）。 */
-  const textFields = place
-    ? placeAttrTextFields(place).filter((field) => field.key !== 'lat' && field.key !== 'lng')
-    : [];
-  const tipsFields = place ? placeTipsTextFields(rawPlace) : [];
+  const sections = place ? placePanelSections(place, rating, rawPlace) : [];
+
+  const renderField = (item: PlacePanelField): JSX.Element => {
+    const onCommit = (key: string, value: string): void => commitField(item.target, key, value);
+    return item.kind === 'select' ? (
+      <SelectField key={item.field.testId} field={item.field} tone={item.tone} onCommit={onCommit} />
+    ) : (
+      <DraftField key={item.field.testId} field={item.field} tone={item.tone} onCommit={onCommit} />
+    );
+  };
 
   return (
     <>
@@ -234,33 +255,23 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
               </div>
 
               <div className="ta-place-panel__body">
-                {textFields.map((field) => (
-                  <DraftField
-                    key={`${place.key}:${field.testId}`}
-                    field={field}
-                    onCommit={commitAttrs}
-                  />
-                ))}
-                <SelectField field={placeTypeField(place)} onCommit={commitAttrs} />
-
-                <div className="ta-place-panel__section">口碑与取舍</div>
-                <SelectField field={ratingVerdictField(rating)} onCommit={commitRating} />
-                {placeRatingTextFields(rating).map((field) => (
-                  <DraftField
-                    key={`${place.key}:${field.testId}`}
-                    field={field}
-                    onCommit={commitRating}
-                  />
-                ))}
-
-                <div className="ta-place-panel__section">看点与贴士</div>
-                {tipsFields.map((field) => (
-                  <DraftField
-                    key={`${place.key}:${field.testId}`}
-                    field={field}
-                    onCommit={commitAttrs}
-                  />
-                ))}
+                {sections.map((section) =>
+                  section.key === 'overview' ? (
+                    <div
+                      className="ta-pe-group ta-pe-group--overview"
+                      key={section.key}
+                      data-place-group={section.key}
+                    >
+                      <div className="ta-pe-group__title">{section.title}</div>
+                      <div className="ta-pe-group__body">{section.fields.map(renderField)}</div>
+                    </div>
+                  ) : (
+                    <details className="ta-pe-group" key={section.key} data-place-group={section.key} open>
+                      <summary className="ta-pe-group__summary">{section.title}</summary>
+                      <div className="ta-pe-group__body">{section.fields.map(renderField)}</div>
+                    </details>
+                  ),
+                )}
               </div>
             </>
           ) : null}

@@ -5,7 +5,8 @@
  * 不直接读写行程正文字段；字段提取与「文本 → 补丁」解析都留在 `.ts` 模块里。
  *
  * 字段顺序与行程正文里交通卡片的展示顺序一致：
- * 怎么走 → 耗时 → 费用 → 特别提醒 → 线路 / 班线 → 首末班 → 购票 / 预约。
+ * 怎么坐 → 耗时 → 费用 → 特别提醒 → 线路 / 班线 → 首末班 → 购票 / 预约。
+ * 字段名也与正文一致（正文写作「怎么坐」，编辑侧不再另写「怎么走」）。
  * 交通方式由面板顶部的下拉单独选择（不走文本字段）。
  */
 
@@ -66,7 +67,7 @@ export function segmentEditFields(
   return [
     {
       key: 'how',
-      label: '怎么走',
+      label: '怎么坐',
       testId: 'segment-edit-how',
       value: segment.how ?? '',
       placeholder: '如：地铁 2 号线到钟楼，再步行 5 分钟',
@@ -195,7 +196,7 @@ export function parseSegmentFieldEdit(
   if (key === 'cost') return parseSegmentCost(trimmed, move?.cost);
 
   if (trimmed === field.value.trim()) return { ok: true, patch: null };
-  if (key === 'how' && trimmed === '') return { ok: false, message: '怎么走不能为空' };
+  if (key === 'how' && trimmed === '') return { ok: false, message: '怎么坐不能为空' };
   const value = trimmed === '' ? undefined : trimmed;
   switch (key) {
     case 'how':
@@ -216,7 +217,7 @@ export function parseSegmentFieldEdit(
 /**
  * 把交通段详情的一次文本提交翻译成 `SegmentMovePatch`。
  *
- * @returns 无变化 / 非法（如「怎么走」被清空、耗时或费用格式不对）时返回 `null`
+ * @returns 无变化 / 非法（如「怎么坐」被清空、耗时或费用格式不对）时返回 `null`
  */
 export function toSegmentMovePatch(
   data: TripData | null | undefined,
@@ -267,13 +268,13 @@ export interface NewSegmentFieldSpec {
   inputMode?: 'numeric' | 'decimal';
   singleLine?: boolean;
   helperText?: string;
-  /** 输入框占位里需要拼上当前方式默认名的字段（如「怎么走」）。 */
+  /** 输入框占位里需要拼上当前方式默认名的字段（如「怎么坐」）。 */
   useModePlaceholder?: boolean;
 }
 
 /** 新增交通表单的字段顺序：与交通详情 / 正文卡片一致。 */
 export const NEW_SEGMENT_FIELDS: readonly NewSegmentFieldSpec[] = [
-  { key: 'how', label: '怎么走', testId: 'add-segment-how', placeholder: '可补充具体走法', useModePlaceholder: true },
+  { key: 'how', label: '怎么坐', testId: 'add-segment-how', placeholder: '可补充具体走法', useModePlaceholder: true },
   { key: 'duration', label: '耗时（分钟）', testId: 'add-segment-duration', placeholder: '如：90', inputMode: 'numeric', singleLine: true },
   {
     key: 'cost',
@@ -291,7 +292,7 @@ export const NEW_SEGMENT_FIELDS: readonly NewSegmentFieldSpec[] = [
 
 /**
  * 切换新增交通表单的交通方式时更新草稿。
- * 只有「怎么走」为空或仍是上一方式的默认名时才清空（占位随新方式变化），用户自定义说明保留。
+ * 只有「怎么坐」为空或仍是上一方式的默认名时才清空（占位随新方式变化），用户自定义说明保留。
  */
 export function changeNewSegmentMode(
   currentMode: TripMoveMode,
@@ -307,7 +308,7 @@ export type NewSegmentParse =
 
 /**
  * 校验新增交通表单并拼装补丁。
- * - 「怎么走」留空时沿用所选方式的默认名（与编辑交通切换方式时的规则一致）；
+ * - 「怎么坐」留空时沿用所选方式的默认名（与编辑交通切换方式时的规则一致）；
  * - 耗时 / 费用复用与交通详情完全相同的解析与报错；
  * - 其余字段留空不写入，填写则去除首尾空白后写入。
  */

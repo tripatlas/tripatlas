@@ -16,6 +16,7 @@ import {
   opForRatingPatch,
   placeAttrTextFields,
   placeGeoStatus,
+  placePanelSections,
   placeRatingTextFields,
   placeTipsTextFields,
   placeTypeField,
@@ -152,6 +153,92 @@ describe('地点编辑栏 · 手动补点与清除', () => {
         { key: 'ticket', label: '门票', value: '¥80/人' },
       ]),
     );
+  });
+
+  it('编辑面板的分组与字段顺序和地点卡片的阅读顺序一致', () => {
+    const plan: Plan = {
+      id: 'plan_1',
+      owner_user_id: 'u1',
+      title: '顺序统一测试',
+      origin: '杭州',
+      destinations: ['云岭'],
+      travelers: 1,
+      preferences: {},
+      revision: 1,
+      created_at: '2031-05-01T00:00:00.000Z',
+      updated_at: '2031-05-01T00:00:00.000Z',
+    };
+    const context = tripPlanContextFromPlan(plan);
+    const rawPlace: TripPlace = {
+      name: '天门山',
+      type: 'spot',
+      address: '老地址',
+      open_note: '8:00–18:00',
+      tips: { note: '看点', getting_there: '路线', food: '小吃', dress: '着装' },
+      ticket: { low: 80, high: 80, note: '票务' },
+      rating: { verdict: '必去', duration: '半天', evidence: '依据', risk: '注意' },
+    };
+    const compiled = compileTrip(normalizeTrip(tripWith(rawPlace), context), context).view;
+    const place: Place = {
+      key: 'p1',
+      name: '天门山',
+      type: 'spot',
+      address: '老地址',
+      open_note: '8:00–18:00',
+    };
+    const sections = placePanelSections(place, compiled.ratings['p1'], rawPlace);
+
+    // 分组顺序 = 地点卡片：概览（标题行）→ 实用信息 → 看点与贴士 → 口碑依据。
+    expect(sections.map((section) => [section.key, section.title])).toEqual([
+      ['overview', '概览'],
+      ['info', '实用信息'],
+      ['tips', '看点与贴士'],
+      ['rating', '口碑依据'],
+    ]);
+    expect(sections.flatMap((section) => section.fields.map((item) => item.field.label))).toEqual([
+      '名称',
+      '取舍',
+      '类型',
+      '建议时长',
+      '地址',
+      '开放说明',
+      '看点',
+      '怎么到',
+      '吃什么',
+      '着装',
+      '票务说明',
+      '注意事项',
+      '口碑依据',
+    ]);
+
+    // 概览对应地点卡片标题行的可编辑项：名称 → 取舍 → 类型 → 建议时长。
+    const overview = sections.find((section) => section.key === 'overview')!;
+    expect(overview.fields.map((item) => [item.kind, item.field.key, item.field.label])).toEqual([
+      ['text', 'name', '名称'],
+      ['select', 'verdict', '取舍'],
+      ['select', 'type', '类型'],
+      ['text', 'duration', '建议时长'],
+    ]);
+
+    // 折叠分组里的字段顺序与 buildPlaceCard 按 info → tips → rating 输出的字段完全一致。
+    const card = buildPlaceCard(compiled, 'p1');
+    const cardLabels = ['info', 'tips', 'rating'].flatMap((group) =>
+      card.fields.filter((field) => field.group === group).map((field) => field.label),
+    );
+    expect(
+      sections
+        .filter((section) => section.key !== 'overview')
+        .flatMap((section) => section.fields.map((item) => item.field.label)),
+    ).toEqual(cardLabels);
+
+    // 注意事项归到「看点与贴士」末尾（票务说明之后），并沿用提醒配色。
+    const tips = sections.find((section) => section.key === 'tips')!;
+    expect(tips.fields[tips.fields.length - 1]).toMatchObject({
+      kind: 'text',
+      target: 'rating',
+      tone: 'warn',
+      field: { key: 'risk', label: '注意事项' },
+    });
   });
 
   it('地点定位状态优先取视图 geo_status，缺省按坐标推断并展示中文标签', () => {

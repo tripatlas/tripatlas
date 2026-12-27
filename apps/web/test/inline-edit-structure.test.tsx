@@ -242,8 +242,9 @@ describe('结构级就地编辑', () => {
 
     const panel = await screen.findByTestId('add-segment-panel');
     expect(panel.textContent).toContain('长水机场 → 听松客栈');
-    // 与「交通详情」同一套面板与字段顺序：交通方式 → 怎么走 → 耗时 → 费用 → 特别提醒 → 线路 → 首末班 → 购票。
+    // 与「交通详情」同一套面板与字段顺序：交通方式 → 怎么坐 → 耗时 → 费用 → 特别提醒 → 线路 → 首末班 → 购票。
     expect(screen.getByTestId('add-segment-mode')).toBeTruthy();
+    expect(screen.getByTestId('add-segment-how').getAttribute('aria-label')).toBe('怎么坐');
     const fieldIds = [
       'add-segment-how',
       'add-segment-duration',
@@ -377,6 +378,51 @@ describe('结构级就地编辑', () => {
     expect(chip?.textContent).toContain('可跳过');
   });
 
+  it('地点详情栏：分组与字段顺序与行程地点卡片一致，分组按「怎么坐 / 提醒」样式折叠', () => {
+    const { container } = renderTab();
+
+    fireEvent.click(editSpotAt(container, 1, 1));
+    const panel = screen.getByTestId('place-detail-panel');
+    const groups = Array.from(panel.querySelectorAll<HTMLElement>('[data-place-group]'));
+    expect(groups.map((group) => group.getAttribute('data-place-group'))).toEqual([
+      'overview',
+      'info',
+      'tips',
+      'rating',
+    ]);
+    expect(
+      groups.map((group) => group.querySelector('.ta-pe-group__title, .ta-pe-group__summary')?.textContent),
+    ).toEqual(['概览', '实用信息', '看点与贴士', '口碑依据']);
+    // 概览常显；其余三组与「地点详情 / 怎么坐 / 提醒」一样是可折叠的 details，默认展开。
+    expect(groups[0]!.tagName).toBe('DIV');
+    for (const group of groups.slice(1)) {
+      expect(group.tagName).toBe('DETAILS');
+      expect(group.hasAttribute('open')).toBe(true);
+    }
+
+    const ids = Array.from(
+      panel.querySelectorAll<HTMLElement>('.ta-place-panel__body [data-testid]'),
+    ).map((el) => el.getAttribute('data-testid'));
+    expect(ids).toEqual([
+      'place-attr-name',
+      'place-rating-verdict',
+      'place-attr-type',
+      'place-rating-duration',
+      'place-attr-address',
+      'place-attr-open-note',
+      'place-tips-note',
+      'place-tips-getting-there',
+      'place-tips-food',
+      'place-tips-dress',
+      'place-ticket-note',
+      'place-rating-risk',
+      'place-rating-evidence',
+    ]);
+    expect(screen.getByTestId('place-rating-risk').closest('.ta-pe-field')?.classList.contains('ta-pe-field--warn')).toBe(
+      true,
+    );
+  });
+
   it('宿主整体重渲染之后，「添加地点」与拖动感知会被重新装回来', async () => {
     const { container } = renderTab();
 
@@ -453,7 +499,14 @@ describe('结构级就地编辑', () => {
       });
     };
 
-    // 字段顺序：方式 → 怎么走 → 耗时 → 费用 → 特别提醒 → 线路。
+    // 行程正文与编辑面板统一用「怎么坐」：正文折叠标题、字段卡片与编辑字段名三处一致。
+    expect(
+      container.querySelector('.mini[data-segment-id="s1"] details[data-segment-details] summary')?.textContent,
+    ).toBe('怎么坐 / 提醒');
+    expect(container.querySelector('.mini[data-segment-id="s1"] .how2 b')?.textContent).toBe('怎么坐');
+    expect(within(panel()).getByTestId('segment-edit-how').getAttribute('aria-label')).toBe('怎么坐');
+
+    // 字段顺序：方式 → 怎么坐 → 耗时 → 费用 → 特别提醒 → 线路。
     const orderedIds = Array.from(panel().querySelectorAll<HTMLElement>('[data-testid^="segment-edit-"]'))
       .map((el) => el.getAttribute('data-testid'))
       .filter((id): id is string => id !== null && id !== 'segment-edit-mode' && !id.endsWith('-error'));
