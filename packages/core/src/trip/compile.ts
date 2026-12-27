@@ -1019,7 +1019,6 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
           }${ticket.optional ? '（可选）' : ''}`,
         );
       }
-      if (ticket?.note?.trim()) ticketParts.push(ticket.note.trim());
       ratingsOut[id] = {
         place_key: id,
         name: r.name,
@@ -1032,21 +1031,12 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     }
 
     const tips = place.tips;
-    const descParts: string[] = [];
-    if (tips?.note?.trim()) descParts.push(tips.note.trim());
-    if (tips?.getting_there?.trim()) descParts.push(`怎么到：${tips.getting_there.trim()}`);
-    const ticketNoteParts: string[] = [];
-    if (ticket?.note?.trim()) ticketNoteParts.push(ticket.note.trim());
-    if (ticket && ticket.low > 0) {
-      ticketNoteParts.push(
-        `门票约 ${formatRange(ticket.low, ticket.high)}${(ticket.basis ?? 'per_person') === 'per_person' ? '/人' : '/组'}`,
-      );
-    }
     const info: PlaceInfo = {};
-    if (descParts.length > 0) info.desc = descParts.join('；');
+    if (tips?.note?.trim()) info.desc = tips.note.trim();
+    if (tips?.getting_there?.trim()) info.getting_there = tips.getting_there.trim();
     if (tips?.food?.trim()) info.food = tips.food.trim();
     if (tips?.dress?.trim()) info.dress_note = tips.dress.trim();
-    if (ticketNoteParts.length > 0) info.ticket_note = ticketNoteParts.join('；');
+    if (ticket?.note?.trim()) info.ticket_note = ticket.note.trim();
     if (Object.keys(info).length > 0) placeInfosOut[id] = info;
   };
 

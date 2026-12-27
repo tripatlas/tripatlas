@@ -91,7 +91,15 @@ export function Icon({ name, size = 20, className, title }: IconProps): JSX.Elem
       focusable="false"
     >
       {title ? <title>{title}</title> : null}
-      <path d={PATHS[name]} />
+      {name === 'more' ? (
+        <g fill="currentColor" stroke="none">
+          <circle cx="12" cy="5.5" r="1.9" />
+          <circle cx="12" cy="12" r="1.9" />
+          <circle cx="12" cy="18.5" r="1.9" />
+        </g>
+      ) : (
+        <path d={PATHS[name]} />
+      )}
     </svg>
   );
 }

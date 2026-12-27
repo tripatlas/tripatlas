@@ -195,16 +195,26 @@ function makeServices(): OnlineServices {
     throw new Error('not mocked');
   });
   const base = createStubServices(fail);
+  const plan = makePlan();
+  const context = tripPlanContextFromPlan(plan);
+  const saveItineraryVersion = vi.fn(async (input: { trip?: Trip }) => {
+    if (!input.trip) throw new Error('missing trip');
+    const nextTrip = normalizeTrip(input.trip, context);
+    const compiled = compileTrip(nextTrip, context);
+    return {
+      ...compileVersion(),
+      id: 'iv_saved',
+      version_no: 2,
+      trip: nextTrip,
+      data: compiled.view,
+      phases: compiled.phases,
+    };
+  });
   return {
     ...base,
     itinerary: {
       ...base.itinerary,
-      saveItineraryVersion: vi.fn(
-        () =>
-          new Promise<never>(() => {
-            // 自动保存快照由防抖排队；坐标确认本身不直接落库。
-          }),
-      ),
+      saveItineraryVersion,
     },
     members: { ...base.members, listMembers: vi.fn(async () => []) },
     expenses: { ...base.expenses, listExpensesAll: vi.fn(async () => []) },
@@ -435,10 +445,9 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
       expect(next!.getAttribute('data-coord-source')).toBe('manual');
       expect(next!.getAttribute('aria-label')).toBe('修改坐标');
     });
-    // 改动只进入本地编辑缓冲：不自动保存（无「保存中…」），保存按钮变为可点，等待用户手动保存。
-    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
-    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
-    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(false);
+    // 地图内改坐标确认即自动保存，不依赖外部「保存」：落库后无未保存改动，保存按钮保持禁用。
+    await waitFor(() => expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull());
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('交通卡片两端都可补 / 改：缺失端优先，确认条可切换起点 / 终点', async () => {
@@ -618,9 +627,9 @@ describe('ItineraryTab · 手机端地图抽屉坐标编辑', () => {
       expect(icon.getAttribute('data-coord-source')).toBe('manual');
       expect(icon.getAttribute('aria-label')).toBe('修改坐标');
     });
-    // 只进入本地编辑缓冲：不自动保存，保存按钮可点。
-    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
-    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(false);
+    // 手机全屏地图抽屉里确认坐标同样自动保存，不留在外部编辑缓冲等待保存。
+    await waitFor(() => expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull());
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByTestId('coord-dialog')).toBeNull();
   });
 

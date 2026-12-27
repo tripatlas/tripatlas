@@ -1,7 +1,9 @@
 /**
  * 草稿工作台（仅作者可见）
  * ---------------------------------------------------------------
- * - 行程：默认仅查看，点页头「编辑」进入编辑态后才显示行内编辑 / 坐标入口；复用 ItineraryCanvas。
+ * - 行程：默认仅查看，点工具栏「编辑」进入编辑会话（与行程页共用撤销/重做/取消/保存工具栏）；
+ *   普通字段只在显式点「保存」时写入草稿，不自动保存；切走/返回/应用/AI 前有未保存改动会先确认。
+ * - 坐标：地图内选点、手动输入、清除坐标确认即自动保存，不依赖编辑会话；其它未保存字段不被顺带提交。
  * - 对比：只读差异，默认对比创建草稿时的基准行程，可切到当前行程；每项可「去修改」。
  * - 草稿只写自己，不改当前行程；应用需预览、处理冲突并自动存档当前内容。
  */
@@ -15,17 +17,17 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import { applyTripOps, compileStoredTrip } from '@tripatlas/core/trip';
 import { diffTrips, summarizeTripDiff, type DiffLine, type TripDiff } from '@tripatlas/core/edit';
-import type { Trip } from '@tripatlas/core';
+import { fingerprintTripData, type Trip } from '@tripatlas/core';
 import { useOnlineServices } from '../services.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { ItineraryCanvas } from '../components/ItineraryCanvas.js';
-import { Icon } from '../components/Icon.js';
 import { DraftApplyDialog } from '../components/DraftApplyDialog.js';
 import { DraftReview } from '../components/DraftReview.js';
 import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftGeometryPanel } from '../components/DraftGeometryPanel.js';
 import { DraftGeometryMapPicker } from '../components/DraftGeometryMapPicker.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
+import { ItineraryEditToolbar } from '../components/ItineraryEditToolbar.js';
 import { ArchivesPanel } from '../components/ArchivesPanel.js';
 import { AiDrawer } from '../components/AiDrawer.js';
 import { opForAttrsPatch } from '../lib/placeEditFields.js';
@@ -44,11 +46,6 @@ import {
   sanitizeReturnTo,
 } from '../lib/navigation.js';
 import { bypassNextNavigationOnce } from '../lib/navigationGuard.js';
-import {
-  clearDraftSaveHandoff,
-  flushDraftSaveHandoff,
-  queueDraftSaveHandoff,
-} from '../lib/draftSaveHandoff.js';
 import { classifyPlanAccessError } from '../lib/planAccess.js';
 import {
   pushPlanNotice,
@@ -67,8 +64,6 @@ interface Notice {
   text: string;
   undoAutoArchiveId?: string | null;
 }
-
-const AUTOSAVE_DEBOUNCE_MS = 450;
 
 function draftStatusLabel(draft: DraftView): string {
   if (draft.status === 'pending') {
@@ -134,7 +129,11 @@ export function DraftWorkspacePage({
   const [reloadKey, setReloadKey] = useState(0);
 
   const [mode, setMode] = useState<Mode>('itinerary');
-  const [onlyView, setOnlyView] = useState(true);
+  /** 草稿普通字段的显式编辑会话；坐标修改由地图自动保存，不依赖此开关。 */
+  const [editMode, setEditMode] = useState(false);
+  const [undoStack, setUndoStack] = useState<Trip[]>([]);
+  const [redoStack, setRedoStack] = useState<Trip[]>([]);
+  const [discardEditConfirm, setDiscardEditConfirm] = useState(false);
   const [compareTarget, setCompareTarget] = useState<CompareTarget>(() =>
     initialDraft?.base_version_id ? 'base' : initialDraft ? 'current' : 'base',
   );
@@ -189,31 +188,25 @@ export function DraftWorkspacePage({
   } | null>(null);
 
   const tripRef = useRef<Trip | null>(initialDraft?.trip ?? null);
+  const draftRef = useRef<DraftView | null>(initialDraft ?? null);
   const draftIdRef = useRef(draftId);
   draftIdRef.current = draftId;
   const prevDraftIdRef = useRef(draftId);
   const canvasHostRef = useRef<HTMLDivElement>(null);
-  const dirtySeqRef = useRef(0);
-  const savedSeqRef = useRef(0);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inFlightRef = useRef<Promise<boolean> | null>(null);
   const initializedRef = useRef(Boolean(initialDraft));
   const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      if (savedSeqRef.current !== dirtySeqRef.current && tripRef.current) {
-        // cleanup 中不发未跟踪请求：交给可重试交接，下次挂载同一草稿时先重试落盘。
-        queueDraftSaveHandoff(draftId, tripRef.current);
-      }
     };
-  }, [draftId, services]);
+  }, [draftId]);
 
   // 路由切换到另一份草稿（组件不卸载）时，清空上一份草稿的界面状态；首挂沿用注入的初始数据。
   useEffect(() => {
@@ -221,7 +214,10 @@ export function DraftWorkspacePage({
     prevDraftIdRef.current = draftId;
     initializedRef.current = false;
     setMode('itinerary');
-    setOnlyView(true);
+    setEditMode(false);
+    setUndoStack([]);
+    setRedoStack([]);
+    setDiscardEditConfirm(false);
     setCompareTarget('base');
     setCompareView('changes');
     setCompareDay(null);
@@ -246,7 +242,10 @@ export function DraftWorkspacePage({
     setPlan(null);
     setBaseDetail(null);
     setBaseError('');
+    setSaveState('idle');
+    setSaveError('');
     tripRef.current = null;
+    draftRef.current = null;
   }, [draftId]);
 
   // 从存档预览 / AI 配置任务返回：消费一次性意图并清理 route state（StrictMode 只消费一次）。
@@ -297,8 +296,6 @@ export function DraftWorkspacePage({
     setLoadError('');
     setLoadAccess(null);
     void (async () => {
-      const handoff = await flushDraftSaveHandoff(draftId, services.drafts);
-      if (cancelled) return;
       const [loadedPlan, loadedDraft, active] = await Promise.all([
         services.plans.getPlanRecord(planId),
         services.drafts.getDraft(draftId),
@@ -311,35 +308,17 @@ export function DraftWorkspacePage({
         setLoading(false);
         return;
       }
-      const handoffFailed = handoff !== null && !handoff.ok;
-      const effectiveDraft = handoff?.ok && handoff.updated ? handoff.updated : loadedDraft;
       setPlan(loadedPlan);
-      setDraft(effectiveDraft);
+      setDraft(loadedDraft);
+      draftRef.current = loadedDraft;
       setCurrentDetail(active ?? null);
-      const loadedTrip = handoff
-        ? handoff.ok
-          ? (handoff.updated?.trip ?? handoff.trip)
-          : handoff.trip
-        : loadedDraft.trip;
-      tripRef.current = loadedTrip;
-      setTrip(loadedTrip);
-      dirtySeqRef.current = handoffFailed ? 1 : 0;
-      savedSeqRef.current = 0;
-      inFlightRef.current = null;
-      if (mountedRef.current) {
-        if (handoffFailed) {
-          setSaveState('error');
-          setSaveError(
-            handoff.error instanceof Error ? handoff.error.message : '上次离开时的修改保存失败，请重试',
-          );
-        } else {
-          setSaveState('idle');
-          setSaveError('');
-        }
-      }
+      tripRef.current = loadedDraft.trip;
+      setTrip(loadedDraft.trip);
+      setSaveState('idle');
+      setSaveError('');
       if (!initializedRef.current) {
         initializedRef.current = true;
-        setCompareTarget(effectiveDraft.base_version_id ? 'base' : 'current');
+        setCompareTarget(loadedDraft.base_version_id ? 'base' : 'current');
         setMode('itinerary');
       }
       setBaseDetail(null);
@@ -372,184 +351,348 @@ export function DraftWorkspacePage({
       !(draft.expires_at && Date.parse(draft.expires_at) <= Date.now()),
   );
   const canWriteDraft = permissions.can('itinerary:write') && actionable;
-  const canEditCanvas = canWriteDraft && !onlyView && Boolean(trip);
+  const canEditCanvas = canWriteDraft && editMode && mode === 'itinerary' && Boolean(trip);
+
+  // 未保存判定只看工作副本与已保存草稿内容的指纹差：保存、撤销、坐标自动保存后自动成立或消失。
+  const savedView = useMemo(() => {
+    if (!draft || !plan) return null;
+    try {
+      return compileStoredTrip(draft.trip, plan).view;
+    } catch {
+      return null;
+    }
+  }, [draft, plan]);
+  const savedFingerprint = useMemo(
+    () => (savedView ? fingerprintTripData(savedView) : null),
+    [savedView],
+  );
+  const workingFingerprint = useMemo(
+    () => (view && savedFingerprint !== null ? fingerprintTripData(view) : null),
+    [view, savedFingerprint],
+  );
+  const workingDirty =
+    workingFingerprint !== null &&
+    savedFingerprint !== null &&
+    workingFingerprint !== savedFingerprint;
+  const workingDirtyRef = useRef(workingDirty);
+  workingDirtyRef.current = workingDirty;
   const statusLabel = draft ? draftStatusLabel(draft) : '';
 
-  const saveNow = useCallback(async (): Promise<boolean> => {
-    if (inFlightRef.current) await inFlightRef.current;
-    if (savedSeqRef.current === dirtySeqRef.current) return true;
+  const [leavePromptOpen, setLeavePromptOpen] = useState(false);
+  const [leaveSaving, setLeaveSaving] = useState(false);
+  const leaveResolverRef = useRef<((allow: boolean) => void) | null>(null);
+
+  const discardWorkingEdits = useCallback((): void => {
+    const base = draftRef.current?.trip ?? null;
+    if (base) {
+      tripRef.current = base;
+      setTrip(base);
+    }
+    setUndoStack([]);
+    setRedoStack([]);
+    setEditMode(false);
+    setSaveState('idle');
+    setSaveError('');
+  }, []);
+
+  /** 显式保存工作副本到草稿；不自动保存，不提交未确认的修改。 */
+  const saveDraftEdits = useCallback(async (): Promise<boolean> => {
+    if (savingRef.current) return false;
     const next = tripRef.current;
     if (!next) return false;
-    const seq = dirtySeqRef.current;
     const requestedDraftId = draftId;
+    savingRef.current = true;
     setSaveState('saving');
     setSaveError('');
-    const run = (async (): Promise<boolean> => {
+    setSaveNoticeDismissed(false);
+    try {
+      const updated = await services.drafts.updateDraft(requestedDraftId, next);
+      if (draftIdRef.current !== requestedDraftId) return true;
+      const savedTrip = updated.trip ?? next;
+      draftRef.current = updated;
+      setDraft(updated);
+      // 保存期间普通字段编辑被禁用；若当前工作副本仍是本次提交内容，校准为服务端结果。
+      if (tripRef.current === next) {
+        tripRef.current = savedTrip;
+        setTrip(savedTrip);
+      }
+      setSaveState('saved');
+      return true;
+    } catch (cause) {
+      if (draftIdRef.current === requestedDraftId && mountedRef.current) {
+        setSaveState('error');
+        setSaveError(cause instanceof Error ? cause.message : '保存失败，请重试');
+      }
+      return false;
+    } finally {
+      savingRef.current = false;
+    }
+  }, [draftId, services]);
+
+  const openUnsavedPrompt = useCallback((): Promise<boolean> => {
+    return new Promise<boolean>((resolve) => {
+      leaveResolverRef.current?.(false);
+      leaveResolverRef.current = resolve;
+      setLeaveSaving(false);
+      setLeavePromptOpen(true);
+    });
+  }, []);
+  const openUnsavedPromptRef = useRef(openUnsavedPrompt);
+  openUnsavedPromptRef.current = openUnsavedPrompt;
+
+  const settleUnsavedPrompt = useCallback((allow: boolean): void => {
+    const resolve = leaveResolverRef.current;
+    leaveResolverRef.current = null;
+    setLeavePromptOpen(false);
+    setLeaveSaving(false);
+    resolve?.(allow);
+  }, []);
+
+  const handlePromptSave = useCallback(async (): Promise<void> => {
+    setLeaveSaving(true);
+    const ok = await saveDraftEdits();
+    if (!ok) {
+      settleUnsavedPrompt(false);
+      return;
+    }
+    settleUnsavedPrompt(true);
+  }, [saveDraftEdits, settleUnsavedPrompt]);
+
+  const handlePromptDiscard = useCallback((): void => {
+    discardWorkingEdits();
+    settleUnsavedPrompt(true);
+  }, [discardWorkingEdits, settleUnsavedPrompt]);
+
+  const runGuarded = useCallback(async (action: () => void): Promise<void> => {
+    if (workingDirtyRef.current) {
+      const allowed = await openUnsavedPromptRef.current();
+      if (!allowed) return;
+    }
+    action();
+  }, []);
+
+  leaveDraftRef.current = async (action: () => void): Promise<boolean> => {
+    if (workingDirtyRef.current) {
+      const allowed = await openUnsavedPromptRef.current();
+      if (!allowed) return false;
+    }
+    action();
+    return true;
+  };
+  useBackRoute(handleBack, Boolean(planId));
+  useBeforeUnloadGuard(() => workingDirtyRef.current, true);
+
+  useEffect(() => {
+    // 显式保存模型：有未保存修改时阻止工作区在后台重挂内容，等用户保存或放弃。
+    return registerDirtyFlusher(async () => !workingDirtyRef.current);
+  }, []);
+
+  const handleStartEdit = useCallback((): void => {
+    if (!canWriteDraft) return;
+    setUndoStack([]);
+    setRedoStack([]);
+    setEditMode(true);
+    setSaveState('idle');
+    setSaveError('');
+  }, [canWriteDraft]);
+
+  const handleExitEdit = useCallback((): void => {
+    const base = draftRef.current?.trip ?? null;
+    if (base) {
+      tripRef.current = base;
+      setTrip(base);
+    }
+    setUndoStack([]);
+    setRedoStack([]);
+    setEditMode(false);
+    setSaveState('idle');
+    setSaveError('');
+    setDiscardEditConfirm(false);
+  }, []);
+
+  const handleCancelEdit = useCallback((): void => {
+    if (workingDirtyRef.current) {
+      setDiscardEditConfirm(true);
+      return;
+    }
+    handleExitEdit();
+  }, [handleExitEdit]);
+
+  const handleUndo = useCallback((): void => {
+    const previous = undoStack[undoStack.length - 1];
+    const current = tripRef.current;
+    if (!previous || !current) return;
+    setUndoStack(undoStack.slice(0, -1));
+    setRedoStack([...redoStack, current]);
+    tripRef.current = previous;
+    setTrip(previous);
+    setSaveState('idle');
+    setSaveError('');
+  }, [redoStack, undoStack]);
+
+  const handleRedo = useCallback((): void => {
+    const next = redoStack[redoStack.length - 1];
+    const current = tripRef.current;
+    if (!next || !current) return;
+    setRedoStack(redoStack.slice(0, -1));
+    setUndoStack([...undoStack, current]);
+    tripRef.current = next;
+    setTrip(next);
+    setSaveState('idle');
+    setSaveError('');
+  }, [redoStack, undoStack]);
+
+  /** 普通字段提交：只改工作副本并进入撤销栈，不落库。 */
+  const handleApplyMutation = useCallback(
+    (mutate: (current: Trip) => Trip): void => {
+      if (!canEditCanvas || savingRef.current || !tripRef.current) return;
+      const previous = tripRef.current;
+      const next = mutate(previous);
+      if (next === previous) return;
+      tripRef.current = next;
+      setTrip(next);
+      setUndoStack((stack) => [...stack, previous]);
+      setRedoStack([]);
+      setSaveState('idle');
+      setSaveError('');
+      setSaveNoticeDismissed(false);
+    },
+    [canEditCanvas],
+  );
+
+  /**
+   * 坐标自动保存（草稿）：直接持久化「已保存草稿 + 新坐标」，不依赖外部编辑态；
+   * 若当前编辑会话还有其它未保存改动，只把坐标叠加到工作副本，其它字段继续待保存。
+   */
+  const saveDraftCoords = useCallback(
+    async (placeKey: string, point: { lat: number; lng: number }): Promise<boolean> => {
+      if (!canWriteDraft || savingRef.current) {
+        setMapError('当前暂时无法保存坐标，请稍后重试。');
+        return false;
+      }
+      const base = draftRef.current;
+      if (!base) return false;
+      const requestedDraftId = draftId;
+      setMapBusy(true);
+      setMapError(null);
       try {
-        const updated = await services.drafts.updateDraft(requestedDraftId, next);
-        clearDraftSaveHandoff(requestedDraftId, next);
-        // 已切换到另一份草稿：不要把旧草稿的保存结果写进新草稿状态。
+        const nextBase = applyTripOps(base.trip, [
+          opForAttrsPatch(base.trip, placeKey, { lat: point.lat, lng: point.lng }),
+        ]);
+        const updated = await services.drafts.updateDraft(requestedDraftId, nextBase);
         if (draftIdRef.current !== requestedDraftId) return true;
-        if (seq > savedSeqRef.current) savedSeqRef.current = seq;
-        if (!mountedRef.current) return true;
-        setDraft((prev) =>
-          prev
-            ? {
-                ...prev,
-                updated_at: updated.updated_at,
-                expires_at: updated.expires_at,
-                expired: updated.expired,
-                status: updated.status,
-                reply: updated.reply,
-              }
-            : updated,
-        );
-        if (savedSeqRef.current === dirtySeqRef.current) setSaveState('saved');
+        const savedTrip = updated.trip ?? nextBase;
+        draftRef.current = updated;
+        setDraft(updated);
+        const working = tripRef.current ?? savedTrip;
+        const rebased = applyTripOps(working, [
+          opForAttrsPatch(working, placeKey, { lat: point.lat, lng: point.lng }),
+        ]);
+        tripRef.current = rebased;
+        setTrip(rebased);
+        setSaveError('');
+        setNotice({ text: '坐标已保存' });
         return true;
       } catch (cause) {
-        if (draftIdRef.current === requestedDraftId && mountedRef.current) {
-          setSaveState('error');
-          setSaveError(cause instanceof Error ? cause.message : '保存失败，请重试');
+        if (draftIdRef.current === requestedDraftId) {
+          setMapError(
+            cause instanceof Error ? `坐标保存失败：${cause.message}` : '坐标保存失败，请检查网络后重试。',
+          );
         }
         return false;
       } finally {
-        if (draftIdRef.current === requestedDraftId) inFlightRef.current = null;
+        if (draftIdRef.current === requestedDraftId) setMapBusy(false);
       }
-    })();
-    inFlightRef.current = run;
-    return run;
-  }, [draftId, services]);
-
-  const flush = useCallback(async (): Promise<boolean> => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    const ok = await saveNow();
-    if (!ok) return false;
-    if (savedSeqRef.current !== dirtySeqRef.current) {
-      const again = await saveNow();
-      return again && savedSeqRef.current === dirtySeqRef.current;
-    }
-    return true;
-  }, [saveNow]);
-
-  const dirtyRef = useRef(false);
-  dirtyRef.current = savedSeqRef.current !== dirtySeqRef.current || saveState === 'error';
-
-  const leaveDraft = useCallback(
-    async (action: () => void): Promise<boolean> => {
-      const ok = await flush();
-      if (!ok) {
-        if (mountedRef.current) {
-          setSaveState('error');
-          setSaveError((prev) => prev || '保存失败，请重试');
-        }
-        return false;
-      }
-      action();
-      return true;
     },
-    [flush],
-  );
-  leaveDraftRef.current = leaveDraft;
-  useBackRoute(handleBack, Boolean(planId));
-  useBeforeUnloadGuard(() => dirtyRef.current, true);
-
-  useEffect(() => {
-    return registerDirtyFlusher(async () => {
-      if (!dirtyRef.current) return true;
-      return flush();
-    });
-  }, [flush]);
-
-  const scheduleSave = useCallback((): void => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-    setSaveState('saving');
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      void saveNow();
-    }, AUTOSAVE_DEBOUNCE_MS);
-  }, [saveNow]);
-
-  const handleApplyMutation = useCallback(
-    (mutate: (current: Trip) => Trip): void => {
-      if (!canEditCanvas || !tripRef.current) return;
-      const next = mutate(tripRef.current);
-      if (next === tripRef.current) return;
-      tripRef.current = next;
-      setTrip(next);
-      dirtySeqRef.current += 1;
-      scheduleSave();
-    },
-    [canEditCanvas, scheduleSave],
-  );
-
-  const saveDraftCoords = useCallback(
-    async (placeKey: string, point: { lat: number; lng: number }): Promise<boolean> => {
-      if (!canEditCanvas) return false;
-      setMapBusy(true);
-      setMapError(null);
-      handleApplyMutation((current) =>
-        applyTripOps(current, [opForAttrsPatch(current, placeKey, { lat: point.lat, lng: point.lng })]),
-      );
-      const ok = await flush();
-      setMapBusy(false);
-      if (!ok) {
-        setMapError('坐标保存失败，请检查网络后重试。');
-        return false;
-      }
-      return true;
-    },
-    [canEditCanvas, flush, handleApplyMutation],
+    [canWriteDraft, draftId, services],
   );
 
   const clearDraftCoords = useCallback(
     async (placeKey: string): Promise<boolean> => {
-      if (!canEditCanvas) return false;
-      setMapBusy(true);
-      setMapError(null);
-      handleApplyMutation((current) =>
-        applyTripOps(current, [opForAttrsPatch(current, placeKey, { lat: undefined, lng: undefined })]),
-      );
-      const ok = await flush();
-      setMapBusy(false);
-      if (!ok) {
-        setMapError('清除坐标失败，请检查网络后重试。');
+      if (!canWriteDraft || savingRef.current) {
+        setMapError('当前暂时无法保存坐标，请稍后重试。');
         return false;
       }
-      return true;
+      const base = draftRef.current;
+      if (!base) return false;
+      const requestedDraftId = draftId;
+      setMapBusy(true);
+      setMapError(null);
+      try {
+        const nextBase = applyTripOps(base.trip, [
+          opForAttrsPatch(base.trip, placeKey, { lat: undefined, lng: undefined }),
+        ]);
+        const updated = await services.drafts.updateDraft(requestedDraftId, nextBase);
+        if (draftIdRef.current !== requestedDraftId) return true;
+        const savedTrip = updated.trip ?? nextBase;
+        draftRef.current = updated;
+        setDraft(updated);
+        const working = tripRef.current ?? savedTrip;
+        const rebased = applyTripOps(working, [
+          opForAttrsPatch(working, placeKey, { lat: undefined, lng: undefined }),
+        ]);
+        tripRef.current = rebased;
+        setTrip(rebased);
+        setSaveError('');
+        setNotice({ text: '坐标已清除并保存' });
+        return true;
+      } catch (cause) {
+        if (draftIdRef.current === requestedDraftId) {
+          setMapError(
+            cause instanceof Error ? `清除坐标失败：${cause.message}` : '清除坐标失败，请检查网络后重试。',
+          );
+        }
+        return false;
+      } finally {
+        if (draftIdRef.current === requestedDraftId) setMapBusy(false);
+      }
     },
-    [canEditCanvas, flush, handleApplyMutation],
+    [canWriteDraft, draftId, services],
   );
 
-  const handleOpenApply = async (): Promise<void> => {
-    if (!canWriteDraft) return;
-    const ok = await flush();
-    if (!ok) return;
-    setApplyOpen(true);
-  };
+  const handleSwitchMode = useCallback(
+    (nextMode: Mode): void => {
+      if (nextMode === mode) return;
+      if (nextMode === 'itinerary') {
+        setMode('itinerary');
+        return;
+      }
+      void runGuarded(() => {
+        setEditMode(false);
+        setUndoStack([]);
+        setRedoStack([]);
+        setMode('compare');
+      });
+    },
+    [mode, runGuarded],
+  );
 
-  const handleOpenAi = async (): Promise<void> => {
+  const handleOpenApply = useCallback(async (): Promise<void> => {
     if (!canWriteDraft) return;
-    const ok = await flush();
-    if (!ok) return;
-    setAiOpen(true);
-  };
+    await runGuarded(() => setApplyOpen(true));
+  }, [canWriteDraft, runGuarded]);
+
+  const handleOpenAi = useCallback(async (): Promise<void> => {
+    if (!canWriteDraft) return;
+    await runGuarded(() => setAiOpen(true));
+  }, [canWriteDraft, runGuarded]);
 
   const handleApplied = useCallback((result: DraftApplyResult): void => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    dirtySeqRef.current += 1;
-    savedSeqRef.current = dirtySeqRef.current;
+    const appliedDraft: DraftView = {
+      ...result.draft,
+      status: 'adopted',
+      expired: false,
+      trip: result.version.trip,
+    };
+    draftRef.current = appliedDraft;
     tripRef.current = result.version.trip;
     setTrip(result.version.trip);
-    setDraft(result.draft);
+    setDraft(appliedDraft);
     setCurrentDetail(result.version);
-    setDraft((prev) => (prev ? { ...prev, status: 'adopted', expired: false } : result.draft));
-    setSaveState('saved');
+    setEditMode(false);
+    setUndoStack([]);
+    setRedoStack([]);
+    setSaveState('idle');
     setSaveError('');
     setApplyOpen(false);
     // 应用后完成跳转到当前行程（不留旧草稿条目），提示写入工作区通知 store（重挂不丢）。
@@ -586,7 +729,10 @@ export function DraftWorkspacePage({
         undoAutoArchiveId: restored.auto_archive_id,
       });
       const refreshed = await services.drafts.getDraft(draftId).catch(() => null);
-      if (refreshed) setDraft(refreshed);
+      if (refreshed) {
+        draftRef.current = refreshed;
+        setDraft(refreshed);
+      }
     } catch (cause) {
       setNotice({
       text: cause instanceof Error ? `撤销失败：${cause.message}` : '撤销失败，请重试',
@@ -601,19 +747,17 @@ export function DraftWorkspacePage({
     if (!draft || !actionable || !permissions.can('itinerary:write')) return;
     setDiscarding(true);
     setDiscardError('');
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
     try {
-      if (inFlightRef.current) await inFlightRef.current;
-    // 丢弃后不再把本地尚未保存的改动写回草稿。
-    dirtySeqRef.current += 1;
-      savedSeqRef.current = dirtySeqRef.current;
       const updated = await services.drafts.discardDraft(draftId);
+      draftRef.current = updated;
       setDraft(updated);
       setTrip(updated.trip);
       tripRef.current = updated.trip;
+      setEditMode(false);
+      setUndoStack([]);
+      setRedoStack([]);
+      setSaveState('idle');
+      setSaveError('');
       setDiscardConfirm(false);
       setNotice({ text: '草稿已丢弃，不会影响当前行程' });
     } catch (cause) {
@@ -665,7 +809,11 @@ export function DraftWorkspacePage({
 
   const jumpToEdit = (line?: DiffLine): void => {
     setMode('itinerary');
-    if (permissions.can('itinerary:write') && actionable) setOnlyView(false);
+    if (permissions.can('itinerary:write') && actionable) {
+      setUndoStack([]);
+      setRedoStack([]);
+      setEditMode(true);
+    }
     const target = line?.targets?.after ?? line?.targets?.before;
     if (!target || target.kind === 'meta' || target.kind === 'overview' || target.kind === 'stay' || target.kind === 'reminder' || target.kind === 'budget') {
       setJumpFocus({});
@@ -718,7 +866,7 @@ export function DraftWorkspacePage({
       setJumpFocus(null);
     }, 90);
     return () => window.clearTimeout(timer);
-  }, [jumpFocus, mode, onlyView]);
+  }, [jumpFocus, mode, editMode]);
 
   // 模式切换后收起地图弹层，并清理未执行的跳转目标。
   useEffect(() => {
@@ -895,11 +1043,9 @@ export function DraftWorkspacePage({
     );
   }
 
-  const showDraftSaveNotice =
-    (canEditCanvas || saveState === 'error') && saveState !== 'idle' && !saveNoticeDismissed;
+  const showDraftSaveNotice = saveState !== 'idle' && !saveNoticeDismissed;
   const expiryText = draft.expires_at ? formatExpiry(draft.expires_at) : '';
   const statusTone = actionable ? 'pending' : 'warn';
-  const editingActive = mode === 'itinerary' && canWriteDraft && !onlyView;
   const headerSubtitle = (
     <span className="ta-workspace__subline">
       <span
@@ -910,7 +1056,7 @@ export function DraftWorkspacePage({
       </span>
       <span className="ta-workspace__dot" aria-hidden="true">·</span>
       <DraftPrivacyHint planId={planId} compact />
-      {mode === 'itinerary' && canWriteDraft && onlyView ? (
+      {mode === 'itinerary' && canWriteDraft && !editMode ? (
         <>
           <span className="ta-workspace__dot ta-workspace__dot--hint" aria-hidden="true">·</span>
           <span className="ta-workspace__only-view" data-testid="draft-only-view-hint">
@@ -930,8 +1076,8 @@ export function DraftWorkspacePage({
     <div className="ta-workspace" data-testid="draft-workspace" data-mode={mode}>
       <RouteLeaveGuard
         enabled
-        shouldBlock={() => dirtyRef.current}
-        onBlocked={() => flush()}
+        shouldBlock={() => workingDirtyRef.current}
+        onBlocked={() => openUnsavedPromptRef.current()}
       />
       <div className="ta-workspace__head">
         <div className="ta-workspace__headrow">
@@ -956,7 +1102,7 @@ export function DraftWorkspacePage({
                 role="tab"
                 aria-selected={mode === 'itinerary'}
                 className={`ta-workspace__mode${mode === 'itinerary' ? ' ta-workspace__mode--on' : ''}`}
-                onClick={() => setMode('itinerary')}
+                onClick={() => handleSwitchMode('itinerary')}
                 data-testid="draft-mode-itinerary"
               >
                 <span className="ta-workspace__mode-label" data-short="行程">行程</span>
@@ -966,7 +1112,7 @@ export function DraftWorkspacePage({
                 role="tab"
                 aria-selected={mode === 'compare'}
                 className={`ta-workspace__mode${mode === 'compare' ? ' ta-workspace__mode--on' : ''}`}
-                onClick={() => setMode('compare')}
+                onClick={() => handleSwitchMode('compare')}
                 data-testid="draft-mode-compare"
               >
                 <span className="ta-workspace__mode-label" data-short="对比">对比</span>
@@ -988,6 +1134,11 @@ export function DraftWorkspacePage({
                 trip={trip}
                 data={view}
                 canEdit={canEditCanvas}
+                canEditCoords={canWriteDraft && Boolean(trip)}
+                onSaveCoords={saveDraftCoords}
+                onClearCoords={clearDraftCoords}
+                coordsError={mapError}
+                onCoordPickStart={() => setMapError(null)}
                 onApply={handleApplyMutation}
                 hostRef={canvasHostRef}
                 height="100%"
@@ -997,29 +1148,20 @@ export function DraftWorkspacePage({
                 onMapOpen={() => setMapOpen(true)}
                 onMapClose={() => setMapOpen(false)}
                 toolbarAction={
-                  canWriteDraft ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      className="ta-trip-edit-toggle"
-                      startIcon={<Icon name={editingActive ? 'check' : 'pencil'} size={15} />}
-                      aria-label={editingActive ? '完成编辑' : '开启编辑'}
-                      aria-pressed={editingActive}
-                      title={editingActive ? '完成编辑，切回仅查看（修改会自动保存）' : '开启编辑，修改草稿'}
-                      onClick={() => {
-                        if (editingActive) {
-                          setOnlyView(true);
-                          void flush();
-                        } else {
-                          setOnlyView(false);
-                        }
-                      }}
-                      data-testid="draft-only-view-toggle"
-                      sx={{ minHeight: 32, height: 32, py: 0, px: 1.25, fontSize: 12.5, whiteSpace: 'nowrap' }}
-                    >
-                      <span className="ta-action-label">{editingActive ? '完成' : '编辑'}</span>
-                    </Button>
-                  ) : null
+                  <ItineraryEditToolbar
+                    canEdit={canWriteDraft && Boolean(view)}
+                    editing={editMode}
+                    dirty={workingDirty}
+                    saving={saveState === 'saving'}
+                    canUndo={undoStack.length > 0}
+                    canRedo={redoStack.length > 0}
+                    testIdPrefix="draft"
+                    onEdit={handleStartEdit}
+                    onUndo={handleUndo}
+                    onRedo={handleRedo}
+                    onCancel={handleCancelEdit}
+                    onSave={() => void saveDraftEdits()}
+                  />
                 }
               />
             ) : null}
@@ -1245,7 +1387,7 @@ export function DraftWorkspacePage({
           onClear={clearDraftCoords}
           geocodingEnabled={false}
           busy={mapBusy}
-          readOnly={!canEditCanvas}
+          readOnly={!canWriteDraft}
         />
       ) : null}
 
@@ -1283,6 +1425,79 @@ export function DraftWorkspacePage({
         showAuto={archivesShowAuto}
         onShowAutoChange={setArchivesShowAuto}
       />
+
+      <Dialog
+        open={leavePromptOpen}
+        onClose={() => {
+          if (!leaveSaving) settleUnsavedPrompt(false);
+        }}
+        fullWidth
+        maxWidth="xs"
+        data-testid="draft-unsaved-dialog"
+      >
+        <DialogTitle>保存修改？</DialogTitle>
+        <DialogContent>
+          <p style={{ margin: 0 }}>
+            当前草稿有未保存的修改。保存后继续，或放弃这些修改。
+          </p>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            color="inherit"
+            onClick={handlePromptDiscard}
+            disabled={leaveSaving}
+            data-testid="draft-unsaved-discard"
+          >
+            不保存
+          </Button>
+          <Button
+            onClick={() => settleUnsavedPrompt(false)}
+            disabled={leaveSaving}
+            data-testid="draft-unsaved-cancel"
+          >
+            继续编辑
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => void handlePromptSave()}
+            disabled={leaveSaving}
+            data-testid="draft-unsaved-save"
+          >
+            {leaveSaving ? '保存中…' : '保存并继续'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={discardEditConfirm}
+        onClose={() => setDiscardEditConfirm(false)}
+        fullWidth
+        maxWidth="xs"
+        data-testid="draft-discard-edit-dialog"
+      >
+        <DialogTitle>放弃未保存的修改？</DialogTitle>
+        <DialogContent>
+          <p style={{ margin: 0 }}>
+            放弃后草稿会回到最近一次保存的内容，地图里已自动保存的坐标不受影响。
+          </p>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => setDiscardEditConfirm(false)}
+            data-testid="draft-discard-edit-cancel"
+          >
+            继续编辑
+          </Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={handleExitEdit}
+            data-testid="draft-discard-edit-confirm"
+          >
+            放弃修改
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog
         open={discardConfirm}
@@ -1336,7 +1551,7 @@ export function DraftWorkspacePage({
                 size="small"
                 variant="text"
                 color="inherit"
-                onClick={() => void flush()}
+                onClick={() => void saveDraftEdits()}
                 data-testid="draft-save-retry"
               >
                 重试

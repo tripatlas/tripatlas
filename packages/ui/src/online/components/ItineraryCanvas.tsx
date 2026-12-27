@@ -6,8 +6,8 @@
  * - `canEdit` 为真时把 `inlineEdit` 事件委托叠到渲染器 DOM 上，并挂载添加地点弹层、
  *   地点详情栏与交通详情栏；为假时只读展示，不注入任何编辑入口；
  * - 所有编辑都先翻译成 `@tripatlas/core` 的纯语义操作并应用到传入的 `trip`，
- *   再通过 `onApply((trip) => nextTrip)` 交给宿主（当前行程页写入编辑缓冲并自动保存；
- *   草稿工作台写入草稿缓冲）。
+ *   再通过 `onApply((trip) => nextTrip)` 交给宿主（当前行程页与草稿工作台都写入本地编辑缓冲，
+ *   普通字段由上方工具栏显式保存；地图坐标由宿主回调确认即自动保存）。
  *
  * 画布不持有行程数据，也不调用服务；`data` 只用于渲染与读取当前值，
  * `trip` 是语义操作的作用对象。宿主切换数据时画布内的选中态按稳定 ID 重新解析，
@@ -616,6 +616,7 @@ export function ItineraryCanvas({
             dayNo={selected?.dayNo ?? 1}
             place={selectedPlace}
             {...(panelRating ? { rating: panelRating } : {})}
+            rawPlace={selected ? (trip.places[selected.placeKey] ?? null) : null}
             onClose={handleClosePanel}
             onAttrsChange={handleAttrsChange}
             onRatingChange={handleRatingChange}

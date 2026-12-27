@@ -140,9 +140,10 @@ export function DraftGeometryMapPicker({
         );
         setActiveSegmentId(matched?.id ?? '');
       } else {
-        // 未定位地点没有坐标，不能作为地图聚焦目标；保持全程视野让用户就近选点。
-        setSpotKey(placeLocated(placeKey) ? placeKey : '');
+        // 未定位地点没有坐标：不改当前聚焦目标，保持当前地图视野/缩放让用户就近选点，
+        // 避免切回全程视野触发重新适配（与行程地图同规则）。
         setActiveSegmentId('');
+        if (placeLocated(placeKey)) setSpotKey(placeKey);
       }
       pick.start(input, { manual: false });
     },
@@ -169,7 +170,8 @@ export function DraftGeometryMapPicker({
   }, []);
 
   const session = pick.session;
-  const focusKeys = spotKey ? [spotKey] : [];
+  // 必须稳定引用：每次渲染新建空数组会让 MapView 的聚焦 effect 反复回退到全程视野，打断选点时的缩放。
+  const focusKeys = useMemo(() => (spotKey ? [spotKey] : []), [spotKey]);
   const pickBar =
     session?.map ? (
       <CoordinatePickBar

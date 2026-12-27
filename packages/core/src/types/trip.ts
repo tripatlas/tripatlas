@@ -101,8 +101,10 @@ export interface Place {
 
 /** 地点补充信息（地点补充 PlaceInfo）。 */
 export interface PlaceInfo {
-  /** 描述。 */
+  /** 看点描述。 */
   desc?: string;
+  /** 怎么到（交通/到达方式提示）。 */
+  getting_there?: string;
   /** 吃什么。 */
   food?: string;
   /** 攻略链接。 */

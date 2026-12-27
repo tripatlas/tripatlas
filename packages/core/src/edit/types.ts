@@ -13,6 +13,16 @@ export interface PlaceAttrsPatch {
   lng?: number;
   address?: string;
   open_note?: string;
+  /** 景点看点（tips.note）；`undefined` 表示删除。 */
+  tips_note?: string;
+  /** 怎么到（tips.getting_there）；`undefined` 表示删除。 */
+  getting_there?: string;
+  /** 吃什么（tips.food）；`undefined` 表示删除。 */
+  food?: string;
+  /** 着装提示（tips.dress）；`undefined` 表示删除。 */
+  dress?: string;
+  /** 票务说明（ticket.note）；`undefined` 表示删除。 */
+  ticket_note?: string;
 }
 
 /** 地点评分/判断补丁（值为 `undefined` 表示删除该可选字段）。 */
@@ -23,4 +33,6 @@ export interface RatingPatch {
   platform?: string;
   ticket?: string;
   evidence?: string;
+  /** 注意事项（rating.risk 编译入口径）。 */
+  risk?: string;
 }

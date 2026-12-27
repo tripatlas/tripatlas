@@ -20,6 +20,7 @@ import { OnlineRouterProvider } from './AppRouter.js';
 import { CapabilityProvider, CLOUD_CAPABILITIES } from './appCapabilities.js';
 import { AppHandoffPrompt } from './components/AppHandoffPrompt.js';
 import { SyncChangeNotice } from './components/SyncChangeNotice.js';
+import { AiGenerationProvider } from './aiGenerationTracker.js';
 
 /** 共享应用根组件属性。 */
 export interface OnlineAppProps {
@@ -56,9 +57,11 @@ export function OnlineApp({
         <OnlineAuthProvider auth={authPort}>
           <SessionProvider>
             <OnlineServicesProvider services={services}>
-              <OnlineRouterProvider key={contentKey} {...(router ? { router } : {})} />
-              <SyncChangeNotice />
-              <AppHandoffPrompt />
+              <AiGenerationProvider>
+                <OnlineRouterProvider key={contentKey} {...(router ? { router } : {})} />
+                <SyncChangeNotice />
+                <AppHandoffPrompt />
+              </AiGenerationProvider>
             </OnlineServicesProvider>
           </SessionProvider>
         </OnlineAuthProvider>

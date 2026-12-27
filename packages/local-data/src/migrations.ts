@@ -4,6 +4,8 @@ export interface Migration {
   readonly version: number;
   readonly name: string;
   readonly statements: readonly string[];
+  /** 需要在事务内逐行处理数据时使用；在 statements 之后、写入 user_version 之前执行。 */
+  readonly run?: (tx: SqliteExecutor) => Promise<void>;
 }
 
 export async function getUserVersion(executor: SqliteExecutor): Promise<number> {
@@ -45,6 +47,7 @@ export async function migrate(driver: SqliteDriver, migrations: readonly Migrati
       for (const statement of migration.statements) {
         await tx.execute(statement);
       }
+      if (migration.run) await migration.run(tx);
       await tx.execute(`PRAGMA user_version = ${migration.version}`);
     });
     applied = migration.version;

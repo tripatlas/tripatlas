@@ -8,9 +8,10 @@
  * 【本文件负责三件事】
  * 1. 把权限（`itinerary:write`）与「是否正在看历史版本」翻译成可切换的编辑模式：
  *    有写权限且在看当前行程时，默认仅查看；点工具栏「编辑」进入编辑态后，
- *    才显示行内编辑 / 拖拽 / 添加地点 / 坐标等入口；查看历史版本恢复只读；
+ *    才显示行内文字 / 拖拽 / 添加地点等入口；地图内坐标修改不依赖编辑态，确认即自动保存；
+ *    查看历史版本恢复只读；
  * 2. 把编辑缓冲 hook（本地工作副本 + 显式保存快照）接到 `ItineraryCanvas`；
- *    编辑态工具栏提供撤销 / 重做 / 取消 / 保存，改动不会自动保存；
+ *    编辑态工具栏提供撤销 / 重做 / 取消 / 保存，普通字段改动不会自动保存；
  * 3. 保存状态与错误通过悬浮提示反馈（成功自动消失，失败可重试并手动关闭），
  *    取消编辑、切换分区或离开页面时若有未保存修改会先确认（保存 / 不保存 / 继续编辑）。
  *    「记一笔」仍独立可用（只依赖 `expense:create`），在只读视图下也可记账。
@@ -29,9 +30,10 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
-import { Icon } from '../components/Icon.js';
 import { ItineraryCanvas } from '../components/ItineraryCanvas.js';
+import { ItineraryEditToolbar } from '../components/ItineraryEditToolbar.js';
 import { RecordOverlay } from '../components/RecordOverlay.js';
+import { opForAttrsPatch } from '../lib/placeEditFields.js';
 import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
 import type { TripNodeDetail } from '../components/TripSurface.js';
 import { useTripShell, type TripShell } from '../hooks/useTripShell.js';
@@ -131,6 +133,36 @@ export function ItineraryTab({
 
   const editingRef = useRef(editing);
   editingRef.current = editing;
+
+  /** 地图坐标编辑独立自动保存：不进入编辑态、不顺带提交其它未保存字段。 */
+  const [coordsError, setCoordsError] = useState<string | null>(null);
+  const saveCoordsAuto = useCallback(
+    async (placeKey: string, point: { lat: number; lng: number }): Promise<boolean> => {
+      setCoordsError(null);
+      const message = await editingRef.current.saveCoordinates((current) =>
+        opForAttrsPatch(current, placeKey, { lat: point.lat, lng: point.lng }),
+      );
+      if (message) {
+        setCoordsError(message);
+        return false;
+      }
+      setCoordsError(null);
+      return true;
+    },
+    [],
+  );
+  const clearCoordsAuto = useCallback(async (placeKey: string): Promise<boolean> => {
+    setCoordsError(null);
+    const message = await editingRef.current.saveCoordinates((current) =>
+      opForAttrsPatch(current, placeKey, { lat: undefined, lng: undefined }),
+    );
+    if (message) {
+      setCoordsError(message);
+      return false;
+    }
+    setCoordsError(null);
+    return true;
+  }, []);
 
   /**
    * 离开前的未保存确认：保存并离开 / 不保存离开 / 继续编辑。
@@ -463,9 +495,10 @@ export function ItineraryTab({
         data={currentData}
         canEdit={editingActive}
         canEditCoords={canEdit}
-        onCoordPickStart={() => {
-          if (!editMode && canEdit) setEditMode(true);
-        }}
+        onSaveCoords={saveCoordsAuto}
+        onClearCoords={clearCoordsAuto}
+        coordsError={coordsError}
+        onCoordPickStart={() => setCoordsError(null)}
         onApply={editing.apply}
         hostRef={shell.hostRef}
         focusKeys={shell.state.focusKeys}
@@ -479,83 +512,21 @@ export function ItineraryTab({
         onMapOpen={() => setMapOpen(true)}
         mapToggleTestId="itinerary-map-toggle"
         toolbarAction={
-          canEdit ? (
-            editingActive ? (
-              <>
-                {editing.canUndo ? (
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    className="ta-trip-tool-btn"
-                    aria-label="撤销"
-                    title="撤销"
-                    onClick={() => editing.undo()}
-                    data-testid="itinerary-edit-undo"
-                    sx={{ minWidth: 32, width: 32, height: 32, minHeight: 32, p: 0 }}
-                  >
-                    <Icon name="undo" size={15} />
-                  </Button>
-                ) : null}
-                {editing.canRedo ? (
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    className="ta-trip-tool-btn"
-                    aria-label="重做"
-                    title="重做"
-                    onClick={() => editing.redo()}
-                    data-testid="itinerary-edit-redo"
-                    sx={{ minWidth: 32, width: 32, height: 32, minHeight: 32, p: 0 }}
-                  >
-                    <Icon name="redo" size={15} />
-                  </Button>
-                ) : null}
-                <Button
-                  size="small"
-                  variant="text"
-                  className="ta-trip-cancel-btn"
-                  aria-label="取消编辑"
-                  title="取消编辑，放弃未保存的修改"
-                  onClick={handleCancelEdit}
-                  data-testid="itinerary-edit-cancel"
-                  sx={{ minHeight: 32, height: 32, py: 0, px: 1, fontSize: 12.5, whiteSpace: 'nowrap' }}
-                >
-                  <span className="ta-trip-btn-label">取消</span>
-                </Button>
-                <Button
-                  size="small"
-                  variant="contained"
-                  disableElevation
-                  className={`ta-trip-save-btn${editing.dirty ? ' ta-trip-save-btn--dirty' : ''}`}
-                  aria-label="保存修改"
-                  title="保存修改"
-                  disabled={!editing.dirty || editing.saving || inConflict}
-                  onClick={() => {
-                    void editing.save();
-                  }}
-                  data-testid="itinerary-edit-save"
-                  sx={{ minHeight: 32, height: 32, py: 0, px: 1.25, fontSize: 12.5, whiteSpace: 'nowrap' }}
-                >
-                  <span className="ta-trip-btn-label">{editing.saving ? '保存中…' : '保存'}</span>
-                </Button>
-              </>
-            ) : (
-              <Button
-                size="small"
-                variant="outlined"
-                className="ta-trip-edit-toggle"
-                startIcon={<Icon name="pencil" size={15} />}
-                aria-label="开启编辑"
-                aria-pressed={false}
-                title="开启编辑，修改行程（修改后需手动保存）"
-                onClick={() => setEditMode(true)}
-                data-testid="itinerary-edit-toggle"
-                sx={{ minHeight: 32, height: 32, py: 0, px: 1.25, fontSize: 12.5, whiteSpace: 'nowrap' }}
-              >
-                <span className="ta-action-label">编辑</span>
-              </Button>
-            )
-          ) : undefined
+          <ItineraryEditToolbar
+            canEdit={canEdit}
+            editing={editingActive}
+            dirty={editing.dirty}
+            saving={editing.saving}
+            canUndo={editing.canUndo}
+            canRedo={editing.canRedo}
+            inConflict={inConflict}
+            testIdPrefix="itinerary"
+            onEdit={() => setEditMode(true)}
+            onUndo={() => editing.undo()}
+            onRedo={() => editing.redo()}
+            onCancel={handleCancelEdit}
+            onSave={() => void editing.save()}
+          />
         }
         recordSlot={
           /* 「记一笔」叠加层：叠在渲染器画出的真实 DOM 上（不重画任何行程内容）。 */

@@ -6,8 +6,8 @@
  * - 降级形态**唯一**：凭证缺失 / 引擎没起来 / 5s 未就绪 / 离线 一律渲染
  * **自带示意图**（`SketchMap`：公开瓦片 + SVG 点线），**不白屏、不报错**；
  * 瓦片也拉不到时只剩 SVG 点线，仍可看行程。
- * - 用户可见文案只有两档：`地图` / `示意图`，失败统一为「在线地图暂不可用，显示示意图」——
- * 不向用户解释凭证、供应商、坐标系这些他们既改不了也不关心的事。
+ * - 失败时保留唯一保底形态（示意图），但降级条区分原因（网络不可用 / 当前来源未授权 /
+ *   授权校验失败 / 加载失败），不暴露凭证、供应商细节或内部堆栈；宿主网络恢复时自动重试一次。
  * - 供应商可替换：实际渲染委托给 `src/lib/mapAdapter.ts` 的适配器。
  *
  * 【为什么降级只留示意图】只给一串「地点 · 坐标」时，用户看到的是清单而不是地图，
@@ -33,9 +33,32 @@ import {
   type MapPickSession,
 } from '../lib/mapAdapter';
 import { SketchMap } from './SketchMap';
+import { getHostPort } from '../host.js';
+
+/** 把适配器的失败码/错误信息翻译成降级条可读原因（不暴露密钥或内部堆栈）。 */
+function mapFailureText(code: string | null | undefined): string {
+  const text = String(code ?? '').toLowerCase();
+  if (text.includes('invalid_user_domain')) return '地图服务未授权当前应用来源';
+  if (
+    text.includes('invalid_user_scode') ||
+    text.includes('userkey_plat_nomatch') ||
+    text.includes('invalid_user_key')
+  ) {
+    return '在线地图授权校验失败';
+  }
+  if (text.includes('network') || text.includes('timeout')) return '网络不可用，在线地图加载失败';
+  return '在线地图加载失败';
+}
 
 export { positionMapPopup };
 export type { PopupPosition };
+
+/** 地点看板分组顺序与标题（与每日行程地点行共用同一套字段模型）。 */
+const PLACE_CARD_GROUPS: ReadonlyArray<{ key: PlaceCard['fields'][number]['group']; title: string }> = [
+  { key: 'info', title: '实用信息' },
+  { key: 'tips', title: '看点与贴士' },
+  { key: 'rating', title: '口碑依据' },
+];
 
 /** 地图视图属性。 */
 export interface MapViewProps {
@@ -214,7 +237,7 @@ export function MapView({
         if (!instance) {
           setOnline(false);
           setDegraded(true);
-          setReason('在线地图暂不可用，显示示意图');
+          setReason(`${mapFailureText(adapter.getLastError?.())}，显示示意图`);
           setRetrying(false);
           return;
         }
@@ -241,7 +264,7 @@ export function MapView({
         if (!cancelled) {
           setOnline(false);
           setDegraded(true);
-          setReason('在线地图暂不可用，显示示意图');
+          setReason(`${mapFailureText(adapter.getLastError?.())}，显示示意图`);
           setRetrying(false);
         }
       });
@@ -316,6 +339,19 @@ export function MapView({
     setDegraded(false);
     setRetryNonce((nonce) => nonce + 1);
   };
+
+  /** 断网导致降级后，宿主网络恢复时自动重建一次在线地图。 */
+  useEffect(() => {
+    const unsubscribe = getHostPort().subscribeOnline?.(() => {
+      if (!enableMap || !isMapConfigured() || online || retrying) return;
+      setDegraded(false);
+      setRetrying(true);
+      setRetryNonce((nonce) => nonce + 1);
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, [enableMap, online, retrying]);
 
   /**
    * 是否给「重新加载地图」按钮：只有**已配置凭证但建不出来**才给。
@@ -440,17 +476,44 @@ export function MapView({
     >
       <div className="ta-map-popup__head">
         <b>{placeCard.title}</b>
+        {placeCard.typeLabel ? (
+          <span className="ta-map-popup__type" data-place-type>
+            {placeCard.typeLabel}
+          </span>
+        ) : null}
         {onClearSpot ? (
           <button type="button" onClick={handleClosePopup} aria-label="关闭看板">
             ✕
           </button>
         ) : null}
       </div>
-      {placeCard.lines.map((line, index) => (
-        <div className="ta-map-popup__row" key={`${spotKey}-line-${index}`}>
-          {line}
+      {placeCard.badges.length > 0 ? (
+        <div className="ta-map-popup__badges" data-testid="map-info-badges">
+          {placeCard.badges.map((badge) => (
+            <span className="ta-map-popup__badge" data-badge={badge.key} key={badge.key}>
+              <b>{badge.label}</b>
+              <span>{badge.value}</span>
+            </span>
+          ))}
         </div>
-      ))}
+      ) : null}
+      {PLACE_CARD_GROUPS.map((group) => {
+        const rows = placeCard.fields.filter((field) => field.group === group.key);
+        if (rows.length === 0) return null;
+        return (
+          <section className="ta-map-popup__group" data-field-group={group.key} key={group.key}>
+            <div className="ta-map-popup__group-title">{group.title}</div>
+            <dl className="ta-map-popup__fields">
+              {rows.map((field) => (
+                <div className="ta-map-popup__field" data-field={field.key} key={field.key}>
+                  <dt>{field.label}</dt>
+                  <dd>{field.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        );
+      })}
       {placeCard.link && safeLinkHref ? (
         <div className="ta-map-popup__row">
           <a href={safeLinkHref} target="_blank" rel="noreferrer">
@@ -517,18 +580,11 @@ export function MapView({
         }}
       />
       {!degraded && !online ? (
+        // 在线地图初始化期间只显示中性加载占位，不再先铺示意图瓦片再闪切成在线地图。
         <div className="ta-map-pending-viz" aria-hidden="true">
-          <SketchMap
-            payload={payload}
-            focusKeys={focusKeys}
-            activeSegmentId={activeSegmentId}
-            {...(filter ? { filter } : {})}
-            {...(spotKey ? { spotKey } : {})}
-            {...(onClearSpot ? { onClearSpot } : {})}
-            onSelectPlace={selectPlace}
-            onSelectSegment={selectSegment}
-            onAnchorChange={handleAnchorChange}
-          />
+          <div className="ta-map-loading" data-testid="map-loading">
+            正在加载地图…
+          </div>
         </div>
       ) : null}
       {/* 重试期间：降级条浮在底图上方（`#map` 是 position:relative），只换按钮文案与可点状态 */}

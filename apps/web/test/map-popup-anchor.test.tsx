@@ -35,7 +35,12 @@ const PAYLOAD: MapPayload = {
   },
 };
 
-const PLACE_CARD = { title: '甲地', lines: ['第一行'] };
+const PLACE_CARD = {
+  title: '甲地',
+  typeLabel: '景点',
+  badges: [{ key: 'verdict', label: '取舍', value: '必去' }],
+  fields: [{ key: 'address', group: 'info' as const, label: '地址', value: '第一行' }],
+};
 
 /** 让 jsdom 中的容器与看板拥有可测量的尺寸。 */
 function stubElementSizes(): () => void {

@@ -242,7 +242,7 @@ export function createItineraryService(deps: {
     const activeStore = existing ?? store;
     const { plan, access } = await requireAccess(planId, 'itinerary:write', activeStore);
     if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能保存行程，请先恢复');
-    const kind = options.kind ?? 'version';
+    const requestedKind = options.kind ?? 'version';
 
     const hasOps = Array.isArray(options.ops);
     if (hasOps === (options.trip !== undefined)) {
@@ -272,12 +272,11 @@ export function createItineraryService(deps: {
       }
     }
 
-    // 派生关系只指向编号版本：基于快照的编辑归一到该快照的基线版本。
+    // 编号版本沿用显式基线；快照的基线在事务内统一解析为编号版本，避免写出无基线的非法快照。
     const normalizeBaselineId = (source: ItineraryVersionDetail | undefined): string | null => {
       if (!source) return null;
       return source.kind === 'snapshot' ? (source.derivedFromVersionId ?? null) : source.id;
     };
-    const baselineId = normalizeBaselineId(base);
 
     let prepared: Awaited<ReturnType<typeof prepareStoredTripWithGeometry>>;
     try {
@@ -301,7 +300,7 @@ export function createItineraryService(deps: {
     const baseDetail: ItineraryVersionDetail = {
       id: newId,
       planId,
-      kind,
+      kind: requestedKind,
       versionNo: 0,
       source: options.source ?? 'manual',
       ...(options.importLevel ? { importLevel: options.importLevel } : {}),
@@ -318,7 +317,6 @@ export function createItineraryService(deps: {
       data: view,
       phases,
       ...(options.importReport !== undefined ? { importReport: options.importReport } : {}),
-      ...(baselineId ? { derivedFromVersionId: baselineId } : {}),
     };
 
     return activeStore.transaction(async (tx) => {
@@ -332,6 +330,33 @@ export function createItineraryService(deps: {
           throw new AppError('CONFLICT', '行程已被其他修改更新，请刷新后重试');
         }
       }
+
+      // 快照必须指向编号基线：先沿显式基线/当前快照的派生链上溯，再回退到本计划最新的编号版本；
+      // 计划里没有任何编号版本时不能写出孤立快照，改为创建首个编号版本。
+      const allVersions = await tx.itinerary.listByPlan(planId);
+      const resolveSnapshotBaseline = (): string | null => {
+        let cursor = options.baseVersionId ?? currentActive?.derivedFromVersionId ?? currentActive?.id ?? null;
+        const seen = new Set<string>();
+        for (let depth = 0; cursor && depth < 20 && !seen.has(cursor); depth += 1) {
+          seen.add(cursor);
+          const candidate = allVersions.find((item) => item.id === cursor);
+          if (!candidate) break;
+          if (candidate.kind !== 'snapshot') return candidate.id;
+          cursor = candidate.derivedFromVersionId ?? null;
+        }
+        const numbered = allVersions
+          .filter((item) => item.kind !== 'snapshot')
+          .sort((a, b) => b.versionNo - a.versionNo);
+        return numbered[0]?.id ?? null;
+      };
+      const snapshotBaselineId = requestedKind === 'snapshot' ? resolveSnapshotBaseline() : null;
+      const kind: 'version' | 'snapshot' = snapshotBaselineId ? 'snapshot' : 'version';
+      const baselineId = kind === 'snapshot' ? snapshotBaselineId : normalizeBaselineId(base);
+      const versionBase: ItineraryVersionDetail = {
+        ...baseDetail,
+        kind,
+        ...(baselineId ? { derivedFromVersionId: baselineId } : {}),
+      };
 
       const bumpPlan = async (): Promise<void> => {
         await tx.plans.update({
@@ -382,7 +407,7 @@ export function createItineraryService(deps: {
           (member) => member.role === 'owner' && member.status === 'active',
         );
         const toInsert: ItineraryVersionDetail = {
-          ...baseDetail,
+          ...versionBase,
           versionNo: 0,
           displayOrder: 0,
           createdBy: access.memberId ?? ownerMember?.id ?? 'local-owner',
@@ -409,7 +434,7 @@ export function createItineraryService(deps: {
         (member) => member.role === 'owner' && member.status === 'active',
       );
       const toInsert: ItineraryVersionDetail = {
-        ...baseDetail,
+        ...versionBase,
         versionNo,
         displayOrder: versionNo,
         createdBy: access.memberId ?? ownerMember?.id ?? 'local-owner',

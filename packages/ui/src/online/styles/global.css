@@ -614,7 +614,7 @@ h1, h2, h3, p{
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  padding: 16px;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
   box-sizing: border-box;
 }
 
@@ -1085,15 +1085,45 @@ article.daycard > .ta-rec__panel{
   background: var(--surface-2);
 }
 
-/* 在线底图初始化期间先垫同一套示意图：首帧就有路线与落点，不先给空白画布再跳变。 */
+/* 在线底图初始化期间只显示中性加载占位，避免示意图瓦片先出现再闪切成在线地图。 */
 .ta-map-pending-viz{
   position: absolute;
   inset: 0;
   z-index: 0;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
   pointer-events: none;
+  background: var(--surface-2);
+}
+
+.ta-map-loading{
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sub);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ta-map-loading::before{
+  content: '';
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: ta-map-spin .8s linear infinite;
+}
+
+@keyframes ta-map-spin{
+  to{ transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce){
+  .ta-map-loading::before{ animation: none; }
 }
 
 /* 地图点击看板（落点 / 看点）：默认锚定在标记上方，贴边时翻转并夹在容器内 */
@@ -1143,13 +1173,37 @@ article.daycard > .ta-rec__panel{
 @media (prefers-reduced-motion: reduce){
   .ta-map-popup{ animation: none; }
 }
-.ta-map-popup__head{ display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
-.ta-map-popup__head b{ flex: 1; min-width: 0; }
+.ta-map-popup__head{ display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.ta-map-popup__head b{ flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; }
+.ta-map-popup__type{
+  flex: none; padding: 0 6px; border-radius: 999px; background: var(--soft);
+  color: var(--accent); font-size: 10.5px; font-weight: 700; line-height: 1.7; white-space: nowrap;
+}
 .ta-map-popup__head button{
   flex: none; border: 0; background: transparent; color: var(--sub); cursor: pointer; font-size: 13px;
+  min-width: 24px; min-height: 24px;
 }
-.ta-map-popup__row{ margin-top: 4px; white-space: normal; overflow-wrap: anywhere; }
-.ta-map-popup__row a{ color: var(--accent); }
+.ta-map-popup__badges{ display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.ta-map-popup__badge{
+  display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 6px; border-radius: 6px;
+  background: var(--soft); font-size: 11px; line-height: 1.55;
+}
+.ta-map-popup__badge b{ color: var(--muted); font-weight: 600; }
+.ta-map-popup__badge span{ color: var(--ink); }
+.ta-map-popup__group{ margin-top: 8px; }
+.ta-map-popup__group-title{ font-size: 10.5px; font-weight: 700; color: var(--muted); line-height: 1.5; letter-spacing: .02em; }
+.ta-map-popup__fields{ margin: 3px 0 0; padding: 0; display: grid; gap: 3px; }
+.ta-map-popup__field{ display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.ta-map-popup__field dt{
+  flex: none; min-width: 52px; margin: 0; padding: 0 5px; border-radius: 5px; background: var(--soft);
+  color: var(--muted); font-size: 10.5px; font-weight: 700; line-height: 1.75; text-align: center; white-space: nowrap;
+}
+.ta-map-popup__field dd{
+  flex: 1; min-width: 0; margin: 0; color: var(--body-ink, var(--ink)); font-size: 11.5px; line-height: 1.65;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.ta-map-popup__row{ margin-top: 6px; white-space: normal; overflow-wrap: anywhere; }
+.ta-map-popup__row a{ color: var(--accent); font-weight: 600; }
 
 .ta-map-degraded__bar{
   display: flex;
@@ -2300,7 +2354,8 @@ article.daycard > .ta-rec__panel{
   position: absolute;
   left: 0;
   right: 0;
-  top: 0;
+  /* 全屏地图从状态栏下方开始绘制，避免底图控件与状态栏重叠；关闭按钮已自带顶部安全区。 */
+  top: env(safe-area-inset-top, 0px);
   bottom: 50%;
   transition: bottom 0.18s ease;
 }
@@ -2325,7 +2380,7 @@ article.daycard > .ta-rec__panel{
 .ta-map-overlay__close{
   position: absolute;
   top: calc(10px + env(safe-area-inset-top));
-  right: 12px;
+  right: calc(12px + env(safe-area-inset-right, 0px));
   z-index: 4;
   width: 36px;
   height: 36px;
@@ -3216,6 +3271,19 @@ article.daycard > .ta-rec__panel{
   background: var(--accent);
   border-color: var(--accent);
   color: var(--card);
+}
+
+/* 地图浮层日期筛选：手机与粗指针设备保持至少 44px 的触控目标。 */
+@media (max-width: 768px), (pointer: coarse){
+  .ta-day-chip{
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 8px 12px;
+  }
 }
 
 .ta-itinerary-toolbar{
@@ -6622,7 +6690,10 @@ body.ti-edit-drag-active{
 }
 
 .ta-map-sheet__days .ta-day-chip{
-  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
 }
 
 .ta-map-sheet__pick{
@@ -8679,6 +8750,21 @@ body[data-plan-shell="focus"]{
   height: auto;
 }
 
+/* 专注子页（如同步冲突）没有顶栏代替消费安全区：内容滚动容器自行避让状态栏与横屏刘海。 */
+.ta-focus-shell > .ta-content:not(.ta-content--flush){
+  padding-top: calc(var(--ta-gutter) + env(safe-area-inset-top, 0px));
+  padding-left: calc(var(--ta-gutter) + env(safe-area-inset-left, 0px));
+  padding-right: calc(var(--ta-gutter) + env(safe-area-inset-right, 0px));
+}
+
+/* 手机全屏分享弹窗：标题栏与底部动作区避开状态栏和手势条。 */
+.ta-share-dialog .MuiDialogTitle-root{
+  padding-top: calc(16px + env(safe-area-inset-top, 0px));
+}
+.ta-share-dialog .MuiDialogActions-root{
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
 .ta-focus-shell > .ta-content.ta-content--flush{
   display: flex;
   flex-direction: column;
@@ -9471,9 +9557,9 @@ body[data-plan-shell="focus"]{
     inset: -6px;
   }
 
-  /* 节点记一笔视觉 30px：热区各向外 7px 达到 44px。 */
+  /* 节点记一笔视觉 30px：热区各向外 9px，横屏桌面壳缩放下仍保持 ≥44px。 */
   .trip-render-host .noderow > .ta-rec__act.ta-rec__node-act::after{
-    inset: -7px;
+    inset: -9px;
   }
 
   /* 行程头部工具条（地图 / 撤销 / 重做 / 编辑）：32px 紧凑图标钮 + 透明 44px 热区 */
@@ -9504,7 +9590,7 @@ body[data-plan-shell="focus"]{
   .ta-shell .trip-render-host #app .sidehead .frow .chips button::after{
     content: '';
     position: absolute;
-    inset: -7px -2px;
+    inset: -9px -5px;
   }
 }
 
@@ -10015,7 +10101,7 @@ body[data-plan-shell="focus"]{
 
   .ta-profile-actions .MuiButton-root{
     width: 100%;
-    min-height: 42px;
+    min-height: 44px;
   }
 }
 
@@ -10604,7 +10690,8 @@ body[data-plan-shell="focus"]{
     box-sizing: border-box;
     display: flex;
     align-items: center;
-    min-height: calc(56px + env(safe-area-inset-top));
+    /* 56px 内容高度 + 上下 6px 内边距的取整余量，避免高 DPI 下亚像素舍入少于 52px 内容区。 */
+    min-height: calc(58px + env(safe-area-inset-top));
     padding-top: calc(6px + env(safe-area-inset-top));
     padding-bottom: 6px;
     padding-left: calc(8px + env(safe-area-inset-left));
@@ -10676,7 +10763,7 @@ body[data-plan-shell="focus"]{
     padding-top: 16px;
   }
 
-  /* 计划内右上角「更多」：由隐形的裸图标改为可见圆形按钮 */
+  /* 计划内右上角「更多」：保持 44px 触控热区，无外圈 */
   .ta-plan-more-trigger.ta-plan-iconbtn{
     width: 44px;
     height: 44px;
@@ -10694,18 +10781,18 @@ body[data-plan-shell="focus"]{
   padding-top: 18px;
 }
 
-/* 计划内「更多」按钮：桌面与手机统一可见样式 */
+/* 计划内「更多」按钮：裸图标 + 触控热区，不画外圈 */
 .ta-plan-more-trigger.ta-plan-iconbtn{
   width: 40px;
   height: 40px;
   min-width: 40px;
   min-height: 40px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: var(--card);
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
   color: var(--ink);
   box-shadow: none;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 @media (max-width: 768px), (pointer: coarse){
@@ -10725,8 +10812,7 @@ body[data-plan-shell="focus"]{
 .ta-plan-more-trigger.ta-plan-iconbtn:hover,
 .ta-plan-more-trigger.ta-plan-iconbtn[aria-expanded="true"]{
   background: var(--surface-2);
-  border-color: var(--accent-line);
-  color: var(--accent);
+  color: var(--ink);
 }
 
 .ta-plan-more-trigger.ta-plan-iconbtn svg{

@@ -365,6 +365,96 @@ describe('移动远程在线扩展适配器', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('管理员访问控制接口与 Web 端保持同一路径、方法和分页参数', async () => {
+    const { transport, calls } = createTransport((request) => {
+      if (request.path === '/api/admin/registration-policy' && request.method === 'GET') {
+        return {
+          status: 200,
+          json: {
+            mode: 'invite_only',
+            email_verification_enabled: true,
+            mail_verified: true,
+            updated_at: null,
+            updated_by: null,
+          },
+        };
+      }
+      if (request.path === '/api/admin/registration-policy' && request.method === 'PUT') {
+        return {
+          status: 200,
+          json: {
+            mode: 'open',
+            email_verification_enabled: false,
+            mail_verified: false,
+            updated_at: null,
+            updated_by: null,
+          },
+        };
+      }
+      if (request.path === '/api/admin/mail-config' && request.method === 'GET') {
+        return { status: 200, json: { configured: false, verified: false } };
+      }
+      if (request.path === '/api/admin/mail-config' && request.method === 'PUT') {
+        return { status: 200, json: { configured: true, verified: false } };
+      }
+      if (request.path === '/api/admin/mail-config/test') {
+        return { status: 200, json: { configured: true, verified: true } };
+      }
+      if (request.path === '/api/admin/invite-links' && request.method === 'GET') {
+        return { status: 200, json: { items: [{ id: 'inv-1' }], total: 1, page: 2, pageSize: 10 } };
+      }
+      if (request.path === '/api/admin/invite-links' && request.method === 'POST') {
+        return { status: 200, json: { link: { id: 'inv-2' }, token: 'secret', path: '/join/secret' } };
+      }
+      if (request.path === '/api/admin/invite-links/inv-2/revoke') {
+        return { status: 200, json: { id: 'inv-2', status: 'revoked' } };
+      }
+      if (request.path === '/api/admin/invite-links/inv-2/users') {
+        return { status: 200, json: { items: [{ user_id: 'u3' }], total: 1, page: 1, pageSize: 20 } };
+      }
+      return { status: 404, json: {} };
+    });
+    const remote = createRemoteOnlineServices({ transport, getSnapshot: () => snapshot(true) });
+
+    const policy = await remote.admin.getRegistrationPolicy?.();
+    expect(policy?.mode).toBe('invite_only');
+    await remote.admin.saveRegistrationPolicy?.({ mode: 'open', email_verification_enabled: false });
+    await remote.admin.getMailConfig?.();
+    await remote.admin.saveMailConfig?.({
+      host: 'smtp.example.com',
+      port: 465,
+      secure: 'tls',
+      username: 'mailer',
+      password: 'pw',
+      from_name: 'TripAtlas',
+      from_address: 'noreply@example.com',
+    });
+    await remote.admin.testMailConfig?.('u@example.com');
+    const links = await remote.admin.listInviteLinks?.({ page: 2, pageSize: 10 });
+    expect(links?.items[0]).toMatchObject({ id: 'inv-1' });
+    const created = await remote.admin.createInviteLink?.({ note: '同事', max_uses: 3, expires_in_days: 7 });
+    expect(created?.token).toBe('secret');
+    await remote.admin.revokeInviteLink?.('inv-2');
+    const users = await remote.admin.listInviteLinkUsers?.('inv-2', { page: 1, pageSize: 20 });
+    expect(users?.items[0]).toMatchObject({ user_id: 'u3' });
+
+    expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+      'GET /api/admin/registration-policy',
+      'PUT /api/admin/registration-policy',
+      'GET /api/admin/mail-config',
+      'PUT /api/admin/mail-config',
+      'POST /api/admin/mail-config/test',
+      'GET /api/admin/invite-links',
+      'POST /api/admin/invite-links',
+      'POST /api/admin/invite-links/inv-2/revoke',
+      'GET /api/admin/invite-links/inv-2/users',
+    ]);
+    expect(calls[1]?.json).toEqual({ mode: 'open', email_verification_enabled: false });
+    expect(calls[4]?.json).toEqual({ to: 'u@example.com' });
+    expect(calls[5]?.query).toEqual({ page: '2', pageSize: '10' });
+    expect(calls[8]?.query).toEqual({ page: '1', pageSize: '20' });
+  });
+
   it('非 2xx 响应解析服务端错误码与文案', async () => {
     const { transport } = createTransport(() => ({
       status: 403,

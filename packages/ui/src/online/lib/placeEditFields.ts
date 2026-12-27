@@ -22,7 +22,7 @@ import {
 } from '@tripatlas/core/constants';
 import type { Place, PlaceRating } from '@tripatlas/core/types';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
-import type { Trip, TripOp, TripPlacePatch, TripPlaceRatingPatch, TripPlaceType } from '@tripatlas/core';
+import type { Trip, TripOp, TripPlace, TripPlacePatch, TripPlaceRatingPatch, TripPlaceType } from '@tripatlas/core';
 
 /** 只读视图的旧地点类型 → 行程地点类型。 */
 const LEGACY_TO_TRIP_PLACE_TYPE: Record<string, TripPlaceType> = {
@@ -44,6 +44,24 @@ export function opForAttrsPatch(trip: Trip, placeId: string, patch: PlaceAttrsPa
   if (patch.type !== undefined) next.type = LEGACY_TO_TRIP_PLACE_TYPE[patch.type] ?? 'spot';
   if ('address' in patch) next.address = patch.address ?? null;
   if ('open_note' in patch) next.open_note = patch.open_note ?? null;
+  const tipsPatch: NonNullable<TripPlacePatch['tips']> = {};
+  if ('tips_note' in patch) tipsPatch.note = patch.tips_note ?? null;
+  if ('getting_there' in patch) tipsPatch.getting_there = patch.getting_there ?? null;
+  if ('food' in patch) tipsPatch.food = patch.food ?? null;
+  if ('dress' in patch) tipsPatch.dress = patch.dress ?? null;
+  if (Object.keys(tipsPatch).length > 0) next.tips = tipsPatch;
+  if ('ticket_note' in patch) {
+    const note = patch.ticket_note?.trim() ?? '';
+    const existing = current.ticket;
+    if (note !== '') {
+      next.ticket = existing ? { ...existing, note } : { low: 0, high: 0, note };
+    } else if (existing && (existing.low > 0 || existing.high > 0 || existing.optional)) {
+      const { note: _removed, ...rest } = existing;
+      next.ticket = rest;
+    } else {
+      next.ticket = null;
+    }
+  }
   const hasLat = Object.prototype.hasOwnProperty.call(patch, 'lat');
   const hasLng = Object.prototype.hasOwnProperty.call(patch, 'lng');
   if (hasLat || hasLng) {
@@ -62,7 +80,7 @@ export function opForAttrsPatch(trip: Trip, placeId: string, patch: PlaceAttrsPa
   return { op: 'updatePlace', place_id: placeId, patch: next };
 }
 
-/** 详情栏「口碑」提交 → 行程 `updatePlace` 操作（只保留 verdict / duration / evidence）。 */
+/** 详情栏「口碑」提交 → 行程 `updatePlace` 操作（verdict / duration / evidence / risk）。 */
 export function opForRatingPatch(trip: Trip, placeId: string, patch: RatingPatch): TripOp {
   if (!trip.places[placeId]) throw new Error('地点不存在');
   if ('score' in patch || 'platform' in patch || 'ticket' in patch) {
@@ -72,16 +90,28 @@ export function opForRatingPatch(trip: Trip, placeId: string, patch: RatingPatch
   if ('verdict' in patch) rating.verdict = patch.verdict ?? null;
   if ('duration' in patch) rating.duration = patch.duration ?? null;
   if ('evidence' in patch) rating.evidence = patch.evidence ?? null;
+  if ('risk' in patch) rating.risk = patch.risk ?? null;
   if (Object.keys(rating).length === 0) throw new Error('没有可保存的修改');
   if (rating.evidence != null) rating.evidence = rating.evidence.trim();
+  if (rating.risk != null) rating.risk = rating.risk.trim();
   return { op: 'updatePlace', place_id: placeId, patch: { rating } };
 }
 
-/** 属性文本字段的 key。 */
-export type PlaceAttrFieldKey = 'name' | 'lat' | 'lng' | 'address' | 'open_note';
+/** 属性文本字段的 key（含与地点卡片一一对应的贴士/票务说明字段）。 */
+export type PlaceAttrFieldKey =
+  | 'name'
+  | 'lat'
+  | 'lng'
+  | 'address'
+  | 'open_note'
+  | 'tips_note'
+  | 'getting_there'
+  | 'food'
+  | 'dress'
+  | 'ticket_note';
 
 /** 口碑文本字段的 key。 */
-export type PlaceRatingFieldKey = 'score' | 'duration' | 'platform' | 'ticket' | 'evidence';
+export type PlaceRatingFieldKey = 'score' | 'duration' | 'platform' | 'ticket' | 'evidence' | 'risk';
 
 /** 一个文本表单项的描述（`.tsx` 只按它渲染，不认识底层字段）。 */
 export interface EditTextField {
@@ -199,7 +229,52 @@ export function placeRatingTextFields(rating?: PlaceRating): EditTextField[] {
   return [
     { key: 'duration', label: '建议时长', testId: 'place-rating-duration', value: rating?.duration ?? '' },
     { key: 'evidence', label: '口碑依据', testId: 'place-rating-evidence', value: rating?.evidence ?? '' },
+    { key: 'risk', label: '注意事项', testId: 'place-rating-risk', value: rating?.risk_flag ?? '' },
   ];
+}
+
+/**
+ * 与地点卡片一一对应的贴士 / 票务说明表单项（原始行程地点为真源）。
+ * 标签与每日地点行、地图弹窗的字段名保持一致：看点 / 怎么到 / 吃什么 / 着装 / 票务说明。
+ */
+export function placeTipsTextFields(place?: TripPlace | null): EditTextField[] {
+  return [
+    { key: 'tips_note', label: '看点', testId: 'place-tips-note', value: place?.tips?.note ?? '' },
+    {
+      key: 'getting_there',
+      label: '怎么到',
+      testId: 'place-tips-getting-there',
+      value: place?.tips?.getting_there ?? '',
+    },
+    { key: 'food', label: '吃什么', testId: 'place-tips-food', value: place?.tips?.food ?? '' },
+    { key: 'dress', label: '着装', testId: 'place-tips-dress', value: place?.tips?.dress ?? '' },
+    {
+      key: 'ticket_note',
+      label: '票务说明',
+      testId: 'place-ticket-note',
+      value: place?.ticket?.note ?? '',
+    },
+  ];
+}
+
+/** 把贴士/票务说明表单项的一次提交翻译成 `PlaceAttrsPatch`；无变化返回 null。 */
+export function toTipsPatch(key: string, text: string, place?: TripPlace | null): PlaceAttrsPatch | null {
+  const trimmed = text.trim();
+  const next = trimmed === '' ? undefined : text;
+  switch (key) {
+    case 'tips_note':
+      return next === (place?.tips?.note || undefined) ? null : { tips_note: next };
+    case 'getting_there':
+      return next === (place?.tips?.getting_there || undefined) ? null : { getting_there: next };
+    case 'food':
+      return next === (place?.tips?.food || undefined) ? null : { food: next };
+    case 'dress':
+      return next === (place?.tips?.dress || undefined) ? null : { dress: next };
+    case 'ticket_note':
+      return next === (place?.ticket?.note || undefined) ? null : { ticket_note: next };
+    default:
+      return null;
+  }
 }
 
 /**
@@ -324,6 +399,8 @@ export function toRatingPatch(key: string, text: string, rating?: PlaceRating): 
       return next === rating?.duration ? null : { duration: next };
     case 'evidence':
       return next === rating?.evidence ? null : { evidence: next };
+    case 'risk':
+      return next === rating?.risk_flag ? null : { risk: next };
     default:
       return null;
   }

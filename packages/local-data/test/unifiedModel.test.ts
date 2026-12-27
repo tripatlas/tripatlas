@@ -70,7 +70,7 @@ describe('local schema baseline', () => {
     await driver.open();
     await migrate(driver, LOCAL_MIGRATIONS);
     const version = await driver.query<{ user_version: number }>('PRAGMA user_version');
-    expect(version[0]?.user_version).toBe(3);
+    expect(version[0]?.user_version).toBe(4);
     await migrate(driver, LOCAL_MIGRATIONS);
 
     const planColumns = (await driver.query<{ name: string }>('PRAGMA table_info(plans)')).map((row) => row.name);
@@ -127,6 +127,63 @@ describe('local schema baseline', () => {
     await insertVersion('v2', 2);
     const count = await driver.query<{ total: number }>('SELECT COUNT(*) AS total FROM itinerary_versions');
     expect(Number(count[0]?.total)).toBe(2);
+  });
+
+  it('v4 迁移为无编号基线的旧快照补基线，或把孤立快照改为编号版本', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tripatlas-v4-repair-'));
+    tempDirs.push(dir);
+    const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
+    drivers.push(driver);
+    await driver.open();
+    await migrate(driver, LOCAL_MIGRATIONS.filter((item) => item.version <= 3));
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    for (const planId of ['p1', 'p2']) {
+      await driver.execute(
+        `INSERT INTO plans (id, title, origin, destinations_json, travelers, preferences_json,
+          member_roles_json, owner_user_id, revision, created_at, updated_at)
+         VALUES (?, '计划', '', '[]', 1, '{}', '[]', 'local-owner', 0, ?, ?)`,
+        [planId, createdAt, createdAt],
+      );
+    }
+    const insert = (id: string, planId: string, kind: 'version' | 'snapshot', versionNo: number | null, derived: string | null) =>
+      driver.execute(
+        `INSERT INTO itinerary_versions (id, plan_id, kind, version_no, display_order, data_json, phases_json,
+          fingerprint, contract_version, renderer_version, source, import_level, derived_from_version_id,
+          created_by, title, day_count, created_at)
+         VALUES (?, ?, ?, ?, ?, '{}', '[]', 'sha256:x', '2.0', '1.5', 'manual', 'L1', ?, 'local-owner', '版本', 0, ?)`,
+        [id, planId, kind, versionNo, versionNo ?? 0, derived, createdAt],
+      );
+    await insert('p1-v1', 'p1', 'version', 1, null);
+    await insert('p1-bad', 'p1', 'snapshot', null, null);
+    await insert('p2-bad-a', 'p2', 'snapshot', null, null);
+    await insert('p2-bad-b', 'p2', 'snapshot', null, null);
+
+    await migrate(driver, LOCAL_MIGRATIONS);
+
+    const repaired = await driver.query<{
+      id: string;
+      kind: string;
+      version_no: number | null;
+      display_order: number;
+      derived_from_version_id: string | null;
+    }>('SELECT id, kind, version_no, display_order, derived_from_version_id FROM itinerary_versions ORDER BY id');
+    const byId = new Map(repaired.map((row) => [row.id, row]));
+    expect(byId.get('p1-bad')).toMatchObject({
+      kind: 'snapshot',
+      version_no: null,
+      derived_from_version_id: 'p1-v1',
+    });
+    // 计划没有任何编号版本时，第一行孤立快照改为编号版本，其余快照归一到该编号基线。
+    expect(byId.get('p2-bad-a')).toMatchObject({
+      kind: 'version',
+      version_no: 1,
+      derived_from_version_id: null,
+    });
+    expect(byId.get('p2-bad-b')).toMatchObject({
+      kind: 'snapshot',
+      version_no: null,
+      derived_from_version_id: 'p2-bad-a',
+    });
   });
 
   it('rejects local databases whose user_version is newer than supported migrations', async () => {

@@ -173,6 +173,10 @@ jobs:
           fi
           echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
       - name: 构建 Android 发布包
+        env:
+          VITE_AMAP_KEY: ${{ secrets.VITE_AMAP_KEY || (needs.verify.outputs.publish != 'true' && 'ci-placeholder-amap-key' || '') }}
+          VITE_AMAP_SECURITY_CODE: ${{ secrets.VITE_AMAP_SECURITY_CODE }}
+          VITE_TENCENT_KEY: ${{ secrets.VITE_TENCENT_KEY }}
         run: npm run android:release --workspace=@tripatlas/mobile
       - name: 校验 Android 签名指纹与版本
         shell: bash

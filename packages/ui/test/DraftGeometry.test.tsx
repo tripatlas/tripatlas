@@ -403,7 +403,7 @@ describe('草稿工作台 · 当前草稿可编辑坐标', () => {
     });
     expect(container.querySelector<HTMLElement>('.trip-render-host')?.getAttribute('data-ta-editing')).not.toBe('1');
 
-    fireEvent.click(screen.getByTestId('draft-only-view-toggle'));
+    fireEvent.click(screen.getByTestId('draft-edit-toggle'));
     await waitFor(() => {
       const host = container.querySelector<HTMLElement>('.trip-render-host');
       expect(host?.getAttribute('data-ta-editing')).toBe('1');
@@ -436,15 +436,16 @@ describe('草稿工作台 · 当前草稿可编辑坐标', () => {
     fireEvent.click(screen.getByTestId('coord-confirm'));
     await waitFor(() => expect(screen.queryByTestId('coord-dialog')).toBeNull());
 
-    // 行程视图立即反映手动坐标，随后防抖保存到草稿
+    // 行程视图立即反映手动坐标；普通字段与详情栏坐标仍只在显式点「保存」时写入草稿。
     await waitFor(() =>
       expect(screen.getByTestId('place-geo-status').getAttribute('data-geo-status')).toBe('exact'),
     );
     expect(screen.getByTestId('place-geo-status').textContent).toContain('手动标点');
+    expect(services.drafts.updateDraft).not.toHaveBeenCalled();
+    expect((screen.getByTestId('draft-edit-save') as HTMLButtonElement).disabled).toBe(false);
 
-    await waitFor(() => expect(services.drafts.updateDraft).toHaveBeenCalledTimes(1), {
-      timeout: 2000,
-    });
+    fireEvent.click(screen.getByTestId('draft-edit-save'));
+    await waitFor(() => expect(services.drafts.updateDraft).toHaveBeenCalledTimes(1));
     const [draftId, savedTrip] = vi.mocked(services.drafts.updateDraft).mock.calls[0]!;
     expect(draftId).toBe('draft-1');
     const place = (savedTrip as Trip).places['mao-residence'];

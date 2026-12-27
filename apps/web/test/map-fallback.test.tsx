@@ -9,7 +9,7 @@ import '../src/mapProvider';
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import type { MapPayload } from '@tripatlas/core/renderer';
 import { MapView } from '@tripatlas/ui/online';
 import { filterSketchPayload } from '@tripatlas/ui/online';
@@ -20,6 +20,7 @@ import {
   mapBackendLabel,
   registerMapAdapter,
   setMapAdapter,
+  type MapInstance,
 } from '@tripatlas/ui/online';
 
 /** 构造一份地图载荷。 */
@@ -163,10 +164,36 @@ describe('地图降级', () => {
     expect(located.length).toBeGreaterThan(0);
     expect(sketch.querySelectorAll('circle').length).toBe(located.length);
     // 说清楚为什么不是真实地图
-    expect(screen.getByText(/在线地图暂不可用，显示示意图/)).toBeTruthy();
+    expect(screen.getByText(/在线地图.*显示示意图/)).toBeTruthy();
     expect(screen.queryByTestId('map-canvas')).toBeNull();
     // 降级后同样不存在「看列表」切换
     expect(screen.queryByRole('button', { name: '看列表' })).toBeNull();
+  });
+
+  it('在线地图初始化期间只显示中性加载占位，不先闪出示意图瓦片', async () => {
+    let resolveMap: ((value: MapInstance | null) => void) | undefined;
+    registerMapAdapter({
+      id: 'qa-pending',
+      displayName: 'QA 延迟适配器',
+      isConfigured: () => true,
+      createMap: () =>
+        new Promise<MapInstance | null>((resolve) => {
+          resolveMap = resolve;
+        }),
+    });
+    setMapAdapter('qa-pending');
+    render(<MapView payload={PAYLOAD} />);
+
+    expect(screen.getByTestId('map-loading').textContent).toContain('正在加载地图');
+    expect(screen.queryByTestId('map-sketch')).toBeNull();
+
+    await act(async () => {
+      resolveMap?.({ focus: () => undefined, destroy: () => undefined });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId('map-canvas')).toBeTruthy());
+    expect(screen.queryByTestId('map-loading')).toBeNull();
+    expect(screen.queryByTestId('map-sketch')).toBeNull();
   });
 
   it('分享页关闭地图时也不建真实地图', () => {

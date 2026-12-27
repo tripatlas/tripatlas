@@ -1186,6 +1186,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
         maxWidth="xs"
         fullWidth
         fullScreen={isMobile}
+        PaperProps={{ className: 'ta-share-dialog' }}
         data-testid="share-link-dialog"
       >
         <DialogTitle>创建分享链接</DialogTitle>

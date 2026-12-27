@@ -990,3 +990,26 @@
   .ta-workspace__preview .trip-render-host{padding-bottom:108px}
   .ta-workspace .ta-workspace__compare{padding:0 var(--ta-compare-pad-x, 10px) 112px}
 }
+
+/* ══════════ 草稿工作台：全屏覆盖层的安全区（状态栏 / 横屏刘海 / 底部手势区） ══════════ */
+.ta-workspace{
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* 页头避让顶部状态栏：选择器优先级压过上方手机紧凑尺寸的 padding 简写，避免被覆盖。 */
+.ta-workspace .ta-workspace__head{
+  padding-top: calc(6px + env(safe-area-inset-top, 0px));
+  padding-right: 10px;
+  padding-bottom: 6px;
+  padding-left: 10px;
+}
+
+@media (max-width: 768px){
+  .ta-workspace .ta-workspace__head{
+    padding-top: calc(5px + env(safe-area-inset-top, 0px));
+    padding-right: 8px;
+    padding-bottom: 5px;
+    padding-left: 8px;
+  }
+}

@@ -40,7 +40,13 @@ describe('MapView 地点卡片链接白名单', () => {
         payload={PAYLOAD}
         enableMap={false}
         spotKey="a"
-        placeCard={{ title: '甲地', lines: ['第一行'], link: { label: '详细攻略 ↗', href } }}
+        placeCard={{
+          title: '甲地',
+          typeLabel: '景点',
+          badges: [],
+          fields: [{ key: 'address', group: 'info', label: '地址', value: '第一行' }],
+          link: { label: '详细攻略 ↗', href },
+        }}
       />,
     );
     const card = screen.getByTestId('map-info-card');
@@ -57,7 +63,9 @@ describe('MapView 地点卡片链接白名单', () => {
         spotKey="a"
         placeCard={{
           title: '甲地',
-          lines: ['第一行'],
+          typeLabel: '景点',
+          badges: [],
+          fields: [{ key: 'address', group: 'info', label: '地址', value: '第一行' }],
           link: { label: '详细攻略 ↗', href: '  https://example.test/guide  ' },
         }}
       />,

@@ -193,6 +193,11 @@ ${tabRules}
 .livedetail{list-style:none;margin:2px 0 0;padding:0 0 0 44px;font-size:11.5px;color:var(--sub);line-height:1.7}
 .nodebody .livedetail{padding-left:0;margin-top:0;display:grid;gap:2px}
 .livedetail li{overflow-wrap:anywhere}
+.ptype{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--soft);color:var(--muted);font-size:10.5px;font-weight:700;line-height:1.7;vertical-align:2px;white-space:nowrap}
+.nodebody .ld-row{display:flex;align-items:flex-start;gap:8px;line-height:1.65}
+.ld-label{flex:none;min-width:52px;padding:0 5px;border-radius:5px;background:var(--soft);color:var(--muted);font-size:10.5px;font-weight:700;line-height:1.75;text-align:center;white-space:nowrap}
+.ld-value{flex:1;min-width:0;color:var(--body-ink);font-size:11.5px;overflow-wrap:anywhere}
+.livedetail-group--link{padding-left:0}
 .livedetail-link{color:var(--accent);font-weight:600;text-decoration:none}
 .livedetail-link:hover,.livedetail-link:focus-visible{text-decoration:underline}
 .daynote-row{display:flex;align-items:flex-start;gap:8px;margin:12px 0 2px}

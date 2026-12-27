@@ -118,6 +118,8 @@ export interface MapAdapter {
     onSelectPlace?: (key: string) => void,
     onSelectSegment?: (segmentId: string) => void,
   ) => Promise<MapInstance | null>;
+  /** 最近一次建图失败的诊断码/信息（如 network_timeout、INVALID_USER_DOMAIN），供降级条区分原因与重试。 */
+  getLastError?: () => string | null;
 }
 
 /** 从高德 / 腾讯事件坐标对象中读出 GCJ-02 经纬度。 */
@@ -343,13 +345,17 @@ function applyAmapSecurityConfig(): void {
  *
  * @returns SDK 对象；加载失败返回 `null`（调用方降级）。
  */
+let amapLastError: string | null = null;
+
 function loadAmap(): Promise<AMapLike | null> {
   if (amapPromise) return amapPromise;
   const key = getAmapKey();
   if (!key) {
+    amapLastError = 'missing_key';
     amapPromise = Promise.resolve(null);
     return amapPromise;
   }
+  amapLastError = null;
   const promise = new Promise<AMapLike | null>((resolve) => {
     if (typeof window === 'undefined') {
       resolve(null);
@@ -370,16 +376,22 @@ function loadAmap(): Promise<AMapLike | null> {
       settled = true;
       resolve(value);
     };
-    const timer = setTimeout(() => done(null), MAP_SDK_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      amapLastError = 'network_timeout';
+      done(null);
+    }, MAP_SDK_TIMEOUT_MS);
     const script = document.createElement('script');
     script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}`;
     script.async = true;
     script.onload = () => {
       clearTimeout(timer);
-      done((window as unknown as { AMap?: AMapLike }).AMap ?? null);
+      const sdk = (window as unknown as { AMap?: AMapLike }).AMap ?? null;
+      if (!sdk) amapLastError = 'sdk_unavailable';
+      done(sdk);
     };
     script.onerror = () => {
       clearTimeout(timer);
+      amapLastError = 'network_error';
       done(null);
     };
     document.head.appendChild(script);
@@ -408,6 +420,7 @@ export const amapAdapter: MapAdapter = {
   id: 'amap',
   displayName: '高德地图',
   isConfigured: () => getAmapKey().length > 0,
+  getLastError: () => amapLastError,
   createMap: async (
     container: HTMLElement,
     payload: MapPayload,
@@ -626,8 +639,10 @@ export const amapAdapter: MapAdapter = {
           }
         },
       };
-    } catch {
-      // 初始化异常一律降级，不抛给页面。
+    } catch (cause) {
+      // 初始化异常一律降级，不抛给页面；保留错误信息（如高德鉴权错误码）供降级条展示原因。
+      const detail = cause instanceof Error ? cause.message : String(cause ?? '');
+      amapLastError = detail || 'init_failed';
       return null;
     }
   },

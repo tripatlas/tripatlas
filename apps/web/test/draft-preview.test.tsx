@@ -372,13 +372,13 @@ describe('应用草稿 · 预览与提交', () => {
     expect(draftsApi.apply).not.toHaveBeenCalled();
   });
 
-  it('打开应用前先刷写未到防抖时间的待保存编辑', async () => {
+  it('有未保存编辑时打开应用先确认保存；保存后才打开应用弹窗，不自动保存', async () => {
     const { container } = renderWorkspace();
     await screen.findByTestId('draft-workspace');
     await waitFor(() => {
       expect(container.querySelector('[data-eid="day:1:slot:morning"]')).not.toBeNull();
     });
-    fireEvent.click(screen.getByTestId('draft-only-view-toggle'));
+    fireEvent.click(screen.getByTestId('draft-edit-toggle'));
     await waitFor(() => {
       const host = container.querySelector<HTMLElement>('.trip-render-host');
       expect(host?.getAttribute('data-ta-editing')).toBe('1');
@@ -392,10 +392,17 @@ describe('应用草稿 · 预览与提交', () => {
     const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
     fireEvent.change(input, { target: { value: '应用前刚改的行程' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(screen.getByTestId('draft-save-status').textContent).toContain('保存中');
+    // 普通字段编辑不会自动保存，也不出现保存中状态。
+    expect(screen.queryByTestId('draft-save-status')).toBeNull();
     expect(draftsApi.update).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('draft-apply-open'));
+    // 先弹未保存确认；未确认前不会打开应用弹窗，也不会落库。
+    expect(await screen.findByTestId('draft-unsaved-dialog')).toBeTruthy();
+    expect(screen.queryByTestId('draft-apply-dialog')).toBeNull();
+    expect(draftsApi.update).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('draft-unsaved-save'));
     await screen.findByTestId('draft-apply-dialog');
     await waitPreviewReady();
 
@@ -403,11 +410,6 @@ describe('应用草稿 · 预览与提交', () => {
     const flushedTrip = vi.mocked(draftsApi.update).mock.calls[0]![1];
     expect(flushedTrip.days[0]?.slot_overviews?.morning).toBe('应用前刚改的行程');
     expect(flushedTrip.days[0]?.steps[0]?.do).toBe('游览云岭古城墙');
-    const callsAtOpen = vi.mocked(draftsApi.update).mock.calls.length;
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 520));
-    });
-    expect(vi.mocked(draftsApi.update).mock.calls.length).toBe(callsAtOpen);
   });
 
   it('冲突未选择前禁用应用；选择用草稿后预览与提交都带上 resolutions', async () => {

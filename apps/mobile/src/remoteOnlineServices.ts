@@ -30,12 +30,22 @@ import {
   type McpConfigInput,
   type McpConfigView,
   type MemberRole,
+  type OnlineAdminPageQuery,
   type OnlineAdminPlanDetail,
   type OnlineAdminQuery,
   type OnlineCollaborationServices,
+  type OnlineCreateInviteLinkInput,
   type OnlineCreateShareLinkOptions,
+  type OnlineCreatedInviteLink,
+  type OnlineInviteLinkUserView,
+  type OnlineInviteLinkView,
+  type OnlineMailConfigInput,
+  type OnlineMailConfigView,
   type OnlineMember,
+  type OnlinePagedResult,
   type OnlinePublicPlanDTO,
+  type OnlineRegistrationMode,
+  type OnlineRegistrationPolicyView,
   type OnlineServices,
   type PagedResponse,
   type PlatformAiConfigProfileInput,
@@ -500,6 +510,29 @@ export function createRemoteOnlineServices(
     refreshAiCatalog: () => call<AiCatalogView>('POST', '/api/ai-catalog/refresh', { json: {} }),
     saveAiCatalogAutoRefresh: (input: AiCatalogAutoRefreshInput) =>
       call<AiCatalogView>('PUT', '/api/admin/ai-catalog/auto-refresh', { json: input }),
+    getRegistrationPolicy: () =>
+      call<OnlineRegistrationPolicyView>('GET', '/api/admin/registration-policy'),
+    saveRegistrationPolicy: (input: { mode: OnlineRegistrationMode; email_verification_enabled: boolean }) =>
+      call<OnlineRegistrationPolicyView>('PUT', '/api/admin/registration-policy', { json: input }),
+    getMailConfig: () => call<OnlineMailConfigView>('GET', '/api/admin/mail-config'),
+    saveMailConfig: (input: OnlineMailConfigInput) =>
+      call<OnlineMailConfigView>('PUT', '/api/admin/mail-config', { json: input }),
+    testMailConfig: (to: string) =>
+      call<OnlineMailConfigView>('POST', '/api/admin/mail-config/test', { json: { to } }),
+    listInviteLinks: (query: OnlineAdminPageQuery = {}) =>
+      call<OnlinePagedResult<OnlineInviteLinkView>>('GET', '/api/admin/invite-links', {
+        query: { page: query.page ?? 1, pageSize: query.pageSize ?? 20 },
+      }),
+    createInviteLink: (input: OnlineCreateInviteLinkInput) =>
+      call<OnlineCreatedInviteLink>('POST', '/api/admin/invite-links', { json: input }),
+    revokeInviteLink: (id: string) =>
+      call<OnlineInviteLinkView>('POST', `/api/admin/invite-links/${encodeURIComponent(id)}/revoke`),
+    listInviteLinkUsers: (id: string, query: OnlineAdminPageQuery = {}) =>
+      call<OnlinePagedResult<OnlineInviteLinkUserView>>(
+        'GET',
+        `/api/admin/invite-links/${encodeURIComponent(id)}/users`,
+        { query: { page: query.page ?? 1, pageSize: query.pageSize ?? 20 } },
+      ),
   };
 
   const share: OnlineServices['share'] = {

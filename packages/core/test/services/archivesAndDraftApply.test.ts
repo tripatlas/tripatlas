@@ -38,7 +38,7 @@ function trip(overrides: Partial<Trip> = {}): Trip {
   };
 }
 
-async function setup() {
+async function setup(options: { withBase?: boolean } = {}) {
   const baseStore = createMemoryWorkspaceStore();
   const draftMap = new Map<string, DraftRecord>();
   const store: WorkspaceStore = {
@@ -101,7 +101,11 @@ async function setup() {
     operatorBinding: () => binding,
   });
   const drafts = createDraftService({ store, itinerary, clock });
-  return { store, itinerary, drafts, draftMap, base: await itinerary.saveVersion('p1', { trip: trip(), source: 'manual' }) };
+  const base =
+    options.withBase === false
+      ? undefined
+      : await itinerary.saveVersion('p1', { trip: trip(), source: 'manual' });
+  return { store, itinerary, drafts, draftMap, base: base as NonNullable<typeof base> };
 }
 
 function seedDraft(
@@ -203,6 +207,49 @@ describe('存档与草稿安全应用（核心服务）', () => {
     const replay = await drafts.apply('draft-1');
     expect(replay.version.id).toBe(applied.version.id);
     expect((await itinerary.listArchives('p1')).filter((item) => item.archiveKind === 'auto')).toHaveLength(1);
+  });
+
+  it('草稿缺少基线或基线是快照时，应用结果仍是带编号基线的合法快照', async () => {
+    const { itinerary, drafts, draftMap, base } = await setup();
+    const baseVersion = base!;
+    const current = await itinerary.saveVersion('p1', {
+      trip: mutateField(baseVersion.trip, 'do', '当前补充：清晨出发'),
+      source: 'manual',
+      mode: 'snapshot',
+      baseVersionId: baseVersion.id,
+    });
+    expect(current.kind).toBe('snapshot');
+    expect(current.derivedFromVersionId).toBe(baseVersion.id);
+
+    // 草稿以快照为基线、甚至没有基线，都不能写出无基线快照。
+    seedDraft(draftMap, mutateField(baseVersion.trip, 'note', '草稿补充：带水'), current.id, {
+      baseVersionId: current.id,
+      baseVersionNo: undefined as unknown as number,
+    });
+    const applied = await drafts.apply('draft-1');
+    expect(applied.version.kind).toBe('snapshot');
+    expect(applied.version.derivedFromVersionId).toBe(baseVersion.id);
+
+    const second = await setup({ withBase: false });
+    seedDraft(second.draftMap, mutateField(trip(), 'note', '无基线草稿'), '', {
+      baseVersionId: null,
+      baseVersionNo: 0,
+    });
+    const appliedWithoutBase = await second.drafts.apply('draft-1');
+    expect(appliedWithoutBase.version.kind).toBe('version');
+    expect(appliedWithoutBase.version.versionNo).toBe(1);
+  });
+
+  it('计划没有任何编号版本时，首次保存快照会落成编号版本', async () => {
+    const { itinerary } = await setup({ withBase: false });
+    const saved = await itinerary.saveVersion('p1', {
+      trip: trip(),
+      source: 'manual',
+      mode: 'snapshot',
+    });
+    expect(saved.kind).toBe('version');
+    expect(saved.versionNo).toBe(1);
+    expect(saved.derivedFromVersionId).toBeUndefined();
   });
 
   it('同字段冲突先阻止应用，选择后应用且不丢当前其他修改', async () => {

@@ -28,8 +28,8 @@ import { useAsyncData } from '../hooks/useAsyncData.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useTripShell } from '../hooks/useTripShell.js';
 import { useManualPlanSync } from '../hooks/useManualPlanSync.js';
-import { useAiGenerationJob } from '../hooks/useAiGenerationJob.js';
-import { AiJobBanner } from '../components/AiJobBanner.js';
+import { useAiGenerationTracker } from '../aiGenerationTracker.js';
+import type { AiGenerationJob } from '../types/ai.js';
 import { getHostPort } from '../host.js';
 import type { Member } from '@tripatlas/core/types';
 import {
@@ -210,6 +210,16 @@ export function PlanWorkspaceLayout(): JSX.Element {
     if (rawTab) setLastBaseTab(rawTab);
   }, [rawTab]);
   const tab = rawTab ?? lastBaseTab;
+  // 持久工作区自己渲染分区、不渲染子路由 Outlet：未知子路径 / 裸计划地址在这里归位到行程分区，
+  // 否则会保留未知 hash 同时显示行程面板。覆盖层地址（存档 / 草稿 / 资料）不在此处理。
+  const unknownSection = rawTab === null && overlayKind === null;
+  useEffect(() => {
+    if (!planId || !unknownSection) return;
+    navigate(`/plans/${encodeURIComponent(planId)}/itinerary`, {
+      replace: true,
+      state: location.state ?? undefined,
+    });
+  }, [location.state, navigate, planId, unknownSection]);
   // 分区保活：访问过的分区保持挂载（hidden + inert），切回时恢复滚动位置。
   const [visitedTabs, setVisitedTabs] = useState<WorkspaceTab[]>([]);
   const panelScrollRef = useRef<Partial<Record<WorkspaceTab, number>>>({});
@@ -305,11 +315,21 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const showArchivesAction = readyMember && tab === 'itinerary' && canReadItinerary;
   const showAiAction = readyMember && tab === 'itinerary' && aiEnabled && Boolean(version) && canReadItinerary;
   const showSyncAction = readyMember && plan?.sync_bound === true && Boolean(services.sync) && canReadItinerary;
-  const {
-    job: aiJob,
-    trackJob: trackAiJob,
-    dismissJob: dismissAiJob,
-  } = useAiGenerationJob(planId || null, aiEnabled && canReadItinerary);
+  const aiTracker = useAiGenerationTracker();
+  const aiJob = planId ? aiTracker.jobForPlan(planId) : null;
+  const activeAiJob = planId ? aiTracker.activeJobForPlan(planId) : null;
+  const { discoverActive: discoverAiJob, trackJob: trackAiJob } = aiTracker;
+  useEffect(() => {
+    if (!planId || !aiEnabled || !canReadItinerary) return;
+    void discoverAiJob(planId, plan?.title ?? '');
+  }, [planId, aiEnabled, canReadItinerary, plan?.title, discoverAiJob]);
+  const handleAiJobStarted = useCallback(
+    (job: AiGenerationJob) => {
+      if (!planId) return;
+      trackAiJob(planId, plan?.title ?? '', job);
+    },
+    [planId, plan?.title, trackAiJob],
+  );
 
   const noticeKey = `${uiStore.identity}::${planId}`;
   const notices = uiStore.notices[noticeKey] ?? [];
@@ -342,17 +362,6 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const lastShareUrlRef = useRef<string | null>(null);
   const appliedIntentKeyRef = useRef<string | null>(null);
   const draftsRedirectedRef = useRef<string | null>(null);
-  const openAiJobDraft = useCallback(
-    (draftId: string) => {
-      dismissAiJob();
-      navigateWithReturn(
-        navigate,
-        location,
-        `/plans/${encodeURIComponent(planId)}/drafts/${encodeURIComponent(draftId)}`,
-      );
-    },
-    [dismissAiJob, location, navigate, planId],
-  );
 
   const openArchives = useCallback((showAuto = false) => {
     setArchivesShowAuto(showAuto);
@@ -713,7 +722,12 @@ export function PlanWorkspaceLayout(): JSX.Element {
     allActions.push({ id: 'archives', group: 'section', label: '存档', testId: 'menu-archives' });
   }
   if (showAiAction) {
-    allActions.push({ id: 'ai', group: 'section', label: '和 AI 改', testId: 'menu-ai-open' });
+    allActions.push({
+      id: 'ai',
+      group: 'section',
+      label: activeAiJob ? '和 AI 改（生成中…）' : '和 AI 改',
+      testId: 'menu-ai-open',
+    });
   }
   if (showProfileAction) {
     allActions.push({ id: 'profile', group: 'plan', label: '计划资料', testId: 'menu-profile' });
@@ -1077,8 +1091,9 @@ export function PlanWorkspaceLayout(): JSX.Element {
           className="ta-plan-inline-action"
           onClick={() => setAiOpen(true)}
           data-testid="ai-drawer-open"
+          aria-label={activeAiJob ? '和 AI 改（生成中）' : '和 AI 改'}
         >
-          和 AI 改
+          {activeAiJob ? '和 AI 改 · 生成中' : '和 AI 改'}
         </Button>
       );
     }
@@ -1415,19 +1430,6 @@ export function PlanWorkspaceLayout(): JSX.Element {
       )}
 
       <main id="ta-plan-body" className="ta-plan-body">
-        {showNormal && aiEnabled && canReadItinerary && aiJob ? (
-          <AiJobBanner
-            job={aiJob}
-            onOpenDrawer={() => {
-              if (tab !== 'itinerary') {
-                navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`);
-              }
-              setAiOpen(true);
-            }}
-            onOpenDraft={openAiJobDraft}
-            onDismiss={dismissAiJob}
-          />
-        ) : null}
         {renderStateBody()}
       </main>
 
@@ -1478,7 +1480,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
           permissions={permissions}
           reopenRequest={aiReopenRequest}
           aiJob={aiJob}
-          onAiJobStarted={trackAiJob}
+          onAiJobStarted={handleAiJobStarted}
         />
       ) : null}
 

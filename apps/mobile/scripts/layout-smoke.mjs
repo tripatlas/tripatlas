@@ -690,7 +690,7 @@ async function runLayoutChecks(serial, page, results, imported) {
     }),
   );
 
-  // 地图降级：窄屏打开全屏地图浮层，无外部地图凭证/外链脚本时渲染示意图
+  // 地图浮层：带地图凭证且联网时显示在线地图；无凭证/离线/加载失败时降级为自带示意图（不外链地图脚本）。
   const mapTriggered = await page.evaluate(`(() => {
     const button = document.querySelector('[data-testid="itinerary-map-toggle"]');
     if (!button || button.disabled) return false;
@@ -701,39 +701,64 @@ async function runLayoutChecks(serial, page, results, imported) {
   await page.waitFor(
     `(() => {
       const overlay = document.querySelector('[data-testid="trip-map-overlay"]');
-      const degraded = overlay?.querySelector('.ta-map-degraded');
-      const sketch = overlay?.querySelector('[data-testid="map-sketch"]');
-      if (!degraded || !sketch) return false;
-      const rect = degraded.getBoundingClientRect();
-      return rect.width > 100 && rect.height > 100;
+      if (!overlay) return false;
+      const degraded = overlay.querySelector('.ta-map-degraded');
+      const sketch = overlay.querySelector('[data-testid="map-sketch"]');
+      const sketchRect = sketch?.getBoundingClientRect();
+      const sketchReady = Boolean(degraded && sketch && sketchRect.width > 100 && sketchRect.height > 100);
+      const online = overlay.querySelector('.amap-container, .ta-mapview__online, .ta-mapview canvas');
+      const onlineRect = online?.getBoundingClientRect();
+      const onlineReady = Boolean(online && !degraded && onlineRect.width > 100 && onlineRect.height > 100);
+      return sketchReady || onlineReady;
     })()`,
-    '地图浮层示意图降级完成',
-    20000,
+    '地图浮层就绪（在线地图或示意图）',
+    25000,
   );
   const mapState = await page.evaluate(`(() => {
     const overlay = document.querySelector('[data-testid="trip-map-overlay"]');
     const degraded = overlay?.querySelector('.ta-map-degraded');
     const sketch = overlay?.querySelector('[data-testid="map-sketch"]');
+    const online = overlay?.querySelector('.amap-container, .ta-mapview__online, .ta-mapview canvas');
+    const onlineRect = online?.getBoundingClientRect();
+    const onlineReady = Boolean(online && !degraded && onlineRect.width > 100 && onlineRect.height > 100);
+    const sketchReady = Boolean(degraded && sketch);
     const external = [...document.querySelectorAll('script[src]')]
       .map((el) => el.getAttribute('src') || '')
       .filter((src) => /amap|qq\\.com|openstreetmap/i.test(src));
     const overlayRect = overlay?.getBoundingClientRect();
     return {
+      online: onlineReady,
       degraded: Boolean(degraded),
       sketch: Boolean(sketch),
       visible:
         Boolean(overlayRect) &&
         overlayRect.width >= window.innerWidth - 1 &&
         overlayRect.height >= window.innerHeight - 1 &&
-        (degraded?.getBoundingClientRect().width ?? 0) > 100,
-      label: (degraded?.querySelector('.ta-sketch__legend')?.textContent || degraded?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80),
+        (onlineReady || sketchReady),
+      label: (degraded?.querySelector('.ta-sketch__legend')?.textContent || degraded?.textContent || '在线地图').replace(/\\s+/g, ' ').trim().slice(0, 80),
       external,
     };
   })()`);
   record(
-    '地图降级为示意图且无外链地图脚本',
-    mapState.degraded && mapState.sketch && mapState.visible && mapState.external.length === 0,
-    `label=${mapState.label || 'n/a'} external=${JSON.stringify(mapState.external)}`,
+    mapState.online ? '地图浮层显示在线地图' : '地图降级为示意图且无外链地图脚本',
+    mapState.visible &&
+      (mapState.online || (mapState.degraded && mapState.sketch && mapState.external.length === 0)),
+    `mode=${mapState.online ? 'online' : 'sketch'} label=${mapState.label || 'n/a'} external=${JSON.stringify(mapState.external)}`,
+  );
+  const mapSafe = await page.evaluate(`(() => {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top);visibility:hidden';
+    document.body.appendChild(probe);
+    const safeTop = probe.getBoundingClientRect().height;
+    probe.remove();
+    const stage = document.querySelector('.ta-map-overlay__stage')?.getBoundingClientRect();
+    const close = document.querySelector('.ta-map-overlay__close')?.getBoundingClientRect();
+    return { safeTop, stageTop: stage?.top ?? 0, closeTop: close?.top ?? 0 };
+  })()`);
+  record(
+    '地图浮层避让顶部安全区',
+    mapSafe.safeTop <= 1 || (mapSafe.stageTop >= mapSafe.safeTop - 1 && mapSafe.closeTop >= mapSafe.safeTop),
+    `safeTop=${mapSafe.safeTop.toFixed(1)} stageTop=${mapSafe.stageTop.toFixed(1)} closeTop=${mapSafe.closeTop.toFixed(1)}`,
   );
   const overlayMetrics = await page.layoutMetrics();
   record(
@@ -810,7 +835,10 @@ async function runLayoutChecks(serial, page, results, imported) {
       60000,
     );
     const profileScroll = await page.evaluate(`(() => {
-      const scroller = document.querySelector('.ta-focus-shell > .ta-content');
+      // 计划资料在工作区子页是模态弹窗（手机全屏），滚动容器为 DialogContent；兼容旧专注壳滚动容器。
+      const scroller =
+        document.querySelector('.ta-profile-dialog .ta-profile-content') ||
+        document.querySelector('.ta-focus-shell > .ta-content');
       if (!scroller) return { found: false, reason: 'missing focus scroll container' };
       const style = getComputedStyle(scroller);
       const save = document.querySelector('[data-testid="profile-save"]');

@@ -196,6 +196,7 @@ export function AiDrawer({
   const [scopeDays, setScopeDays] = useState<number[] | null>(null);
   const [requirement, setRequirement] = useState('');
   const [platformBusy, setPlatformBusy] = useState(false);
+  const [cancellingJob, setCancellingJob] = useState(false);
   const [platformError, setPlatformError] = useState<string | null>(null);
   const [toast, setToast] = useState('');
   const [copiedPatchPrompt, setCopiedPatchPrompt] = useState<string | null>(null);
@@ -372,6 +373,20 @@ export function AiDrawer({
       setPlatformError(cause instanceof Error ? cause.message : '提交生成任务失败');
     }
   }, [activeAiJob, baseVersionId, editScope, onAiJobStarted, planId, platformBusy, requirement, scenarioGuide, services, source]);
+
+  const handleCancelPlatformJob = useCallback(async (): Promise<void> => {
+    if (!aiJob || !activeAiJob || cancellingJob) return;
+    setCancellingJob(true);
+    setPlatformError(null);
+    try {
+      const next = await services.ai.cancelGeneration(aiJob.id);
+      onAiJobStarted?.(next);
+    } catch (cause) {
+      setPlatformError(cause instanceof Error ? cause.message : '取消生成任务失败');
+    } finally {
+      setCancellingJob(false);
+    }
+  }, [activeAiJob, aiJob, cancellingJob, onAiJobStarted, services]);
 
   const mcpAccess = mcp.access;
   const mcpEndpoint = mcpAccess?.endpoint ?? channels.mcp.endpoint;
@@ -1315,6 +1330,16 @@ export function AiDrawer({
               </Alert>
             ) : null}
             <div className="ta-flow-dock__row">
+              {activeAiJob ? (
+                <Button
+                  variant="outlined"
+                  data-testid="ai-platform-cancel"
+                  disabled={cancellingJob}
+                  onClick={() => void handleCancelPlatformJob()}
+                >
+                  {cancellingJob ? '正在取消…' : '取消生成'}
+                </Button>
+              ) : null}
               <Button
                 variant="contained"
                 fullWidth

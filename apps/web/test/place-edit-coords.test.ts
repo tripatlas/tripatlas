@@ -1,12 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import type { Trip, TripPlace } from '@tripatlas/core';
+import {
+  applyTripOps,
+  compileTrip,
+  normalizeTrip,
+  tripPlanContextFromPlan,
+  type Plan,
+  type Trip,
+  type TripPlace,
+} from '@tripatlas/core';
+import { buildPlaceCard } from '@tripatlas/core/renderer';
 import type { Place } from '@tripatlas/core/types';
 import {
   PLACE_GEO_STATUS_LABELS,
   opForAttrsPatch,
+  opForRatingPatch,
   placeAttrTextFields,
   placeGeoStatus,
+  placeRatingTextFields,
+  placeTipsTextFields,
+  placeTypeField,
   toAttrsPatch,
+  toRatingPatch,
+  toTipsPatch,
 } from '@tripatlas/ui/online';
 
 const legacyPlace: Place = {
@@ -54,6 +69,89 @@ describe('地点编辑栏 · 手动补点与清除', () => {
     const clear = opForAttrsPatch(tripWith(place), 'p1', { lat: undefined, lng: undefined });
     expect(clear).toMatchObject({ op: 'updatePlace', place_id: 'p1', patch: { coords: null } });
     expect(() => opForAttrsPatch(tripWith(place), 'p1', { lat: 29.12 })).toThrow(/需要同时提供纬度和经度/);
+  });
+
+  it('编辑面板的看点/怎么到/吃什么/着装/票务说明/注意事项名称与每日地点行、地图弹窗共用，并实时反映到卡片', () => {
+    const plan: Plan = {
+      id: 'plan_1',
+      owner_user_id: 'u1',
+      title: '卡片统一测试',
+      origin: '杭州',
+      destinations: ['云岭'],
+      travelers: 1,
+      preferences: {},
+      revision: 1,
+      created_at: '2031-05-01T00:00:00.000Z',
+      updated_at: '2031-05-01T00:00:00.000Z',
+    };
+    const context = tripPlanContextFromPlan(plan);
+    let trip = tripWith({
+      name: '天门山',
+      type: 'spot',
+      address: '老地址',
+      open_note: '8:00–18:00',
+      tips: { note: '旧看点', getting_there: '旧路线', food: '旧小吃', dress: '旧着装' },
+      ticket: { low: 80, high: 80, note: '旧票务' },
+      rating: { verdict: '必去', duration: '半天', evidence: '旧依据', risk: '旧注意' },
+    });
+    const rawPlace = trip.places['p1']!;
+    const compiledBefore = compileTrip(normalizeTrip(trip, context), context).view;
+    const cardBefore = buildPlaceCard(compiledBefore, 'p1');
+    // 卡片上的每个文字字段名都必须能在编辑面板找到同名字段。
+    const editorLabels = new Set([
+      placeTypeField(legacyPlace).label,
+      ...placeAttrTextFields(legacyPlace).map((field) => field.label),
+      ...placeTipsTextFields(rawPlace).map((field) => field.label),
+      ...placeRatingTextFields(compiledBefore.ratings['p1']).map((field) => field.label),
+    ]);
+    for (const field of cardBefore.fields) {
+      expect(editorLabels.has(field.label), `卡片字段「${field.label}」应在编辑面板同名可改`).toBe(true);
+      expect(field.value).not.toBe('');
+    }
+    expect(cardBefore.typeLabel).toBe('景点');
+    expect(editorLabels.has('类型')).toBe(true);
+
+    const patches = [
+      toAttrsPatch('address', '新地址', legacyPlace),
+      toAttrsPatch('open_note', '全天', legacyPlace),
+      toTipsPatch('tips_note', '新看点', rawPlace),
+      toTipsPatch('getting_there', '新路线', rawPlace),
+      toTipsPatch('food', '新小吃', rawPlace),
+      toTipsPatch('dress', '新着装', rawPlace),
+      toTipsPatch('ticket_note', '新票务', rawPlace),
+      toRatingPatch('duration', '一天', compiledBefore.ratings['p1']),
+      toRatingPatch('evidence', '新依据', compiledBefore.ratings['p1']),
+      toRatingPatch('risk', '新注意', compiledBefore.ratings['p1']),
+    ].filter((patch) => patch !== null);
+    for (const patch of patches) {
+      const isRating = 'risk' in patch || 'evidence' in patch || 'duration' in patch || 'verdict' in patch;
+      trip = applyTripOps(trip, [
+        isRating
+          ? opForRatingPatch(trip, 'p1', patch as Parameters<typeof opForRatingPatch>[2])
+          : opForAttrsPatch(trip, 'p1', patch as Parameters<typeof opForAttrsPatch>[2]),
+      ]);
+    }
+    const compiledAfter = compileTrip(normalizeTrip(trip, context), context).view;
+    const cardAfter = buildPlaceCard(compiledAfter, 'p1');
+    const valuesByLabel = Object.fromEntries(cardAfter.fields.map((field) => [field.label, field.value]));
+    expect(valuesByLabel).toMatchObject({
+      地址: '新地址',
+      开放说明: '全天',
+      看点: '新看点',
+      怎么到: '新路线',
+      吃什么: '新小吃',
+      着装: '新着装',
+      票务说明: '新票务',
+      注意事项: '新注意',
+      口碑依据: '新依据',
+    });
+    expect(cardAfter.badges).toEqual(
+      expect.arrayContaining([
+        { key: 'verdict', label: '取舍', value: '必去' },
+        { key: 'duration', label: '建议时长', value: '一天' },
+        { key: 'ticket', label: '门票', value: '¥80/人' },
+      ]),
+    );
   });
 
   it('地点定位状态优先取视图 geo_status，缺省按坐标推断并展示中文标签', () => {

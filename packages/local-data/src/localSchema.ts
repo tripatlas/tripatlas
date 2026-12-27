@@ -427,6 +427,75 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `ALTER TABLE expenses ADD COLUMN sync_conflict INTEGER NOT NULL DEFAULT 0`,
     ],
   },
+  {
+    version: 4,
+    name: 'repair_unbaselined_snapshots',
+    statements: [],
+    // 修复旧版本写出的「非存档快照没有编号基线」行：能回溯到编号版本的改指向最新编号版本，
+    // 计划里没有任何编号版本的改成编号版本；否则导出同步寄存器时会被严格校验拒绝。
+    async run(tx) {
+      const rows = await tx.query<{
+        id: string;
+        plan_id: string;
+        kind: string;
+        version_no: number | null;
+        derived_from_version_id: string | null;
+        archive_kind: string | null;
+      }>(
+        `SELECT id, plan_id, kind, version_no, derived_from_version_id, archive_kind
+           FROM itinerary_versions
+          ORDER BY plan_id, COALESCE(version_no, 0) DESC, created_at, id`,
+      );
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      const maxNoByPlan = new Map<string, number>();
+      const latestNumberedByPlan = new Map<string, string>();
+      for (const row of rows) {
+        if (row.kind !== 'version' || row.version_no === null) continue;
+        const currentMax = maxNoByPlan.get(row.plan_id) ?? 0;
+        if (row.version_no > currentMax) {
+          maxNoByPlan.set(row.plan_id, row.version_no);
+          latestNumberedByPlan.set(row.plan_id, row.id);
+        }
+      }
+      const hasNumberedBaseline = (row: (typeof rows)[number]): boolean => {
+        let cursor = row.derived_from_version_id;
+        const seen = new Set<string>();
+        while (cursor && !seen.has(cursor)) {
+          seen.add(cursor);
+          const candidate = byId.get(cursor);
+          if (!candidate || candidate.plan_id !== row.plan_id) return false;
+          if (candidate.kind !== 'snapshot') return true;
+          cursor = candidate.derived_from_version_id;
+        }
+        return false;
+      };
+      for (const row of rows) {
+        if (row.kind !== 'snapshot' || row.archive_kind !== null) continue;
+        if (hasNumberedBaseline(row)) continue;
+        const latestNumbered = latestNumberedByPlan.get(row.plan_id);
+        if (latestNumbered) {
+          await tx.execute(
+            `UPDATE itinerary_versions SET derived_from_version_id = ? WHERE id = ?`,
+            [latestNumbered, row.id],
+          );
+          row.derived_from_version_id = latestNumbered;
+          continue;
+        }
+        const nextNo = (maxNoByPlan.get(row.plan_id) ?? 0) + 1;
+        maxNoByPlan.set(row.plan_id, nextNo);
+        latestNumberedByPlan.set(row.plan_id, row.id);
+        row.kind = 'version';
+        row.version_no = nextNo;
+        row.derived_from_version_id = null;
+        await tx.execute(
+          `UPDATE itinerary_versions
+              SET kind = 'version', version_no = ?, display_order = ?, derived_from_version_id = NULL
+            WHERE id = ?`,
+          [nextNo, nextNo, row.id],
+        );
+      }
+    },
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */

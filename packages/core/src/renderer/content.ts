@@ -31,8 +31,6 @@ import { budgetItemAvg, filterBudgetItems, summarizeBudget } from '../budget/ind
 import {
   LIVE_OTHER_LABEL,
   LIVE_SLOT_LABELS,
-  placeHighlights,
-  placeNotes,
   planDayNodes,
   resolveExpenseAttribution,
   type LiveNode,
@@ -317,47 +315,47 @@ export function renderLiveNode(
   if (node.kind === 'spot') {
     const ref = node.ref ?? '';
     const placeKey = ref.indexOf('place:') === 0 ? ref.slice('place:'.length) : node.text;
-    const highlights = placeHighlights(data, placeKey);
-    const metaParts: string[] = [];
-    if (highlights.duration) {
-      metaParts.push(`<span class="mchip"><b>建议</b>${escapeHtml(highlights.duration)}</span>`);
-    }
-    if (highlights.ticket) {
-      metaParts.push(`<span class="mchip"><b>门票</b>${escapeHtml(highlights.ticket)}</span>`);
-    }
-    const meta = metaParts.length > 0 ? `<div class="meta2">${metaParts.join('')}</div>` : '';
-    const notes = placeNotes(data, placeKey);
-    const info = data.place_infos[placeKey];
-    const guideUrl = sanitizeHttpUrl(info?.guide_url);
-    const guide = guideUrl
-      ? `<li><a class="livedetail-link" href="${escapeHtml(guideUrl)}" target="_blank" rel="noopener noreferrer">详细攻略 ↗</a></li>`
+    const card = buildPlaceCard(data, placeKey);
+    // 标题行：地点名 + 口碑标签（spotHtml）后补地点类型标签；摘要要点只放取舍/建议时长/门票等键值。
+    const typeTag = card.typeLabel
+      ? `<span class="ptype" data-place-type>${escapeHtml(card.typeLabel)}</span>`
       : '';
-    // 看点与贴士分开呈现：无前缀说明是看点，带出行/实用前缀的归入贴士；攻略链接随贴士展示。
-    const highlightLines: string[] = [];
-    const tipLines: string[] = [];
-    for (const line of notes) {
-      if (/^(?:地址|吃什么|开放|票务|着装|注意|口碑来源)\s*/.test(line)) tipLines.push(line);
-      else highlightLines.push(line);
+    const metaParts = card.badges
+      .filter((badge) => badge.key !== 'verdict')
+      .map(
+        (badge) =>
+          `<span class="mchip" data-place-badge="${escapeHtml(badge.key)}"><b>${escapeHtml(badge.label)}</b>${escapeHtml(badge.value)}</span>`,
+      );
+    const meta = metaParts.length > 0 ? `<div class="meta2">${metaParts.join('')}</div>` : '';
+    const groups: Array<{ key: string; title: string }> = [
+      { key: 'info', title: '实用信息' },
+      { key: 'tips', title: '看点与贴士' },
+      { key: 'rating', title: '口碑依据' },
+    ];
+    let detailHtml = '';
+    for (const group of groups) {
+      const rows = card.fields.filter((field) => field.group === group.key);
+      if (rows.length === 0) continue;
+      detailHtml +=
+        `<div class="livedetail-group" data-field-group="${group.key}">` +
+        `<div class="livedetail-title">${group.title}</div>` +
+        `<ul class="livedetail">${rows
+          .map(
+            (field) =>
+              `<li class="ld-row" data-field="${escapeHtml(field.key)}"><span class="ld-label">${escapeHtml(field.label)}</span><span class="ld-value">${escapeHtml(field.value)}</span></li>`,
+          )
+          .join('')}</ul></div>`;
     }
-    const highlightHtml =
-      highlightLines.length === 0
-        ? ''
-        : `<div class="livedetail-group"><div class="livedetail-title">看点</div><ul class="livedetail">${highlightLines
-            .map((line) => `<li>${escapeHtml(line)}</li>`)
-            .join('')}</ul></div>`;
-    const tipItems = tipLines.map((line) => `<li>${escapeHtml(line)}</li>`).join('') + guide;
-    const tipHtml =
-      tipItems === ''
-        ? ''
-        : `<div class="livedetail-group"><div class="livedetail-title">贴士</div><ul class="livedetail">${tipItems}</ul></div>`;
-    // 景点标题行已展示评分 / 取舍 / 建议时长 / 门票，展开区只放不重复的长文本说明。
+    const guide = card.link
+      ? `<div class="livedetail-group livedetail-group--link"><a class="livedetail-link" href="${escapeHtml(card.link.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(card.link.label)}</a></div>`
+      : '';
     const more =
-      highlightHtml === '' && tipHtml === ''
+      detailHtml === '' && guide === ''
         ? ''
-        : `<details class="more2" data-place-details><summary>看点与贴士</summary>${highlightHtml}${tipHtml}</details>`;
+        : `<details class="more2" data-place-details><summary>地点详情</summary>${detailHtml}${guide}</details>`;
     return (
       `<li class="livenode sub" data-live-node="${escapeHtml(node.key)}" data-kind="spot">` +
-      `<div class="noderow"><div class="nodebody" data-place-key="${escapeHtml(placeKey)}">${spotHtml(data, placeKey)}${meta}${more}</div></div>` +
+      `<div class="noderow"><div class="nodebody" data-place-key="${escapeHtml(placeKey)}">${spotHtml(data, placeKey)}${typeTag}${meta}${more}</div></div>` +
       `</li>`
     );
   }
@@ -475,39 +473,88 @@ export function renderDayCards(ctx: RenderContext, data: TripData, filter?: DayF
   return cards.join('');
 }
 
-/** 地图点击看板的展示模型（字段名刻意中性，宿主只负责摆放，不重画内容）。 */
+/** 地点卡片字段分组：实用信息 / 看点与贴士 / 口碑依据。 */
+export type PlaceCardGroup = 'info' | 'tips' | 'rating';
+
+/** 地点卡片的一条「字段名 + 详情」项；每日行程地点行、编辑面板与地图弹窗共用同一组名称。 */
+export interface PlaceCardField {
+  key: string;
+  group: PlaceCardGroup;
+  label: string;
+  value: string;
+}
+
+/** 地点卡片摘要要点（取舍 / 建议时长 / 门票）。 */
+export interface PlaceCardBadge {
+  key: string;
+  label: string;
+  value: string;
+}
+
+/** 地点卡片的展示模型（字段名刻意中性，宿主只负责摆放，不重画内容）。 */
 export interface PlaceCard {
   title: string;
-  lines: string[];
+  typeLabel: string;
+  badges: PlaceCardBadge[];
+  fields: PlaceCardField[];
   link?: { label: string; href: string };
 }
 
 /**
- * 构建地图点击看板的内容（**唯一一份实现**）。
+ * 构建地点卡片的内容（**唯一一份实现**）。
  *
- * 渲染器运行时与 App 内的 MapView 都消费这个函数的结果：
- * 前者生成 InfoWindow，后者以纯文本节点摆放，宿主不直接读行程正文字段。
+ * 每日行程地点行、渲染器运行时 InfoWindow 与 App 内的 MapView 都消费这个函数的结果：
+ * 前两者生成带字段名/详情层级的 DOM，后者以 React 文本节点摆放，宿主不直接读行程正文字段。
+ * 字段名称与编辑面板保持一致（[data-field] 的 key 对应编辑表单项）。
+ *
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须自包含（只调用 sanitizeHttpUrl）。
  *
  * @param data 行程数据（唯一真源）
  * @param key 地点 key
  */
 export function buildPlaceCard(data: TripData, key: string): PlaceCard {
   const place = data.places.find((item) => item.key === key);
-  if (!place) return { title: '', lines: [] };
+  const typeLabels: Record<string, string> = {
+    spot: '景点',
+    food: '餐饮',
+    city: '城市',
+    area: '片区',
+    station: '车站',
+    airport: '机场',
+    hotel: '住宿',
+    air: '机场',
+    road: '车站',
+  };
+  if (!place) return { title: '', typeLabel: '', badges: [], fields: [] };
   const info = data.place_infos[key];
-  const guideUrl = sanitizeHttpUrl(info?.guide_url);
   const rating = data.ratings[key];
-  const lines: string[] = [];
-  const ratingParts: string[] = [];
-  if (rating?.score) ratingParts.push(`口碑 ★${rating.score}`);
-  if (rating?.verdict) ratingParts.push(rating.verdict);
-  if (rating?.duration) ratingParts.push(`建议 ${rating.duration}`);
-  if (rating?.ticket) ratingParts.push(`门票 ${rating.ticket}`);
-  if (ratingParts.length > 0) lines.push(ratingParts.join(' · '));
-  for (const note of placeNotes(data, key)) lines.push(note);
+  const guideUrl = sanitizeHttpUrl(info?.guide_url);
+  const rawType = String(place.place_type ?? place.type ?? '');
+  const typeLabel = typeLabels[rawType] ?? '地点';
+  const badges: PlaceCardBadge[] = [];
+  if (rating?.verdict) badges.push({ key: 'verdict', label: '取舍', value: rating.verdict });
+  if (rating?.duration) badges.push({ key: 'duration', label: '建议时长', value: rating.duration });
+  if (rating?.ticket) badges.push({ key: 'ticket', label: '门票', value: rating.ticket });
+  const fields: PlaceCardField[] = [];
+  const pushField = (fieldKey: string, group: PlaceCardGroup, label: string, value: string | undefined | null): void => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (text !== '') fields.push({ key: fieldKey, group, label, value: text });
+  };
+  // 名称作标题、类型作标签、坐标由地图呈现；其余字段与地点编辑面板一一对应。
+  pushField('address', 'info', '地址', place.address);
+  pushField('open_note', 'info', '开放说明', place.open_note);
+  pushField('tips_note', 'tips', '看点', info?.desc);
+  pushField('getting_there', 'tips', '怎么到', info?.getting_there);
+  pushField('food', 'tips', '吃什么', info?.food);
+  pushField('dress', 'tips', '着装', info?.dress_note);
+  pushField('ticket_note', 'tips', '票务说明', info?.ticket_note);
+  pushField('risk', 'tips', '注意事项', rating?.risk_flag);
+  pushField('evidence', 'rating', '口碑依据', rating?.evidence);
   return {
     title: place.name,
-    lines,
+    typeLabel,
+    badges,
+    fields,
     ...(guideUrl ? { link: { label: '详细攻略 ↗', href: guideUrl } } : {}),
   };
 }

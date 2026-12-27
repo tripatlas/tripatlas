@@ -5,7 +5,8 @@
  * 桌面端从右侧滑入；移动端是底部抽屉（顶部拖拽条、内容区独立滚动、底部操作固定）。
  *
  * 【提交时机】文本输入都是「本地草稿 + 失焦 / 回车提交」（输入法组合中的回车不提交），
- * 不做逐键盘保存；每次提交都会立即改写本地行程并触发自动保存。
+ * 不做逐键盘保存；每次提交只改写本地工作副本，由上方工具栏「保存」统一落库。
+ * 字段名与每日地点行、地图弹窗使用同一组名称（类型/地址/开放说明/取舍/建议时长/口碑依据/注意事项/看点/怎么到/吃什么/着装/票务说明）。
  *
  * 【坐标】在标题下方用共享 CoordinateStatus 图标按钮展示定位来源（手动标点 /
  * AI 估算 / 在线解析 / 未定位），点击打开共享手工输入弹层（CoordinatePickerDialog，
@@ -24,6 +25,7 @@ import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import type { Place, PlaceRating } from '@tripatlas/core/types';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
+import type { TripPlace } from '@tripatlas/core';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { CoordinateStatus, readCoordinateSource } from './coords/CoordinateStatus.js';
 import {
@@ -34,10 +36,12 @@ import {
   placeAttrTextFields,
   placeGeoStatus,
   placeRatingTextFields,
+  placeTipsTextFields,
   placeTypeField,
   ratingVerdictField,
   toAttrsPatch,
   toRatingPatch,
+  toTipsPatch,
   type EditSelectField,
   type EditTextField,
 } from '../lib/placeEditFields.js';
@@ -52,6 +56,8 @@ export interface PlaceDetailPanelProps {
   place: Place | null;
   /** 口碑条目（可能不存在）。 */
   rating?: PlaceRating;
+  /** 原始行程地点（贴士 / 票务说明编辑的真源；缺省时这些字段为空）。 */
+  rawPlace?: TripPlace | null;
   /** 关闭。 */
   onClose: () => void;
   /** 改地点属性（`undefined` 值 = 删除该字段）。 */
@@ -141,7 +147,7 @@ function SelectField(props: {
 
 /** 地点详情栏。 */
 export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
-  const { open, dayNo, place, rating, onClose, onAttrsChange, onRatingChange, onRemoveFromDay } =
+  const { open, dayNo, place, rating, rawPlace, onClose, onAttrsChange, onRatingChange, onRemoveFromDay } =
     props;
   const narrow = useIsNarrowViewport();
   const [coordOpen, setCoordOpen] = useState(false);
@@ -153,7 +159,8 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
 
   const commitAttrs = (key: string, text: string): void => {
     if (!place) return;
-    const patch = toAttrsPatch(key, text, place);
+    const isTips = /^(?:tips_note|getting_there|food|dress|ticket_note)$/.test(key);
+    const patch = isTips ? toTipsPatch(key, text, rawPlace) : toAttrsPatch(key, text, place);
     if (patch) onAttrsChange(patch);
   };
 
@@ -184,6 +191,7 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
   const textFields = place
     ? placeAttrTextFields(place).filter((field) => field.key !== 'lat' && field.key !== 'lng')
     : [];
+  const tipsFields = place ? placeTipsTextFields(rawPlace) : [];
 
   return (
     <>
@@ -242,6 +250,15 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
                     key={`${place.key}:${field.testId}`}
                     field={field}
                     onCommit={commitRating}
+                  />
+                ))}
+
+                <div className="ta-place-panel__section">看点与贴士</div>
+                {tipsFields.map((field) => (
+                  <DraftField
+                    key={`${place.key}:${field.testId}`}
+                    field={field}
+                    onCommit={commitAttrs}
                   />
                 ))}
               </div>

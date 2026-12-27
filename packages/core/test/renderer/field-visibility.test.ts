@@ -120,10 +120,22 @@ describe('diff 字段与渲染模板对齐', () => {
       '注意 周末人多',
     ]);
     const card = buildPlaceCard(trip, 'p1');
-    expect(card.lines.join('\n')).toContain('古村路 1 号');
-    expect(card.lines.join('\n')).toContain('老村子');
-    expect(card.lines.join('\n')).toContain('吃什么 米线');
-    expect(card.lines.join('\n')).toContain('口碑来源 大众点评');
+    expect(card.typeLabel).toBe('景点');
+    expect(card.badges.map((badge) => `${badge.label}:${badge.value}`)).toEqual([
+      '取舍:必去',
+      '建议时长:2 小时',
+      '门票:¥40',
+    ]);
+    expect(card.fields.map((field) => [field.label, field.value])).toEqual([
+      ['地址', '古村路 1 号'],
+      ['开放说明', '全天开放'],
+      ['看点', '老村子'],
+      ['吃什么', '米线'],
+      ['着装', '穿轻便鞋'],
+      ['票务说明', '免票'],
+      ['注意事项', '周末人多'],
+      ['口碑依据', '口碑好'],
+    ]);
     expect(card.link).toEqual({ label: '详细攻略 ↗', href: 'https://example.invalid/guide' });
   });
 
@@ -141,14 +153,20 @@ describe('diff 字段与渲染模板对齐', () => {
       '5月1日',
       'data-place-key="p1"',
       'data-place-details',
-      '地址 古村路 1 号',
-      '老村子',
-      '吃什么 米线',
-      '票务 免票',
-      '着装 穿轻便鞋',
-      '口碑来源 大众点评',
-      '口碑好',
-      '注意 周末人多',
+      'data-place-type>景点</span>',
+      'data-place-badge="duration"',
+      '建议时长</b>2 小时',
+      '<div class="livedetail-title">实用信息</div>',
+      '<div class="livedetail-title">看点与贴士</div>',
+      '<div class="livedetail-title">口碑依据</div>',
+      '<li class="ld-row" data-field="address"><span class="ld-label">地址</span><span class="ld-value">古村路 1 号</span></li>',
+      '<li class="ld-row" data-field="open_note"><span class="ld-label">开放说明</span><span class="ld-value">全天开放</span></li>',
+      '<li class="ld-row" data-field="tips_note"><span class="ld-label">看点</span><span class="ld-value">老村子</span></li>',
+      '<li class="ld-row" data-field="food"><span class="ld-label">吃什么</span><span class="ld-value">米线</span></li>',
+      '<li class="ld-row" data-field="ticket_note"><span class="ld-label">票务说明</span><span class="ld-value">免票</span></li>',
+      '<li class="ld-row" data-field="dress"><span class="ld-label">着装</span><span class="ld-value">穿轻便鞋</span></li>',
+      '<li class="ld-row" data-field="risk"><span class="ld-label">注意事项</span><span class="ld-value">周末人多</span></li>',
+      '<li class="ld-row" data-field="evidence"><span class="ld-label">口碑依据</span><span class="ld-value">口碑好</span></li>',
       'class="livedetail-link" href="https://example.invalid/guide"',
       'data-segment-details',
       '坐班车',

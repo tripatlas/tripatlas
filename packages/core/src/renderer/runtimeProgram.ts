@@ -763,17 +763,58 @@ function startInstance(root, options) {
       close.style.cssText = 'border:0;background:transparent;color:#64748b;cursor:pointer';
       close.textContent = '✕';
       head.appendChild(title);
+      if (card.typeLabel) {
+        var typeTag = document.createElement('span');
+        typeTag.style.cssText = 'flex:none;padding:1px 6px;border-radius:999px;background:#e2f3ef;color:#0f766e;font-size:10.5px;font-weight:700';
+        typeTag.textContent = card.typeLabel;
+        head.appendChild(typeTag);
+      }
       head.appendChild(close);
       popup.appendChild(head);
-      for (var r = 0; r < card.lines.length; r += 1) {
+      if (card.badges && card.badges.length > 0) {
+        var badgeBox = document.createElement('div');
+        badgeBox.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;margin-top:6px';
+        for (var bi = 0; bi < card.badges.length; bi += 1) {
+          var badge = document.createElement('span');
+          badge.style.cssText = 'display:inline-flex;align-items:baseline;gap:4px;padding:1px 6px;border-radius:6px;background:#f1f5f9;font-size:11px;line-height:1.6';
+          var badgeLabel = document.createElement('b');
+          badgeLabel.style.cssText = 'color:#64748b;font-weight:600';
+          badgeLabel.textContent = card.badges[bi].label;
+          var badgeValue = document.createElement('span');
+          badgeValue.style.cssText = 'color:#0f172a';
+          badgeValue.textContent = card.badges[bi].value;
+          badge.appendChild(badgeLabel);
+          badge.appendChild(badgeValue);
+          badgeBox.appendChild(badge);
+        }
+        popup.appendChild(badgeBox);
+      }
+      var groupTitles = { info: '实用信息', tips: '看点与贴士', rating: '口碑依据' };
+      var lastGroup = '';
+      for (var r = 0; r < card.fields.length; r += 1) {
+        var field = card.fields[r];
+        if (field.group !== lastGroup) {
+          lastGroup = field.group;
+          var groupTitle = document.createElement('div');
+          groupTitle.style.cssText = 'margin-top:8px;font-size:11px;font-weight:700;color:#64748b;line-height:1.5';
+          groupTitle.textContent = groupTitles[field.group] || '';
+          popup.appendChild(groupTitle);
+        }
         var row = document.createElement('div');
-        row.style.cssText = 'margin-top:5px;white-space:normal;word-break:break-word';
-        row.textContent = card.lines[r];
+        row.style.cssText = 'display:flex;gap:6px;margin-top:3px;white-space:normal;word-break:break-word';
+        var label = document.createElement('span');
+        label.style.cssText = 'flex:none;min-width:52px;color:#64748b;font-weight:600';
+        label.textContent = field.label;
+        var valueEl = document.createElement('span');
+        valueEl.style.cssText = 'flex:1;min-width:0;color:#334155';
+        valueEl.textContent = field.value;
+        row.appendChild(label);
+        row.appendChild(valueEl);
         popup.appendChild(row);
       }
       if (card.link) {
         var linkBox = document.createElement('div');
-        linkBox.style.cssText = 'margin-top:5px';
+        linkBox.style.cssText = 'margin-top:8px';
         var link = document.createElement('a');
         link.href = card.link.href;
         link.target = '_blank';

@@ -221,7 +221,7 @@ describe('看板同源红线', () => {
     }
   });
 
-  it('导出地图弹窗文案逐行等于 buildPlaceCard 输出', () => {
+  it('导出地图弹窗以「字段名 + 详情」呈现 buildPlaceCard 的类型、要点与字段', () => {
     const dom = loadExportedInBrowser();
     const doc = dom.window.document;
     const trip = buildReferenceTrip();
@@ -232,9 +232,22 @@ describe('看板同源红线', () => {
     expect(dot).toBeDefined();
     dot!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     const popup = doc.querySelector<HTMLElement>('.mpsvg__popup')!;
-    const rows = [...popup.querySelectorAll(':scope > div')].slice(1).map((el) => el.textContent);
     const card = buildPlaceCard(trip, key);
-    expect(rows).toEqual(card.lines);
+    expect(popup.textContent).toContain(card.title);
+    expect(popup.textContent).toContain(card.typeLabel);
+    for (const badge of card.badges) {
+      expect(popup.textContent).toContain(`${badge.label}${badge.value}`);
+    }
+    const fieldRows = [...popup.querySelectorAll<HTMLDivElement>(':scope > div')]
+      .filter(
+        (el) =>
+          el.style.display === 'flex' &&
+          el.children.length === 2 &&
+          el.children[0]?.tagName === 'SPAN' &&
+          el.children[1]?.tagName === 'SPAN',
+      )
+      .map((el) => [el.children[0]!.textContent, el.children[1]!.textContent]);
+    expect(fieldRows).toEqual(card.fields.map((field) => [field.label, field.value]));
     dom.window.close();
   });
 });

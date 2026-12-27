@@ -115,6 +115,11 @@ export interface ItineraryEditing {
   apply: (mutate: TripMutator) => void;
   /** 显式保存当前工作副本；返回是否已全部保存成功（失败或冲突返回 false）。 */
   save: () => Promise<boolean>;
+  /**
+   * 坐标自动保存：在最近一次已保存内容上只落库本次坐标改动，返回 null 表示成功、否则为错误文案。
+   * 若工作副本里还有其它未保存字段，只把坐标改动同步到工作副本，其它字段继续保持未保存。
+   */
+  saveCoordinates: (mutate: TripMutator) => Promise<string | null>;
   /** 丢弃本地未保存修改，回到最近一次已保存内容（冲突时等同选择远端内容）。 */
   discard: () => void;
   /** 撤销本地一步改动（不触发保存）。 */
@@ -457,6 +462,95 @@ export function useItineraryEditing(
     );
   }, [computeFingerprint, enabled]);
 
+  /**
+   * 坐标自动保存：以最近一次已保存内容为底，只应用本次坐标变更并立即落库；
+   * 成功后把同一坐标变更叠加到当前工作副本（保留其它未保存字段），不进入外部编辑态。
+   * 返回 null 表示成功，否则返回可展示的错误文案（冲突时同时进入显式冲突态）。
+   */
+  const saveCoordinates = useCallback(
+    async (mutate: TripMutator): Promise<string | null> => {
+      if (!enabled) return '当前无法编辑坐标';
+      if (conflictRef.current) return EDIT_CONFLICT_ERROR;
+      if (!persistedTripRef.current) return '当前没有可保存的行程';
+      const genAtCall = generationRef.current;
+      let errorMessage: string | null = null;
+      await enqueue(async () => {
+        if (!aliveRef.current || genAtCall !== generationRef.current) return;
+        const baseTrip = persistedTripRef.current;
+        if (!baseTrip) {
+          errorMessage = '当前没有可保存的行程';
+          return;
+        }
+        let baseNext: Trip;
+        try {
+          baseNext = nextTripFrom(baseTrip, mutate(baseTrip));
+        } catch (cause) {
+          errorMessage = cause instanceof Error ? cause.message : '坐标修改无效';
+          return;
+        }
+        const baseComputed = computeFingerprint(baseNext);
+        if (baseComputed.fingerprint === persistedFingerprintRef.current) return;
+        try {
+          const baseId = persistedIdRef.current;
+          const saved = await services.itinerary.saveItineraryVersion({
+            planId,
+            trip: baseNext,
+            ...(baseId !== null ? { baseVersionId: baseId } : {}),
+            expectedActiveVersionId: activeIdRef.current,
+            source: 'manual',
+            note: '修改坐标',
+            mode: 'snapshot',
+          });
+          if (!aliveRef.current || genAtCall !== generationRef.current) return;
+          const savedView = saved.data ?? computeFingerprint(saved.trip ?? baseNext).view;
+          const savedFp = saved.fingerprint ?? fingerprintTripData(savedView);
+          const savedTrip = saved.trip ?? baseNext;
+          persistedIdRef.current = saved.id;
+          persistedFingerprintRef.current = savedFp;
+          persistedTripRef.current = savedTrip;
+          persistedViewRef.current = savedView;
+          activeIdRef.current = saved.id;
+          failedRef.current = false;
+          conflictRef.current = false;
+          conflictRemoteRef.current = null;
+          setConflict(null);
+          setCanRetry(false);
+          setError('');
+          setLastSaved(saved);
+          setSavedOnce(true);
+          // 工作副本叠加同一坐标改动：只有坐标改动时与已保存一致（变干净），其它未保存字段继续保留。
+          const workingNow = workingTripRef.current ?? savedTrip;
+          let rebased = workingNow;
+          try {
+            rebased = nextTripFrom(workingNow, mutate(workingNow));
+          } catch {
+            // 坐标变更无法套用到工作副本时退回已保存内容，避免工作副本停留在旧坐标。
+            rebased = savedTrip;
+          }
+          const rebasedComputed = computeFingerprint(rebased);
+          workingTripRef.current = rebased;
+          workingFingerprintRef.current = rebasedComputed.fingerprint;
+          setData(rebasedComputed.view);
+          setDirty(rebasedComputed.fingerprint !== savedFp);
+          onSnapshotSavedRef.current?.(saved);
+        } catch (cause) {
+          if (!aliveRef.current || genAtCall !== generationRef.current) return;
+          if (isConflictError(cause)) {
+            const latest = await fetchLatestActive();
+            if (!aliveRef.current || genAtCall !== generationRef.current) return;
+            enterConflict(cause, latest?.detail ?? null, latest?.activeId ?? null);
+            errorMessage = EDIT_CONFLICT_ERROR;
+          } else {
+            errorMessage = `坐标保存失败：${cause instanceof Error ? cause.message : '请检查网络后重试'}`;
+            onErrorRef.current?.(cause instanceof Error ? cause : new Error(String(cause)));
+          }
+        }
+      });
+      return errorMessage;
+    },
+    [computeFingerprint, enabled, enqueue, enterConflict, fetchLatestActive, planId, services],
+  );
+
   /** 丢弃本地未保存修改，回到最近一次已保存内容。 */
   const discard = useCallback((): void => {
     generationRef.current += 1;
@@ -698,6 +792,7 @@ export function useItineraryEditing(
     lastSaved,
     apply,
     save,
+    saveCoordinates,
     discard,
     undo,
     redo,

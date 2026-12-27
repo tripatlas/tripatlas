@@ -66,6 +66,21 @@ test('Android 发布 job 在构建后校验签名指纹与版本并注入期望�
   assert.match(android, /EXPECTED_VERSION_CODE:\s*\$\{\{\s*needs\.verify\.outputs\.version_code\s*\}\}/);
 });
 
+test('Android 发布 job 与 Web 镜像一致地注入地图凭证', () => {
+  const release = readWorkflow('release.yml');
+  const android = jobBlock(release, 'android');
+  const image = jobBlock(release, 'image');
+  for (const [name, pattern] of [
+    ['VITE_AMAP_KEY', /VITE_AMAP_KEY:\s*\$\{\{\s*secrets\.VITE_AMAP_KEY\s*\|\|\s*\(needs\.verify\.outputs\.publish != 'true' && 'ci-placeholder-amap-key' \|\| ''\)\s*\}\}/],
+    ['VITE_AMAP_SECURITY_CODE', /VITE_AMAP_SECURITY_CODE:\s*\$\{\{\s*secrets\.VITE_AMAP_SECURITY_CODE\s*\}\}/],
+    ['VITE_TENCENT_KEY', /VITE_TENCENT_KEY:\s*\$\{\{\s*secrets\.VITE_TENCENT_KEY\s*\}\}/],
+  ]) {
+    assert.match(android, pattern, `Android 发布构建必须与 Web 镜像一致注入 ${name}`);
+  }
+  assert.match(image, /VITE_AMAP_KEY=\$\{\{\s*secrets\.VITE_AMAP_KEY\s*\|\|\s*\(needs\.verify\.outputs\.publish != 'true' && 'ci-placeholder-amap-key' \|\| ''\)\s*\}\}/);
+  assert.match(image, /VITE_AMAP_SECURITY_CODE=\$\{\{\s*secrets\.VITE_AMAP_SECURITY_CODE\s*\}\}/);
+});
+
 test('发布 job 等待 Release Please 完成创建 Release 并允许冲突后补传产物', () => {
   const publish = jobBlock(readWorkflow('release.yml'), 'publish');
   assert.match(publish, /gh run list --workflow=release-please\.yml/);

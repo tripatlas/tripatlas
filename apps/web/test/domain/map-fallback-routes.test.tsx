@@ -132,7 +132,7 @@ describe('QA · 地图降级路径', () => {
     // 示意图直接按 GCJ-02 坐标落点：2 个地点 = 2 个点
     expect(screen.getByTestId('map-sketch').querySelectorAll('circle').length).toBe(2);
     // 说清楚「为什么不是真实地图」
-    expect(screen.getByText(/在线地图暂不可用，显示示意图/)).toBeTruthy();
+    expect(screen.getByText(/在线地图.*显示示意图/)).toBeTruthy();
 
     // 降级形态唯一：不再存在「看列表 / 看示意图」切换按钮
     expect(screen.queryByRole('button', { name: '看列表' })).toBeNull();

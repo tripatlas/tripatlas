@@ -1,14 +1,14 @@
 /**
  * 草稿工作台核心行为：
- * - 头部信息 / 操作、默认仅查看、点「编辑」进入编辑并自动保存（防抖、状态与重试）；
- * - 仅查看隐藏编辑 / 坐标入口，完成后恢复只读；
+ * - 头部信息 / 操作、默认仅查看、点「编辑」进入显式编辑会话（保存 / 取消 / 撤销重做，未保存离开确认）；
+ * - 未编辑隐藏普通字段入口；地图坐标自动保存不依赖编辑态；
  * - 对比默认基准行程、可切当前行程、逐项「去修改」回可编辑模式；
  * - 基准只在对比页顶部选择一次、无基准草稿、过期/已处理/无权限只读；
  * - 草稿地图入口、丢弃确认与读取失败重试；草稿内不出现记一笔/分享/存档与版本号。
  */
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   DraftWorkspacePage as SharedDraftWorkspacePage,
@@ -19,11 +19,6 @@ import {
 } from '@tripatlas/ui/online';
 import { compileStoredTrip } from '@tripatlas/core/trip';
 import { TestServices } from './support/webHarness';
-import {
-  clearDraftSaveHandoff,
-  peekDraftSaveHandoff,
-  queueDraftSaveHandoff,
-} from '../../../packages/ui/src/online/lib/draftSaveHandoff.js';
 import { draftsApi, type DraftView } from '../src/services/http/drafts';
 import {
   getActiveItinerary,
@@ -245,8 +240,8 @@ async function waitEditable(container: HTMLElement): Promise<HTMLElement> {
   await waitFor(() => {
     expect(container.querySelector('[data-eid="day:1:slot:morning"]')).not.toBeNull();
   });
-  const toggle = screen.getByTestId('draft-only-view-toggle');
-  if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle);
+  const toggle = screen.queryByTestId('draft-edit-toggle');
+  if (toggle) fireEvent.click(toggle);
   await waitFor(() => {
     const host = container.querySelector<HTMLElement>('.trip-render-host');
     expect(host?.getAttribute('data-ta-editing')).toBe('1');
@@ -265,7 +260,6 @@ function editSlot(host: HTMLElement, text: string): void {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  clearDraftSaveHandoff('draft_1');
   vi.mocked(getPlan).mockResolvedValue(PLAN);
   vi.mocked(listMembers).mockResolvedValue([ownerMember()]);
   vi.mocked(getActiveItinerary).mockResolvedValue(makeVersion('iv_7', 7, draftTrip()));
@@ -282,7 +276,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  clearDraftSaveHandoff('draft_1');
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -310,22 +303,27 @@ describe('草稿工作台 · 头部与编辑行程', () => {
     expect(screen.queryByTestId('draft-compare-pane')).toBeNull();
     const canvas = screen.getByTestId('itinerary-canvas');
     expect(canvas.getAttribute('data-can-edit')).toBe('0');
-    const onlyViewToggle = screen.getByTestId('draft-only-view-toggle');
-    expect(onlyViewToggle.getAttribute('aria-label')).toBe('开启编辑');
-    expect(onlyViewToggle.getAttribute('aria-pressed')).toBe('false');
-    expect(onlyViewToggle.querySelector('svg')).toBeTruthy();
+    const editToggle = screen.getByTestId('draft-edit-toggle');
+    expect(editToggle.getAttribute('aria-label')).toBe('开启编辑');
+    expect(editToggle.getAttribute('aria-pressed')).toBe('false');
+    expect(editToggle.querySelector('svg')).toBeTruthy();
     expect(screen.getByTestId('draft-only-view-hint').textContent).toContain('仅查看模式');
     expect(screen.queryByTestId('draft-save-status')).toBeNull();
     await waitFor(() =>
       expect(container.querySelector('.trip-render-host')?.getAttribute('data-ta-editing')).toBeNull(),
     );
     expect(container.querySelector('[data-testid="ti-edit-row-edit"]')).toBeNull();
-    expect(container.querySelector('[data-coord-overlay]')).toBeNull();
+    // 坐标不再依赖外部编辑态：仅查看时地图/坐标入口也可直接改并自动保存。
+    expect(container.querySelector('[data-coord-overlay]')).not.toBeNull();
 
-    fireEvent.click(onlyViewToggle);
+    fireEvent.click(editToggle);
     await waitEditable(container);
-    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('完成编辑');
-    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-pressed')).toBe('true');
+    // 与行程页共用同一套编辑工具栏：无「编辑/完成」切换，改为撤销重做图标 + 取消/保存文字按钮。
+    expect(screen.queryByTestId('draft-edit-toggle')).toBeNull();
+    expect(screen.queryByTestId('draft-edit-undo')).toBeNull();
+    expect(screen.getByTestId('draft-edit-cancel').textContent).toBe('取消');
+    expect(screen.getByTestId('draft-edit-save').textContent).toBe('保存');
+    expect((screen.getByTestId('draft-edit-save') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('1');
     // 进入编辑但尚未修改时不应提示「已保存」。
     expect(screen.queryByTestId('draft-save-status')).toBeNull();
@@ -349,35 +347,38 @@ describe('草稿工作台 · 头部与编辑行程', () => {
     expect(screen.getByTestId('draft-workspace').textContent).not.toMatch(/v\d+/);
   });
 
-  it('修改正文后按 450ms 防抖调用 updateDraft，保存状态从保存中变为已保存', async () => {
+  it('修改正文只进入工作副本，不自动保存；显式点保存才调用 updateDraft，支持撤销/重做', async () => {
     const { container } = renderWorkspace();
     await screen.findByTestId('draft-workspace');
     const host = await waitEditable(container);
     await screen.findByTestId('draft-apply-open');
 
-    vi.useFakeTimers();
     editSlot(host, '清早游览云岭古城');
-    expect(screen.getByTestId('draft-save-status').textContent).toContain('保存中');
+    // 不再有 450ms 自动保存：等待超过旧防抖时间也不落库，也不出现「保存中」。
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(draftsApi.update).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('draft-save-status')).toBeNull();
+    expect((screen.getByTestId('draft-edit-save') as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId('draft-edit-undo')).toBeTruthy();
+
+    // 撤销 / 重做只改工作副本，不落库。
+    fireEvent.click(screen.getByTestId('draft-edit-undo'));
+    expect(screen.getByTestId('draft-edit-redo')).toBeTruthy();
+    expect((screen.getByTestId('draft-edit-save') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('draft-edit-redo'));
+    expect((screen.getByTestId('draft-edit-save') as HTMLButtonElement).disabled).toBe(false);
     expect(draftsApi.update).not.toHaveBeenCalled();
 
-    await act(async () => {
-      vi.advanceTimersByTime(449);
-      await Promise.resolve();
-    });
-    expect(draftsApi.update).not.toHaveBeenCalled();
-
-    await act(async () => {
-      vi.advanceTimersByTime(1);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(draftsApi.update).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('draft-edit-save'));
+    await waitFor(() => expect(draftsApi.update).toHaveBeenCalledTimes(1));
     const [draftId, trip] = vi.mocked(draftsApi.update).mock.calls[0]!;
     expect(draftId).toBe('draft_1');
     expect(trip.days[0]?.slot_overviews?.morning).toBe('清早游览云岭古城');
     expect(trip.days[0]?.steps[0]?.do).toBe('游览云岭古城墙');
-    expect(screen.getByTestId('draft-save-status').textContent).toContain('已保存');
-    vi.useRealTimers();
+    await waitFor(() =>
+      expect(screen.getByTestId('draft-save-status').textContent).toContain('已保存'),
+    );
+    expect((screen.getByTestId('draft-edit-save') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('保存失败显示错误与重试，重试成功后恢复已保存', async () => {
@@ -393,16 +394,14 @@ describe('草稿工作台 · 头部与编辑行程', () => {
     const host = await waitEditable(container);
     await screen.findByTestId('draft-apply-open');
 
-    vi.useFakeTimers();
     editSlot(host, '保存失败后重试');
-    await act(async () => {
-      vi.advanceTimersByTime(450);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(screen.getByTestId('draft-save-status').textContent).toContain('保存失败');
+    fireEvent.click(screen.getByTestId('draft-edit-save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('draft-save-status').textContent).toContain('保存失败'),
+    );
     expect(screen.getByTestId('draft-save-error').textContent).toContain('网络中断');
-    vi.useRealTimers();
+    // 失败后未保存内容仍在编辑会话里，保存按钮可再次点击。
+    expect((screen.getByTestId('draft-edit-save') as HTMLButtonElement).disabled).toBe(false);
 
     fireEvent.click(screen.getByTestId('draft-save-retry'));
     await waitFor(() =>
@@ -414,18 +413,16 @@ describe('草稿工作台 · 头部与编辑行程', () => {
     expect(retriedTrip.days[0]?.steps[0]?.do).toBe('游览云岭古城墙');
   });
 
-  it('完成后切回仅查看：画布只读、点击正文不进入编辑，再点编辑恢复', async () => {
+  it('取消编辑：无未保存修改直接退出；有未保存修改先确认放弃，不落库', async () => {
     const { container } = renderWorkspace();
     await screen.findByTestId('draft-workspace');
     await waitEditable(container);
     await screen.findByTestId('draft-apply-open');
 
-    fireEvent.click(screen.getByTestId('draft-only-view-toggle'));
-    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('开启编辑');
-    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(screen.getByTestId('draft-edit-cancel'));
+    expect(screen.getByTestId('draft-edit-toggle').getAttribute('aria-label')).toBe('开启编辑');
     expect(screen.getByTestId('draft-only-view-hint').textContent).toContain('仅查看模式');
     expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('0');
-    expect(screen.queryByTestId('draft-save-status')).toBeNull();
     await waitFor(() =>
       expect(container.querySelector('.trip-render-host')?.getAttribute('data-ta-editing')).toBeNull(),
     );
@@ -433,13 +430,19 @@ describe('草稿工作台 · 头部与编辑行程', () => {
     expect(screen.queryByTestId('ti-inline-edit-trigger')).toBeNull();
     expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
 
-    fireEvent.click(screen.getByTestId('draft-only-view-toggle'));
-    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('完成编辑');
     await waitEditable(container);
-    fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
-    fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
-    expect(screen.getByTestId(TEXT_INPUT_TESTID)).toBeTruthy();
-    fireEvent.keyDown(screen.getByTestId(TEXT_INPUT_TESTID), { key: 'Escape' });
+    editSlot(textHostOfEid(container, 'day:1:slot:morning'), '不会保存的修改');
+    fireEvent.click(screen.getByTestId('draft-edit-cancel'));
+    expect(await screen.findByTestId('draft-discard-edit-dialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('draft-discard-edit-cancel'));
+    expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('1');
+
+    fireEvent.click(screen.getByTestId('draft-edit-cancel'));
+    fireEvent.click(await screen.findByTestId('draft-discard-edit-confirm'));
+    expect(screen.getByTestId('draft-edit-toggle')).toBeTruthy();
+    expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('0');
+    expect(draftsApi.update).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('不会保存的修改');
   });
 });
 
@@ -604,7 +607,7 @@ describe('草稿工作台 · 对比', () => {
     renderWorkspace();
     await screen.findByTestId('draft-workspace');
     await screen.findByTestId('draft-apply-open');
-    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('draft-edit-toggle').getAttribute('aria-pressed')).toBe('false');
 
     fireEvent.click(screen.getByTestId('draft-mode-compare'));
     await screen.findByTestId('draft-compare-result');
@@ -613,8 +616,8 @@ describe('草稿工作台 · 对比', () => {
     expect(await screen.findByTestId('draft-itinerary-pane')).toBeTruthy();
     expect(screen.queryByTestId('draft-compare-pane')).toBeNull();
     expect(screen.getByTestId('draft-mode-itinerary').getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('完成编辑');
-    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('draft-edit-cancel')).toBeTruthy();
+    expect(screen.getByTestId('draft-edit-save')).toBeTruthy();
     expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('1');
   });
 
@@ -707,7 +710,7 @@ describe('草稿工作台 · 只读状态与权限', () => {
     expect(screen.queryByTestId('draft-apply-open')).toBeNull();
     expect(screen.queryByTestId('draft-ai-rework')).toBeNull();
     expect(screen.queryByTestId('draft-discard')).toBeNull();
-    expect(screen.queryByTestId('draft-only-view-toggle')).toBeNull();
+    expect(screen.queryByTestId('draft-edit-toggle')).toBeNull();
     expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('0');
     await waitFor(() =>
       expect(container.querySelector('.trip-render-host')?.getAttribute('data-ta-editing')).toBeNull(),
@@ -743,7 +746,7 @@ describe('草稿工作台 · 只读状态与权限', () => {
     expect(screen.queryByTestId('draft-apply-open')).toBeNull();
     expect(screen.queryByTestId('draft-ai-rework')).toBeNull();
     expect(screen.queryByTestId('draft-discard')).toBeNull();
-    expect(screen.queryByTestId('draft-only-view-toggle')).toBeNull();
+    expect(screen.queryByTestId('draft-edit-toggle')).toBeNull();
     expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('0');
     await waitFor(() =>
       expect(container.querySelector('.trip-render-host')?.getAttribute('data-ta-editing')).toBeNull(),
@@ -808,53 +811,63 @@ describe('草稿工作台 · 丢弃、错误与返回', () => {
     expect(draftsApi.get).toHaveBeenCalledTimes(2);
   });
 
-  it('卸载时不再 fire-and-forget 保存，重新进入后先重试交接的修改', async () => {
-    const first = renderWorkspace();
+  it('有未保存修改时返回先确认：继续编辑留下，不保存返回草稿列表且不落库', async () => {
+    renderWorkspace([
+      '/plans/plan_1/drafts',
+      { pathname: '/plans/plan_1/drafts/draft_1' },
+    ]);
     await screen.findByTestId('draft-workspace');
-    const host = await waitEditable(first.container);
-    await screen.findByTestId('draft-apply-open');
+    const host = await waitEditable(screen.getByTestId('draft-workspace'));
+    editSlot(host, '返回前未保存的修改');
 
-    vi.useFakeTimers();
-    editSlot(host, '卸载前未保存的修改');
-    expect(screen.getByTestId('draft-save-status').textContent).toContain('保存中');
+    fireEvent.click(screen.getByTestId('draft-workspace-back'));
+    expect(await screen.findByTestId('draft-unsaved-dialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('draft-unsaved-cancel'));
+    expect(screen.getByTestId('draft-workspace')).toBeTruthy();
+    expect(screen.queryByTestId('drafts-list-placeholder')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('draft-workspace-back'));
+    fireEvent.click(await screen.findByTestId('draft-unsaved-discard'));
+    expect(await screen.findByTestId('drafts-list-placeholder')).toBeTruthy();
     expect(draftsApi.update).not.toHaveBeenCalled();
-
-    first.unmount();
-    vi.useRealTimers();
-    expect(draftsApi.update).not.toHaveBeenCalled();
-    expect(peekDraftSaveHandoff('draft_1')?.days[0]?.slot_overviews?.morning).toBe('卸载前未保存的修改');
-
-    const second = renderWorkspace();
-    await screen.findByTestId('draft-workspace');
-    await waitFor(() => expect(draftsApi.update).toHaveBeenCalledTimes(1));
-    const [draftId, savedTrip] = vi.mocked(draftsApi.update).mock.calls[0]!;
-    expect(draftId).toBe('draft_1');
-    expect(savedTrip.days[0]?.slot_overviews?.morning).toBe('卸载前未保存的修改');
-    expect(peekDraftSaveHandoff('draft_1')).toBeNull();
-    await waitFor(() => expect(second.container.textContent).toContain('卸载前未保存的修改'));
   });
 
-  it('卸载交接重试失败时保留修改并显示错误，点击重试后保存并清空队列', async () => {
-    const pendingTrip = draftTrip();
-    pendingTrip.days[0]!.slot_overviews = {
-      ...(pendingTrip.days[0]!.slot_overviews ?? {}),
-      morning: '交接失败后重试',
-    };
-    queueDraftSaveHandoff('draft_1', pendingTrip);
-    vi.mocked(draftsApi.update).mockRejectedValueOnce(new Error('网络中断'));
-
-    const { container } = renderWorkspace();
+  it('离开确认选「保存并继续」时先保存再返回，编辑内容不丢失', async () => {
+    renderWorkspace([
+      '/plans/plan_1/drafts',
+      { pathname: '/plans/plan_1/drafts/draft_1' },
+    ]);
     await screen.findByTestId('draft-workspace');
-    await waitFor(() => expect(screen.getByTestId('draft-save-error').textContent).toContain('网络中断'));
-    expect(screen.getByTestId('draft-save-status').textContent).toContain('保存失败');
-    expect(container.textContent).toContain('交接失败后重试');
-    expect(peekDraftSaveHandoff('draft_1')?.days[0]?.slot_overviews?.morning).toBe('交接失败后重试');
+    const host = await waitEditable(screen.getByTestId('draft-workspace'));
+    editSlot(host, '保存后再离开');
 
-    fireEvent.click(screen.getByTestId('draft-save-retry'));
-    await waitFor(() => expect(draftsApi.update).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(draftsApi.update).mock.calls[1]![1].days[0]?.slot_overviews?.morning).toBe('交接失败后重试');
-    expect(peekDraftSaveHandoff('draft_1')).toBeNull();
-    await waitFor(() => expect(screen.queryByTestId('draft-save-error')).toBeNull());
+    fireEvent.click(screen.getByTestId('draft-workspace-back'));
+    fireEvent.click(await screen.findByTestId('draft-unsaved-save'));
+    expect(await screen.findByTestId('drafts-list-placeholder')).toBeTruthy();
+    expect(draftsApi.update).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(draftsApi.update).mock.calls[0]![1].days[0]?.slot_overviews?.morning).toBe(
+      '保存后再离开',
+    );
+  });
+
+  it('保存失败时离开确认不丢修改：保存失败后留在当前页并显示错误', async () => {
+    vi.mocked(draftsApi.update).mockRejectedValueOnce(new Error('网络中断'));
+    renderWorkspace([
+      '/plans/plan_1/drafts',
+      { pathname: '/plans/plan_1/drafts/draft_1' },
+    ]);
+    await screen.findByTestId('draft-workspace');
+    const host = await waitEditable(screen.getByTestId('draft-workspace'));
+    editSlot(host, '保存失败也要留下');
+
+    fireEvent.click(screen.getByTestId('draft-workspace-back'));
+    fireEvent.click(await screen.findByTestId('draft-unsaved-save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('draft-save-status').textContent).toContain('保存失败'),
+    );
+    expect(screen.getByTestId('draft-workspace')).toBeTruthy();
+    expect(screen.queryByTestId('drafts-list-placeholder')).toBeNull();
+    expect(screen.getByTestId('draft-save-error').textContent).toContain('网络中断');
   });
 
   it('带来源栈返回时按来源回退到上一页', async () => {
