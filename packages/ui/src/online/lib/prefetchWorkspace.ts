@@ -1,200 +1,224 @@
-/**
- * 进入计划工作区的意图预取。
- * ---------------------------------------------------------------
- * 计划列表卡片进入视口（或悬停、聚焦、触摸按下）时：
- *  - 提前拉取该计划的行程摘要 + 生效版本正文，供 `useTripShell` 首次加载一次性交接；
- *  - 同时预取计划记录与成员列表，已取回时作为工作区首帧的初始数据（仍会后台重新校验），
- *    避免进入后先闪骨架。
- * 列表点击进入前可用 `ensurePlanWorkspaceData` 等待本轮预取落定（带超时兜底）。
- * 预取失败不阻断导航：真正进入时 hook 会各自按正常路径重新加载。
- * 行程摘要只在途交接、不落缓存；计划记录与成员列表保留到 TTL（15s）内供首帧读取。
- */
 import type { OnlineServices } from '../services.js';
 
 const PRELOAD_TTL_MS = 15_000;
+const WORKSPACE_OPEN_WAIT_MS = 900;
+const MAX_CONCURRENT_PREFETCHES = 4;
 
+type WorkspaceBundleData = Awaited<ReturnType<OnlineServices['itinerary']['getItineraryBundle']>>;
 type PlanRecordData = Awaited<ReturnType<OnlineServices['plans']['getPlanRecord']>>;
 type VersionDetailData = Awaited<ReturnType<OnlineServices['itinerary']['getVersionDetail']>>;
 type DraftDetailData = Awaited<ReturnType<OnlineServices['drafts']['getDraft']>>;
 type ActiveTripData = Awaited<ReturnType<OnlineServices['itinerary']['getActiveItinerary']>>;
 type PlanMembersData = Awaited<ReturnType<OnlineServices['members']['listMembers']>>;
 
-interface PreloadedBundle {
-  planId: string;
-  services: OnlineServices;
-  promise: Promise<unknown>;
-  at: number;
-  done: boolean;
-  value: unknown;
-}
-
-interface VersionDetailPreload {
-  planId: string;
-  versionId: string;
-  services: OnlineServices;
-  at: number;
-  done: boolean;
-  value: VersionDetailData | null;
-  promise: Promise<VersionDetailData>;
-}
-
-interface DraftDetailPreload {
-  planId: string;
-  draftId: string;
-  services: OnlineServices;
-  at: number;
-  done: boolean;
-  value: DraftDetailData | null;
-  promise: Promise<DraftDetailData>;
-}
-
-interface ActiveTripPreload {
-  planId: string;
-  services: OnlineServices;
-  at: number;
-  done: boolean;
-  value: ActiveTripData | null;
-  promise: Promise<ActiveTripData>;
-}
-
-interface SeededPreload<T> {
-  planId: string;
-  services: OnlineServices;
+interface PreloadEntry<T> {
   at: number;
   done: boolean;
   value: T | null;
-  promise: Promise<unknown>;
+  promise: Promise<T>;
+  taken?: boolean;
 }
 
-let preloadedBundle: PreloadedBundle | null = null;
-let preloadedVersionDetail: VersionDetailPreload | null = null;
-let preloadedDraftDetail: DraftDetailPreload | null = null;
-let preloadedActiveTrip: ActiveTripPreload | null = null;
-let preloadedRecord: SeededPreload<PlanRecordData> | null = null;
-let preloadedMembers: SeededPreload<PlanMembersData> | null = null;
-
-function isFresh(
-  entry: { planId: string; services: OnlineServices; at: number } | null,
-  planId: string,
-  services: OnlineServices,
-  now: number,
-): boolean {
-  return (
-    entry !== null &&
-    entry.planId === planId &&
-    entry.services === services &&
-    now - entry.at < PRELOAD_TTL_MS
-  );
+interface QueuedPrefetch {
+  planId: string;
+  start: () => void;
 }
 
-function startSeededPreload<T>(
-  getSlot: () => SeededPreload<T> | null,
-  setSlot: (entry: SeededPreload<T> | null) => void,
-  planId: string,
-  services: OnlineServices,
-  now: number,
-  load: () => Promise<T>,
-): Promise<unknown> {
-  const existing = getSlot();
-  if (isFresh(existing, planId, services, now) && existing) return existing.promise;
-  const promise = load();
-  const entry: SeededPreload<T> = { planId, services, at: now, done: false, value: null, promise };
-  setSlot(entry);
-  void promise
-    .then((value) => {
-      if (getSlot() !== entry) return;
-      entry.value = value;
-      entry.done = true;
-    })
-    .catch(() => {
-      if (getSlot() === entry) setSlot(null);
-    });
-  return promise;
+interface PrefetchScheduler {
+  active: number;
+  queue: QueuedPrefetch[];
 }
 
-function peekSeeded<T>(
-  entry: SeededPreload<T> | null,
-  planId: string,
-  services: OnlineServices,
-): T | null {
-  if (!isFresh(entry, planId, services, Date.now()) || !entry || !entry.done) return null;
-  return entry.value;
+const preloadCaches = new WeakMap<OnlineServices, Map<string, PreloadEntry<unknown>>>();
+const schedulers = new WeakMap<OnlineServices, PrefetchScheduler>();
+
+function bundleKey(planId: string): string {
+  return `bundle:${planId}`;
 }
 
-/** 预取计划的行程摘要 + 生效版本正文（同一计划在有效期内只发一次请求）。 */
-export function prefetchPlanWorkspaceData(planId: string, services: OnlineServices): void {
-  const now = Date.now();
-  if (!isFresh(preloadedBundle, planId, services, now)) {
-    const promise = services.itinerary.getItineraryBundle(planId);
-    const entry: PreloadedBundle = {
-      planId,
-      services,
-      promise,
-      at: now,
-      done: false,
-      value: null,
-    };
-    preloadedBundle = entry;
-    void promise.then(
-      (value) => {
-        if (preloadedBundle !== entry) return;
-        entry.value = value;
-        entry.done = true;
-      },
-      () => {
-        if (preloadedBundle === entry) preloadedBundle = null;
-      },
-    );
+function recordKey(planId: string): string {
+  return `record:${planId}`;
+}
+
+function membersKey(planId: string): string {
+  return `members:${planId}`;
+}
+
+function versionKey(planId: string, versionId: string): string {
+  return `version:${planId}\u0000${versionId}`;
+}
+
+function draftKey(planId: string, draftId: string): string {
+  return `draft:${planId}\u0000${draftId}`;
+}
+
+function activeTripKey(planId: string): string {
+  return `active:${planId}`;
+}
+
+function getScheduler(services: OnlineServices): PrefetchScheduler {
+  let scheduler = schedulers.get(services);
+  if (!scheduler) {
+    scheduler = { active: 0, queue: [] };
+    schedulers.set(services, scheduler);
   }
-  startSeededPreload(
-    () => preloadedRecord,
-    (entry) => {
-      preloadedRecord = entry;
+  return scheduler;
+}
+
+function drainQueue(scheduler: PrefetchScheduler): void {
+  while (scheduler.active < MAX_CONCURRENT_PREFETCHES && scheduler.queue.length > 0) {
+    const next = scheduler.queue.shift();
+    next?.start();
+  }
+}
+
+function schedulePrefetch<T>(
+  services: OnlineServices,
+  planId: string,
+  load: () => Promise<T>,
+): Promise<T> {
+  const scheduler = getScheduler(services);
+  return new Promise<T>((resolve, reject) => {
+    const start = (): void => {
+      scheduler.active += 1;
+      let request: Promise<T>;
+      try {
+        request = Promise.resolve(load());
+      } catch (error) {
+        scheduler.active -= 1;
+        reject(error);
+        drainQueue(scheduler);
+        return;
+      }
+      void request.then(
+        (value) => {
+          scheduler.active -= 1;
+          resolve(value);
+          drainQueue(scheduler);
+        },
+        (error: unknown) => {
+          scheduler.active -= 1;
+          reject(error);
+          drainQueue(scheduler);
+        },
+      );
+    };
+    if (scheduler.active < MAX_CONCURRENT_PREFETCHES) start();
+    else scheduler.queue.push({ planId, start });
+  });
+}
+
+function prioritizePlanQueue(services: OnlineServices, planId: string): void {
+  const scheduler = schedulers.get(services);
+  if (!scheduler || scheduler.queue.length < 2) return;
+  const priority: QueuedPrefetch[] = [];
+  const rest: QueuedPrefetch[] = [];
+  for (const task of scheduler.queue) {
+    if (task.planId === planId) priority.push(task);
+    else rest.push(task);
+  }
+  if (priority.length === 0) return;
+  scheduler.queue = [...priority, ...rest];
+}
+
+function getCache(services: OnlineServices): Map<string, PreloadEntry<unknown>> {
+  let cache = preloadCaches.get(services);
+  if (!cache) {
+    cache = new Map();
+    preloadCaches.set(services, cache);
+  }
+  return cache;
+}
+
+function isUsable(entry: PreloadEntry<unknown>, now: number): boolean {
+  return !entry.done || now - entry.at < PRELOAD_TTL_MS;
+}
+
+function pruneExpired(cache: Map<string, PreloadEntry<unknown>>, now: number): void {
+  for (const [key, entry] of cache) {
+    if (entry.done && now - entry.at >= PRELOAD_TTL_MS) cache.delete(key);
+  }
+}
+
+function getOrStartPreload<T>(
+  services: OnlineServices,
+  key: string,
+  planId: string,
+  load: () => Promise<T>,
+): PreloadEntry<T> {
+  const now = Date.now();
+  const cache = getCache(services);
+  const existing = cache.get(key);
+  if (existing && isUsable(existing, now)) return existing as unknown as PreloadEntry<T>;
+
+  pruneExpired(cache, now);
+  const entry: PreloadEntry<T> = {
+    at: now,
+    done: false,
+    value: null,
+    promise: Promise.resolve() as unknown as Promise<T>,
+  };
+  const promise = schedulePrefetch(services, planId, load).then(
+    (value) => {
+      if (cache.get(key) === (entry as unknown as PreloadEntry<unknown>)) {
+        entry.done = true;
+        entry.at = Date.now();
+        entry.value = value;
+        if (entry.taken) cache.delete(key);
+      }
+      return value;
     },
-    planId,
-    services,
-    now,
-    () => services.plans.getPlanRecord(planId),
+    (error: unknown) => {
+      if (cache.get(key) === (entry as unknown as PreloadEntry<unknown>)) cache.delete(key);
+      throw error;
+    },
   );
-  startSeededPreload(
-    () => preloadedMembers,
-    (entry) => {
-      preloadedMembers = entry;
-    },
-    planId,
-    services,
-    now,
-    () => services.members.listMembers(planId),
+  void promise.catch(() => undefined);
+  entry.promise = promise;
+  cache.set(key, entry);
+  return entry;
+}
+
+function peekDone<T>(services: OnlineServices, key: string): T | null {
+  const cache = getCache(services);
+  const entry = cache.get(key);
+  if (!entry || !entry.done) return null;
+  if (Date.now() - entry.at >= PRELOAD_TTL_MS) {
+    cache.delete(key);
+    return null;
+  }
+  return (entry as unknown as PreloadEntry<T>).value;
+}
+
+export function prefetchPlanWorkspaceData(planId: string, services: OnlineServices): void {
+  getOrStartPreload<WorkspaceBundleData>(services, bundleKey(planId), planId, () =>
+    services.itinerary.getItineraryBundle(planId),
+  );
+  getOrStartPreload<PlanRecordData>(services, recordKey(planId), planId, () =>
+    services.plans.getPlanRecord(planId),
+  );
+  getOrStartPreload<PlanMembersData>(services, membersKey(planId), planId, () =>
+    services.members.listMembers(planId),
   );
 }
 
-/** 列表点击进入计划前最多等这么久，避免极慢/断网时把点击卡死；超时后仍按正常路径进入并自行加载。 */
-const WORKSPACE_OPEN_WAIT_MS = 900;
-
-/**
- * 点击卡片进入工作区前调用：等待已在途/刚发起的 bundle、计划记录、成员权限预取落定。
- * 命中后 `PlanDetailPage` / `useTripShell` 首帧就能同步读到预取结果，不再先闪「加载计划中…」骨架。
- * 任何请求失败或超时都正常 resolve，由工作区页面兜底展示错误/重试。
- */
-export async function ensurePlanWorkspaceData(
+export function ensurePlanWorkspaceData(
   planId: string,
   services: OnlineServices,
-  waitMs = WORKSPACE_OPEN_WAIT_MS,
+  waitMs: number = WORKSPACE_OPEN_WAIT_MS,
 ): Promise<void> {
   prefetchPlanWorkspaceData(planId, services);
+  prioritizePlanQueue(services, planId);
+
+  const cache = getCache(services);
   const now = Date.now();
   const waits: Promise<unknown>[] = [];
-  if (isFresh(preloadedBundle, planId, services, now) && preloadedBundle) {
-    waits.push(preloadedBundle.promise);
+  for (const key of [bundleKey(planId), recordKey(planId), membersKey(planId)]) {
+    const entry = cache.get(key);
+    if (entry && isUsable(entry, now)) waits.push(entry.promise);
   }
-  if (isFresh(preloadedRecord, planId, services, now) && preloadedRecord) {
-    waits.push(preloadedRecord.promise);
-  }
-  if (isFresh(preloadedMembers, planId, services, now) && preloadedMembers) {
-    waits.push(preloadedMembers.promise);
-  }
-  if (!waits.length) return;
-  await new Promise<void>((resolve) => {
+  if (waits.length === 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
     let settled = false;
     const finish = (): void => {
       if (settled) return;
@@ -207,217 +231,74 @@ export async function ensurePlanWorkspaceData(
   });
 }
 
-/**
- * 取走预取结果（一次性）：只有同一计划、同一 services 且未过期才交接；
- * 命中后立即清空，避免后续刷新误用旧请求。
- */
-export function takePrefetchedPlanBundle<T>(
-  planId: string,
-  services: OnlineServices,
-): Promise<T> | null {
-  const entry = preloadedBundle;
-  if (!entry || entry.planId !== planId || entry.services !== services) return null;
-  preloadedBundle = null;
-  if (Date.now() - entry.at > PRELOAD_TTL_MS) return null;
-  return entry.promise as Promise<T>;
-}
-
-/** 读取已取回的计划记录（首帧初始数据用；不清空，TTL 内有效）。 */
-export function peekPrefetchedPlanRecord<T>(planId: string, services: OnlineServices): T | null {
-  return peekSeeded(preloadedRecord, planId, services) as T | null;
-}
-
-/** 读取已取回的成员列表（首帧权限初始数据用；不清空，TTL 内有效）。 */
-export function peekPrefetchedPlanMembers<T>(planId: string, services: OnlineServices): T | null {
-  return peekSeeded(preloadedMembers, planId, services) as T | null;
-}
-
-/** 读取已取回的行程 bundle（首帧初始数据用；不清空，TTL 内有效）。 */
-export function peekPrefetchedPlanBundle<T>(
-  planId: string,
-  services: OnlineServices,
-): T | null {
-  const entry = preloadedBundle;
-  if (!entry || !isFresh(entry, planId, services, Date.now()) || !entry.done) return null;
-  return entry.value as T;
-}
-
-function startVersionDetailPreload(
-  planId: string,
-  versionId: string,
-  services: OnlineServices,
-): Promise<VersionDetailData> {
-  const now = Date.now();
-  const existing = preloadedVersionDetail;
-  if (
-    existing &&
-    existing.planId === planId &&
-    existing.versionId === versionId &&
-    existing.services === services &&
-    now - existing.at < PRELOAD_TTL_MS
-  ) {
-    return existing.promise;
+export function takePrefetchedPlanBundle<T>(planId: string, services: OnlineServices): Promise<T> | null {
+  const cache = getCache(services);
+  const key = bundleKey(planId);
+  const entry = cache.get(key) as PreloadEntry<T> | undefined;
+  if (!entry) return null;
+  if (!entry.done) {
+    entry.taken = true;
+    return entry.promise;
   }
-  const promise = services.itinerary.getVersionDetail(planId, versionId);
-  const entry: VersionDetailPreload = {
-    planId,
-    versionId,
-    services,
-    at: now,
-    done: false,
-    value: null,
-    promise,
-  };
-  preloadedVersionDetail = entry;
-  void promise.then(
-    (value) => {
-      if (preloadedVersionDetail !== entry) return;
-      entry.value = value;
-      entry.done = true;
-    },
-    () => {
-      if (preloadedVersionDetail === entry) preloadedVersionDetail = null;
-    },
-  );
-  return promise;
+  cache.delete(key);
+  if (Date.now() - entry.at >= PRELOAD_TTL_MS) return null;
+  return entry.promise;
 }
 
-/** 预取指定存档/版本详情，查看存档前调用以让首帧直接拿到正文。 */
+export function peekPrefetchedPlanBundle<T>(planId: string, services: OnlineServices): T | null {
+  const entry = getCache(services).get(bundleKey(planId));
+  if (!entry || entry.taken) return null;
+  return peekDone<T>(services, bundleKey(planId));
+}
+
+export function peekPrefetchedPlanRecord<T>(planId: string, services: OnlineServices): T | null {
+  return peekDone<T>(services, recordKey(planId));
+}
+
+export function peekPrefetchedPlanMembers<T>(planId: string, services: OnlineServices): T | null {
+  return peekDone<T>(services, membersKey(planId));
+}
+
 export function prefetchVersionDetail(
   planId: string,
   versionId: string,
   services: OnlineServices,
 ): Promise<VersionDetailData> {
-  return startVersionDetailPreload(planId, versionId, services);
+  return getOrStartPreload<VersionDetailData>(services, versionKey(planId, versionId), planId, () =>
+    services.itinerary.getVersionDetail(planId, versionId),
+  ).promise;
 }
 
-/** 读取已取回的版本详情（首帧初始数据用；不清空，TTL 内有效）。 */
 export function peekPrefetchedVersionDetail(
   planId: string,
   versionId: string,
   services: OnlineServices,
 ): VersionDetailData | null {
-  const entry = preloadedVersionDetail;
-  if (
-    !entry ||
-    entry.planId !== planId ||
-    entry.versionId !== versionId ||
-    entry.services !== services ||
-    !entry.done ||
-    Date.now() - entry.at >= PRELOAD_TTL_MS
-  ) {
-    return null;
-  }
-  return entry.value;
+  return peekDone<VersionDetailData>(services, versionKey(planId, versionId));
 }
 
-/** 预取草稿工作台所需的草稿详情（生效行程并行预取，但不阻塞导航）。 */
 export function prefetchDraftWorkspace(
   planId: string,
   draftId: string,
   services: OnlineServices,
-): Promise<unknown> {
-  // 失败不阻断导航，由草稿页按正常路径处理错误。
-  const now = Date.now();
-  let draftPromise: Promise<DraftDetailData>;
-  const existingDraft = preloadedDraftDetail;
-  if (
-    existingDraft &&
-    existingDraft.planId === planId &&
-    existingDraft.draftId === draftId &&
-    existingDraft.services === services &&
-    now - existingDraft.at < PRELOAD_TTL_MS
-  ) {
-    draftPromise = existingDraft.promise;
-  } else {
-    draftPromise = services.drafts.getDraft(draftId);
-    const entry: DraftDetailPreload = {
-      planId,
-      draftId,
-      services,
-      at: now,
-      done: false,
-      value: null,
-      promise: draftPromise,
-    };
-    preloadedDraftDetail = entry;
-    void draftPromise.then(
-      (value) => {
-        if (preloadedDraftDetail !== entry) return;
-        entry.value = value;
-        entry.done = true;
-      },
-      () => {
-        if (preloadedDraftDetail === entry) preloadedDraftDetail = null;
-      },
-    );
-  }
-  let activePromise: Promise<ActiveTripData>;
-  const existingActive = preloadedActiveTrip;
-  if (
-    existingActive &&
-    existingActive.planId === planId &&
-    existingActive.services === services &&
-    now - existingActive.at < PRELOAD_TTL_MS
-  ) {
-    activePromise = existingActive.promise;
-  } else {
-    activePromise = services.itinerary.getActiveItinerary(planId);
-    const entry: ActiveTripPreload = {
-      planId,
-      services,
-      at: now,
-      done: false,
-      value: null,
-      promise: activePromise,
-    };
-    preloadedActiveTrip = entry;
-    void activePromise.then(
-      (value) => {
-        if (preloadedActiveTrip !== entry) return;
-        entry.value = value;
-        entry.done = true;
-      },
-      () => {
-        if (preloadedActiveTrip === entry) preloadedActiveTrip = null;
-      },
-    );
-  }
-  // 只等待草稿详情（首帧必需项）；生效行程继续在后台预取，缺失时工作台自行加载。
+): Promise<PromiseSettledResult<DraftDetailData>[]> {
+  const draftPromise = getOrStartPreload<DraftDetailData>(services, draftKey(planId, draftId), planId, () =>
+    services.drafts.getDraft(draftId),
+  ).promise;
+  getOrStartPreload<ActiveTripData>(services, activeTripKey(planId), planId, () =>
+    services.itinerary.getActiveItinerary(planId),
+  );
   return Promise.allSettled([draftPromise]);
 }
 
-/** 读取已取回的草稿详情（首帧初始数据用；不清空，TTL 内有效）。 */
 export function peekPrefetchedDraftDetail<T>(
   planId: string,
   draftId: string,
   services: OnlineServices,
 ): T | null {
-  const entry = preloadedDraftDetail;
-  if (
-    !entry ||
-    entry.planId !== planId ||
-    entry.draftId !== draftId ||
-    entry.services !== services ||
-    !entry.done ||
-    Date.now() - entry.at >= PRELOAD_TTL_MS
-  ) {
-    return null;
-  }
-  return entry.value as T | null;
+  return peekDone<T>(services, draftKey(planId, draftId));
 }
 
-/** 读取已取回的当前生效行程（首帧初始数据用；不清空，TTL 内有效）。 */
 export function peekPrefetchedActiveTrip<T>(planId: string, services: OnlineServices): T | null {
-  const entry = preloadedActiveTrip;
-  if (
-    !entry ||
-    entry.planId !== planId ||
-    entry.services !== services ||
-    !entry.done ||
-    Date.now() - entry.at >= PRELOAD_TTL_MS
-  ) {
-    return null;
-  }
-  return entry.value as T | null;
+  return peekDone<T>(services, activeTripKey(planId));
 }
