@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/tripatlas/tripatlas/compare/v1.2.0...v1.2.1) (2026-12-27)
+
+
+### 问题修复
+
+* **ui:** 统一地点详情与交通编辑样式并优化分组折叠与间距 ([599851a](https://github.com/tripatlas/tripatlas/commit/599851a066af94f725f4b468bc3a03b9a2e540a4))
+
 ## [1.2.0](https://github.com/tripatlas/tripatlas/compare/v1.1.1...v1.2.0) (2026-12-27)
 
 
