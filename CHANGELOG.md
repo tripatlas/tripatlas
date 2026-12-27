@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.2.0](https://github.com/tripatlas/tripatlas/compare/v1.1.1...v1.2.0) (2026-12-27)
+
+
+### 新功能
+
+* **ui:** 优化地点详情编辑栏样式并统一字段顺序与交通文案 ([4852764](https://github.com/tripatlas/tripatlas/commit/485276496e07dda69ea66ba5d69e347593568082))
+
+
+### 问题修复
+
+* **share:** 改写内联运行时注释避免触发分享页只读门禁 ([aa64eba](https://github.com/tripatlas/tripatlas/commit/aa64ebadae57ef7f90d91735b7d3b4ba771855fd))
+* 修复应用草稿重复提示框及撤销后旧提示残留 ([4b33616](https://github.com/tripatlas/tripatlas/commit/4b336169c40d37eb94bdb9cc49bf074b1e268657))
+* 修复记一笔关联预算项选择不关联时标签重叠 ([02cbea8](https://github.com/tripatlas/tripatlas/commit/02cbea86d2d977047d6cc5166980c1614d32ea36))
+
+
+### 性能改进
+
+* **ui:** 编辑面板增量更新不重载地图并按地点类型精简字段 ([64f8c68](https://github.com/tripatlas/tripatlas/commit/64f8c68f597e61812d9019cc3fd51453418c837d))
+
 ## [1.1.1](https://github.com/tripatlas/tripatlas/compare/v1.1.0...v1.1.1) (2026-12-27)
 
 
