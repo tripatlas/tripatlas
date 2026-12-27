@@ -248,6 +248,7 @@ export {
   type OnlineMailSecureMode,
   type OnlineMember,
   type OnlinePagedResult,
+  type OnlineDeletedPlanSummary,
   type OnlinePlanDetail,
   type OnlinePlanForm,
   type OnlinePlanSummary,

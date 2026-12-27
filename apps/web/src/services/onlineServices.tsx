@@ -35,6 +35,7 @@ export const webOnlineServices: OnlineServices = {
       }),
     listPlans: (sort = 'created_at') =>
       guarded(() => onlineApi.listPlans(sort)),
+    listDeletedPlans: () => guarded(() => onlineApi.listDeletedPlans()),
     getPlan: (planId: string) => guarded(() => onlineApi.getPlan(planId)),
     getPlanRecord: (planId: string) => guarded(() => onlineApi.getPlan(planId)),
     getPlanSyncBaseline: (planId: string) =>

@@ -39,6 +39,7 @@ import type {
   AiConnectionTestView,
   AiGenerationJob,
   OnlineItineraryBundle,
+  OnlineDeletedPlanSummary,
   OnlineMember,
   OnlinePlanDetail,
   OnlinePlanForm,
@@ -450,6 +451,17 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         mapped.sort((a, b) => (a.date_from ?? '9999-12-31').localeCompare(b.date_from ?? '9999-12-31'));
       }
       return mapped;
+    },
+    async listDeletedPlans() {
+      const list = await app.plans.list(true);
+      return list
+        .filter((plan) => Boolean(plan.deleted_at) && plan.my_role === 'owner')
+        .map<OnlineDeletedPlanSummary>((plan) => ({
+          id: plan.id,
+          title: plan.title,
+          deleted_at: plan.deleted_at ?? '',
+        }))
+        .sort((a, b) => b.deleted_at.localeCompare(a.deleted_at));
     },
     async getPlan(planId) {
       const plan = await app.plans.get(planId);

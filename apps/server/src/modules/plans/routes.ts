@@ -4,6 +4,7 @@
  * | 方法 | 路径 | 权限 | 幂等 |
  * | --- | --- | --- | --- |
  * | GET | `/api/plans` | 登录（仅自己参与的） | 是 |
+ * | GET | `/api/plans/deleted` | 登录（自己拥有的回收站计划） | 是 |
  * | POST | `/api/plans` | 登录 | 否 |
  * | GET | `/api/plans/:planId` | 计划成员 | 是 |
  * | PATCH | `/api/plans/:planId` | itinerary:write | revision 乐观锁 |
@@ -27,6 +28,7 @@ import {
   createPlan,
   deletePlan,
   getPlan,
+  listDeletedPlans,
   listPlans,
   restorePlan,
   transferOwnership,
@@ -126,6 +128,12 @@ export function createPlansRouter(deps: PlanRouteDeps, rbac: RbacDeps): Router {
     const rawSort = String(req.query['sort'] ?? 'created_at');
     const sort: PlanSortField = rawSort === 'start_date' ? 'start_date' : 'created_at';
     const items = await listPlans(deps, req.user!.id, sort);
+    res.status(200).json(items);
+  });
+
+  // 回收站计划列表（必须声明在 /:planId 之前）
+  router.get('/deleted', requireAuth(rbac), async (req: Request, res: Response) => {
+    const items = await listDeletedPlans(deps, req.user!.id);
     res.status(200).json(items);
   });
 

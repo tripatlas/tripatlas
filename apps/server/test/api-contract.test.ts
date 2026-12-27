@@ -176,12 +176,38 @@ describe('接口契约（服务端接口清单）', () => {
       const removed = await harness.request().delete(`/api/plans/${tempId}`).set('Authorization', `Bearer ${ownerToken}`);
       expect(removed.status).toBe(204);
 
+      const deletedList = await harness
+        .request()
+        .get('/api/plans/deleted')
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(deletedList.status).toBe(200);
+      expect(deletedList.body).toEqual([
+        { id: tempId, title: '待删除的计划', deleted_at: expect.any(String) },
+      ]);
+      const memberDeleted = await harness
+        .request()
+        .get('/api/plans/deleted')
+        .set('Authorization', `Bearer ${memberToken}`);
+      expect(memberDeleted.status).toBe(200);
+      expect(memberDeleted.body).toEqual([]);
+      const activeList = await harness
+        .request()
+        .get('/api/plans')
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect((activeList.body as Array<{ id: string }>).some((item) => item.id === tempId)).toBe(false);
+
       const restored = await harness
         .request()
         .post(`/api/plans/${tempId}/restore`)
         .set('Authorization', `Bearer ${ownerToken}`);
       expect(restored.status).toBe(200);
       expect(restored.body['deleted_at']).toBeNull();
+      const afterRestore = await harness
+        .request()
+        .get('/api/plans/deleted')
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(afterRestore.status).toBe(200);
+      expect(afterRestore.body).toEqual([]);
     });
 
     it('plan:delete：participant 不能删除整个计划 → 403', async () => {

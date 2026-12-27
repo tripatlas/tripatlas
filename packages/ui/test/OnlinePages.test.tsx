@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -32,6 +32,7 @@ function makeServices(
       ...base.plans,
       createPlan: vi.fn(async () => ({ id: 'plan-1' })),
       listPlans: vi.fn(async () => []),
+      listDeletedPlans: vi.fn(async () => []),
       getPlan: vi.fn(async () => undefined),
       updatePlan: vi.fn(async () => undefined),
       deletePlan: vi.fn(async () => undefined),
@@ -195,6 +196,119 @@ describe('在线共享页面通过注入服务完成用例', () => {
     await waitFor(() => expect(services.plans.deletePlan).toHaveBeenCalledWith('p1'));
     fireEvent.click(await screen.findByText('撤销'));
     await waitFor(() => expect(services.plans.restorePlan).toHaveBeenCalledWith('p1'));
+  });
+
+  it('删除撤销提示条在 10 秒后自动收起且不自动恢复', async () => {
+    vi.useFakeTimers();
+    try {
+      const plan = {
+        id: 'p1',
+        title: '成都四日',
+        origin: '上海',
+        destinations: ['成都'],
+        date_from: '2026-05-01',
+        date_to: '2026-05-04',
+        travelers: 2,
+        my_role: 'owner' as const,
+        latest_version_no: 2,
+        expense_total_cents: 12850,
+        budget_estimate_yuan: 19350,
+      };
+      const deletePlan = vi.fn(async () => undefined);
+      const restorePlan = vi.fn(async () => undefined);
+      const services = makeServices({
+        plans: { listPlans: vi.fn(async () => [plan]), deletePlan, restorePlan },
+      });
+      render(
+        <OnlineServicesProvider services={services}>
+          <MemoryRouter initialEntries={['/plans']}>
+            <Routes>
+              <Route path="/plans" element={<PlanListPage />} />
+            </Routes>
+          </MemoryRouter>
+        </OnlineServicesProvider>,
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId('plan-card-p1')).toBeTruthy();
+      fireEvent.click(screen.getByTestId('plan-more'));
+      fireEvent.click(screen.getByTestId('plan-delete'));
+      fireEvent.click(screen.getByTestId('plan-delete-confirm'));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(deletePlan).toHaveBeenCalledWith('p1');
+      expect(screen.getByText('计划已删除')).toBeTruthy();
+
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+        await Promise.resolve();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1_000);
+        await Promise.resolve();
+      });
+      expect(screen.queryByText('计划已删除')).toBeNull();
+      expect(restorePlan).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('回收站弹窗列出已删除计划并支持恢复后刷新列表', async () => {
+    const listPlans = vi.fn(async () => [
+      {
+        id: 'p1',
+        title: '成都四日',
+        origin: '上海',
+        destinations: ['成都'],
+        travelers: 2,
+        my_role: 'owner' as const,
+        latest_version_no: 1,
+        expense_total_cents: 0,
+        budget_estimate_yuan: 0,
+      },
+    ]);
+    const listDeletedPlans = vi.fn(async () => [
+      { id: 'p-old', title: '旧计划', deleted_at: '2026-05-01T00:00:00.000Z' },
+    ]);
+    const restorePlan = vi.fn(async () => undefined);
+    const services = makeServices({ plans: { listPlans, listDeletedPlans, restorePlan } });
+    render(
+      <OnlineServicesProvider services={services}>
+        <MemoryRouter initialEntries={['/plans']}>
+          <Routes>
+            <Route path="/plans" element={<PlanListPage />} />
+          </Routes>
+        </MemoryRouter>
+      </OnlineServicesProvider>,
+    );
+    await screen.findByTestId('plan-card-p1');
+    fireEvent.click(screen.getByTestId('plan-recycle-bin'));
+    const dialog = await screen.findByTestId('recycle-bin-dialog');
+    expect(await within(dialog).findByText('旧计划')).toBeTruthy();
+    fireEvent.click(within(dialog).getByTestId('recycle-restore-p-old'));
+    await waitFor(() => expect(restorePlan).toHaveBeenCalledWith('p-old'));
+    await waitFor(() => expect(within(dialog).queryByText('旧计划')).toBeNull());
+    expect(listPlans).toHaveBeenCalledTimes(2);
+  });
+
+  it('回收站为空时显示空态', async () => {
+    const services = makeServices();
+    render(
+      <OnlineServicesProvider services={services}>
+        <MemoryRouter initialEntries={['/plans']}>
+          <Routes>
+            <Route path="/plans" element={<PlanListPage />} />
+          </Routes>
+        </MemoryRouter>
+      </OnlineServicesProvider>,
+    );
+    fireEvent.click(await screen.findByTestId('plan-recycle-bin'));
+    expect(await screen.findByTestId('recycle-bin-empty')).toBeTruthy();
+    expect(services.plans.listDeletedPlans).toHaveBeenCalledTimes(1);
   });
 
   it('未注入在线服务时抛出明确错误', () => {

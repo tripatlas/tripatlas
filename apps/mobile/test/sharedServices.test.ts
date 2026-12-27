@@ -158,6 +158,29 @@ async function setupSynced(accountId?: string) {
 }
 
 describe('Android 本地共享 UI 服务适配器', () => {
+  it('回收站：删除后的计划可列出并恢复', async () => {
+    const { services } = await setup();
+    const created = await services.plans.createPlan({
+      title: '待删除计划',
+      origin: '上海',
+      destinations: ['杭州'],
+      travelers: 1,
+      preferences: [],
+      accommodation_standard: '舒适',
+      member_roles: [],
+      notes: '',
+    });
+    expect(await services.plans.listDeletedPlans()).toEqual([]);
+    await services.plans.deletePlan(created.id);
+    expect(await services.plans.listPlans()).toEqual([]);
+    expect(await services.plans.listDeletedPlans()).toEqual([
+      { id: created.id, title: '待删除计划', deleted_at: expect.any(String) },
+    ]);
+    await services.plans.restorePlan(created.id);
+    expect(await services.plans.listDeletedPlans()).toEqual([]);
+    expect((await services.plans.listPlans()).map((plan) => plan.id)).toEqual([created.id]);
+  });
+
   it('计划与成员：创建、更新、列表摘要与匿名成员管理', async () => {
     const { services } = await setup();
     const created = await services.plans.createPlan({

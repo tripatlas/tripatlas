@@ -114,6 +114,13 @@ export interface PlanSummaryView {
   budget_estimate_yuan: number;
 }
 
+/** 已删除计划摘要（回收站）。 */
+export interface DeletedPlanSummaryView {
+  id: string;
+  title: string;
+  deleted_at: string;
+}
+
 /** 安全解析 JSON 文本。 */
 function parseJson<T>(text: string | null | undefined, fallback: T): T {
   if (!text) return fallback;
@@ -234,6 +241,19 @@ export async function listPlans(
     });
   }
   return summaries;
+}
+
+/**
+ * 列出当前用户可恢复的已删除计划（仅包含拥有 plan:delete 能力的 owner）。
+ */
+export async function listDeletedPlans(
+  deps: PlanServiceDeps,
+  userId: string,
+): Promise<DeletedPlanSummaryView[]> {
+  const rows = await deps.plans.listDeletedForUser(userId);
+  return rows
+    .filter((row) => hasCapability(row.my_role, 'plan:delete'))
+    .map((row) => ({ id: row.id, title: row.name, deleted_at: row.deleted_at ?? '' }));
 }
 
 /**

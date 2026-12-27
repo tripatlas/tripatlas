@@ -473,6 +473,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
     const services = {
     plans: {
       listPlans,
+      listDeletedPlans: async () => [],
       createPlan: unsupported,
       getPlan: async () => planDetail,
       getPlanRecord: async () => planRecord,

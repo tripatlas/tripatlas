@@ -11,7 +11,7 @@
 
 import { request } from './client';
 import { yuanToCents as sharedYuanToCents } from '@tripatlas/core/money';
-import type { Plan, PlanForm, PlanSummary } from '@tripatlas/ui/online';
+import type { OnlineDeletedPlanSummary, Plan, PlanForm, PlanSummary } from '@tripatlas/ui/online';
 
 /** 是否为普通对象（非数组、非 null）。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -148,12 +148,27 @@ function fromPlanSummaryWire(raw: unknown): PlanSummary {
   };
 }
 
+/** 服务端回收站计划 → UI 回收站摘要。 */
+function fromDeletedPlanWire(raw: unknown): OnlineDeletedPlanSummary {
+  const r = asRecord(raw);
+  return {
+    id: str(r['id']),
+    title: str(r['title'], str(r['name'])),
+    deleted_at: str(r['deleted_at']),
+  };
+}
+
 /** 计划接口。 */
 export const planApi = {
   /** 列出「我参与的」计划。 */
   list: (sort: 'created_at' | 'start_date' = 'created_at') =>
     request<unknown>('/api/plans', { query: { sort } }).then((raw) =>
       Array.isArray(raw) ? raw.map(fromPlanSummaryWire) : [],
+    ),
+  /** 列出我拥有的回收站计划。 */
+  listDeleted: () =>
+    request<unknown>('/api/plans/deleted').then((raw) =>
+      Array.isArray(raw) ? raw.map(fromDeletedPlanWire) : [],
     ),
   /** 创建计划。 */
   create: (body: PlanForm) =>
@@ -169,7 +184,7 @@ export const planApi = {
       method: 'PATCH',
       body: toPlanWireBody(body),
     }).then((raw) => fromPlanWire(raw)),
-  /** 软删除计划（10 秒内可撤销）。 */
+  /** 软删除计划（10 秒内可在提示条撤销，之后仍可从回收站恢复）。 */
   remove: (planId: string) =>
     request<void>(`/api/plans/${encodeURIComponent(planId)}`, { method: 'DELETE' }),
   /** 恢复（还原）计划。 */

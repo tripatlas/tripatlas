@@ -7,6 +7,7 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
     plans: {
       createPlan: fn,
       listPlans: fn,
+      listDeletedPlans: fn,
       getPlan: fn,
       getPlanRecord: fn,
       updatePlan: fn,

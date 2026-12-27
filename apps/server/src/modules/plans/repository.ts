@@ -60,6 +60,11 @@ export interface PlanListRow extends PlanRow {
   my_role: PlanRole;
 }
 
+/** 回收站计划行：附带当前用户在该计划内的角色。 */
+export interface PlanDeletedRow extends PlanRow {
+  my_role: PlanRole;
+}
+
 /** 计划列表排序白名单（的 `sort` 参数）。 */
 export const PLAN_SORT_WHITELIST = ['created_at', 'start_date'] as const;
 
@@ -92,10 +97,10 @@ export class PlanRepository {
     return rows;
   }
 
-  /** 列出用户处于回收站的计划。 */
-  async listDeletedForUser(userId: string): Promise<PlanRow[]> {
-    const { rows } = await this.db.query<PlanRow>(
-      `SELECT p.*
+  /** 列出用户处于回收站的计划，并附带当前成员身份。 */
+  async listDeletedForUser(userId: string): Promise<PlanDeletedRow[]> {
+    const { rows } = await this.db.query<PlanDeletedRow>(
+      `SELECT p.*, m.role AS my_role
          FROM plans p
          JOIN plan_members m ON m.plan_id = p.id AND m.status = 'active'
          JOIN plan_member_accounts a ON a.plan_id = m.plan_id AND a.member_id = m.member_id AND a.user_id = ?

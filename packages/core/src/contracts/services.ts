@@ -96,6 +96,13 @@ export interface OnlinePlanSummary {
   budget_estimate_yuan: number;
 }
 
+/** 回收站中的计划摘要（仅可恢复计划的所属者列表）。 */
+export interface OnlineDeletedPlanSummary {
+  id: string;
+  title: string;
+  deleted_at: string;
+}
+
 /** 计划详情/资料（资料页编辑所需字段）。 */
 export interface OnlinePlanDetail {
   id: string;
@@ -297,6 +304,7 @@ export class OnlineApiError extends Error {
 export interface SharedPlanServices {
   createPlan(form: OnlinePlanForm): Promise<OnlineCreatedPlan>;
   listPlans(sort?: 'created_at' | 'start_date'): Promise<OnlinePlanSummary[]>;
+  listDeletedPlans(): Promise<OnlineDeletedPlanSummary[]>;
   getPlan(planId: string): Promise<OnlinePlanDetail | undefined>;
   getPlanRecord(planId: string): Promise<Plan | undefined>;
   /** 可选：读取计划资料编辑所需的字段级同步基线；未绑定或不支持时返回 null。 */

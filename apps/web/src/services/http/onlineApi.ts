@@ -68,6 +68,7 @@ import type {
   OnlineAdminPageQuery,
   OnlineCreateInviteLinkInput,
   OnlineCreatedInviteLink,
+  OnlineDeletedPlanSummary,
   OnlineInviteLinkUserView,
   OnlineInviteLinkView,
   OnlineMailConfigInput,
@@ -85,6 +86,11 @@ export async function listPlans(
   sort: 'created_at' | 'start_date' = 'created_at',
 ): Promise<PlanSummary[]> {
   return planApi.list(sort);
+}
+
+/** 列出我拥有的回收站计划。 */
+export async function listDeletedPlans(): Promise<OnlineDeletedPlanSummary[]> {
+  return planApi.listDeleted();
 }
 
 /**

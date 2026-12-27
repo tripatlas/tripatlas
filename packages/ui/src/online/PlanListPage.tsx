@@ -4,7 +4,7 @@
  * - 卡片网格（桌面 2–3 列 / 移动 1 列）：封面渐变 + 路线 + 关键数字 + 主操作；
  * - **实际支出与预算估算并列展示**（两者永不合并）；
  * - 空态有主行动（新建计划）；
- * - 删除为软删除，10 秒内可撤销。
+ * - 删除为软删除：10 秒内可撤销提示条，之后仍可从回收站恢复。
  */
 
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
@@ -23,6 +23,7 @@ import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanSummary } from
 import type { Member } from '@tripatlas/core/types';
 import { DeletePlanDialog } from './components/DeletePlanDialog.js';
 import { EmptyState } from './components/EmptyState.js';
+import { RecycleBinDialog } from './components/RecycleBinDialog.js';
 import { Icon } from './components/Icon.js';
 import { MEMBER_ROLE_LABELS } from './lib/capabilities.js';
 import { daysBetween } from './lib/date.js';
@@ -55,6 +56,9 @@ function coverOf(id: string): string {
   return `linear-gradient(135deg, ${from} 0%, ${to} 100%)`;
 }
 
+/** 撤销提示条的真实可见时限。 */
+const UNDO_HIDE_MS = 10_000;
+
 /** 计划列表页。 */
 export function PlanListPage(): JSX.Element {
   const services = useOnlineServices();
@@ -66,6 +70,7 @@ export function PlanListPage(): JSX.Element {
     [sort, services],
   );
   const [undoId, setUndoId] = useState<string | null>(null);
+  const [recycleOpen, setRecycleOpen] = useState(false);
   const [confirmPlan, setConfirmPlan] = useState<{ id: string; title: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [profilePlanId, setProfilePlanId] = useState<string | null>(null);
@@ -133,7 +138,7 @@ export function PlanListPage(): JSX.Element {
     }
   }, [location.key, location.pathname, location.state, navigate]);
 
-  /** 软删除计划（10 秒内可撤销）。 */
+  /** 软删除计划（10 秒内可撤销，之后可从回收站恢复）。 */
   const handleDelete = async (planId: string): Promise<void> => {
     try {
       await services.plans.deletePlan(planId);
@@ -188,6 +193,14 @@ export function PlanListPage(): JSX.Element {
             <MenuItem value="created_at">最新创建</MenuItem>
             <MenuItem value="start_date">出发日期</MenuItem>
           </TextField>
+          <Button
+            variant="outlined"
+            onClick={() => setRecycleOpen(true)}
+            data-testid="plan-recycle-bin"
+            sx={{ flex: 'none', whiteSpace: 'nowrap' }}
+          >
+            回收站
+          </Button>
           <Button
             variant="contained"
             startIcon={<Icon name="plus" size={18} />}
@@ -274,9 +287,15 @@ export function PlanListPage(): JSX.Element {
         }}
       />
 
+      <RecycleBinDialog
+        open={recycleOpen}
+        onClose={() => setRecycleOpen(false)}
+        onRestored={() => reload()}
+      />
+
       <Snackbar
         open={undoId !== null}
-        autoHideDuration={null}
+        autoHideDuration={UNDO_HIDE_MS}
         onClose={() => setUndoId(null)}
         message="计划已删除"
         action={
