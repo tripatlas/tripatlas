@@ -8,11 +8,12 @@
  * - 地图：宿主注入凭证时启用真实在线地图；未配置仍降级为示意图，不会白屏。
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useSearchParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
+import CircularProgress from '@mui/material/CircularProgress';
 import { OnlineApiError, useOnlineServices } from '../services.js';
 import { publicDtoToTrip } from '../lib/publicDto.js';
 import type { TabKey } from '@tripatlas/core/renderer';
@@ -22,6 +23,58 @@ import { TripSurface } from '../components/TripSurface.js';
 
 /** 分享链接不含预算时只渲染行程与总览，不出现空的「预算」页签。 */
 const SHARE_TABS_WITHOUT_BUDGET: readonly TabKey[] = ['trip', 'stay'];
+
+type PasswordGate = 'required' | 'wrong' | 'cooldown';
+
+interface PasswordFailure {
+  gate: PasswordGate;
+  message: string;
+  passwordError: string;
+}
+
+function detailRecord(details: unknown): Record<string, unknown> | null {
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return null;
+  return details as Record<string, unknown>;
+}
+
+function classifyPasswordFailure(cause: OnlineApiError): PasswordFailure | null {
+  if (
+    cause.status !== 401 &&
+    cause.status !== 423 &&
+    cause.code !== 'PASSWORD_REQUIRED' &&
+    cause.code !== 'PASSWORD_LOCKED'
+  ) {
+    return null;
+  }
+  const details = detailRecord(cause.details);
+  if (cause.code === 'PASSWORD_LOCKED') {
+    const rawMinutes = details?.['retry_after_minutes'];
+    const minutes =
+      typeof rawMinutes === 'number' && Number.isFinite(rawMinutes)
+        ? Math.max(1, Math.round(rawMinutes))
+        : null;
+    return {
+      gate: 'cooldown',
+      message:
+        minutes !== null
+          ? `密码错误次数过多，请 ${minutes} 分钟后再试。`
+          : cause.message || '密码错误次数过多，请稍后再试。',
+      passwordError: '',
+    };
+  }
+  if (details?.['wrong_password'] === true) {
+    return {
+      gate: 'wrong',
+      message: '',
+      passwordError: cause.message || '访问密码不正确',
+    };
+  }
+  return {
+    gate: 'required',
+    message: '该链接需要访问密码。',
+    passwordError: '',
+  };
+}
 
 /** 分享页。 */
 export function SharePage(): JSX.Element {
@@ -36,6 +89,10 @@ export function SharePage(): JSX.Element {
   const [mapOpen, setMapOpen] = useState(false);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
+  const [passwordGate, setPasswordGate] = useState<PasswordGate>('required');
+  const [passwordError, setPasswordError] = useState('');
+  const [submittingPassword, setSubmittingPassword] = useState(false);
+  const requestSeqRef = useRef(0);
 
   /** 渲染器在布局阶段写入宿主后同步取一次 `#trip-actions` 槽位，保证「地图」按钮首帧就位。 */
   useLayoutEffect(() => {
@@ -59,24 +116,45 @@ export function SharePage(): JSX.Element {
 
   /** 拉取分享数据。 */
   const load = useCallback(
-    async (pwd?: string): Promise<void> => {
-      setStatus('loading');
+    async (pwd: string | undefined, mode: 'initial' | 'submit'): Promise<void> => {
+      const requestId = ++requestSeqRef.current;
+      if (mode === 'initial') {
+        setStatus('loading');
+      } else {
+        setSubmittingPassword(true);
+        setPasswordError('');
+      }
       if (pwd !== undefined) applySharePassword(pwd);
       try {
         const result = await services.share.getPublicPlan(token);
+        if (requestSeqRef.current !== requestId) return;
         if (!result) {
+          setData(null);
           setStatus('error');
           setMessage('链接不存在、已撤销或已过期。');
+          setSubmittingPassword(false);
           return;
         }
         setData(result);
         setStatus('ready');
+        setMessage('');
+        setPasswordError('');
+        setSubmittingPassword(false);
       } catch (cause) {
-        if (cause instanceof OnlineApiError && (cause.status === 401 || cause.status === 423)) {
-          setStatus('locked');
-          setMessage('该链接需要访问密码。');
-          return;
+        if (requestSeqRef.current !== requestId) return;
+        setSubmittingPassword(false);
+        if (cause instanceof OnlineApiError) {
+          const failure = classifyPasswordFailure(cause);
+          if (failure) {
+            setData(null);
+            setStatus('locked');
+            setPasswordGate(failure.gate);
+            setMessage(failure.message);
+            setPasswordError(failure.passwordError);
+            return;
+          }
         }
+        setData(null);
         setStatus('error');
         setMessage(cause instanceof Error ? cause.message : String(cause));
       }
@@ -84,13 +162,29 @@ export function SharePage(): JSX.Element {
     [applySharePassword, services, token],
   );
 
-  // 首次加载（URL 上带 `locked=1` 表示需要口令）。
-  useEffect(() => {
-    void load();
-  }, []);
+  // 路由 token 变化或离开时清除旧内容与口令，并让旧请求结果失效。
+  useLayoutEffect(() => {
+    requestSeqRef.current += 1;
+    setData(null);
+    setMessage('');
+    setPasswordError('');
+    setPasswordGate('required');
+    setPassword('');
+    setSubmittingPassword(false);
+    setStatus('loading');
+    applySharePassword(undefined);
+    void load(undefined, 'initial');
+    return () => {
+      requestSeqRef.current += 1;
+      applySharePassword(undefined);
+    };
+  }, [applySharePassword, load, token]);
 
-  // 离开分享页时尽力清除口令；宿主未提供口令设置时忽略。
-  useEffect(() => () => applySharePassword(undefined), [applySharePassword]);
+  const submitPassword = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (submittingPassword || passwordGate === 'cooldown') return;
+    void load(password, 'submit');
+  };
 
   if (status === 'loading') {
     return <div className="ta-share-page ta-muted ta-small">加载中…</div>;
@@ -107,22 +201,43 @@ export function SharePage(): JSX.Element {
   if (status === 'locked') {
     return (
       <div className="ta-share-page" style={{ maxWidth: 420, margin: '0 auto' }}>
-        <div className="ta-notice ta-notice--warn" style={{ marginBottom: 14 }}>
-          {message}
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <TextField
-            size="small"
-            label="访问密码"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            type="password"
-            data-testid="share-password"
-          />
-          <Button variant="contained" onClick={() => void load(password)}>
-            查看
-          </Button>
-        </div>
+        {message ? (
+          <div className="ta-notice ta-notice--warn" style={{ marginBottom: 14 }}>
+            {message}
+          </div>
+        ) : null}
+        {passwordGate !== 'cooldown' ? (
+          <form
+            onSubmit={submitPassword}
+            data-testid="share-password-form"
+            style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}
+          >
+            <TextField
+              size="small"
+              label="访问密码"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              type="password"
+              error={Boolean(passwordError)}
+              helperText={passwordError || undefined}
+              disabled={submittingPassword}
+              autoComplete="current-password"
+              data-testid="share-password"
+            />
+            <Button
+              type="submit"
+              variant="contained"
+              disabled={submittingPassword}
+              startIcon={
+                submittingPassword ? (
+                  <CircularProgress size={14} color="inherit" aria-hidden="true" />
+                ) : undefined
+              }
+            >
+              {submittingPassword ? '验证中…' : '查看'}
+            </Button>
+          </form>
+        ) : null}
       </div>
     );
   }

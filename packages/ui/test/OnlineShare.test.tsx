@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TripData } from '@tripatlas/core/types';
 import referenceFixture from '../../core/src/__fixtures__/reference-sample.json';
@@ -138,5 +138,160 @@ describe('共享在线页面 · 公开分享', () => {
       }),
     );
     expect(await screen.findByText('服务暂时不可用')).toBeTruthy();
+  });
+});
+
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeTitledDto(title: string): OnlinePublicPlanDTO {
+  const trip = makeTrip();
+  (trip as { title: string }).title = title;
+  return makeDto(trip);
+}
+
+function renderShareWithTokenLinks(services: OnlineServices) {
+  return render(
+    <OnlineServicesProvider services={services}>
+      <MemoryRouter initialEntries={['/s/token-1']}>
+        <Link to="/s/token-1">切换到 token-1</Link>
+        <Link to="/s/token-2">切换到 token-2</Link>
+        <Routes>
+          <Route path="/s/:token" element={<SharePage />} />
+        </Routes>
+      </MemoryRouter>
+    </OnlineServicesProvider>,
+  );
+}
+
+describe('共享在线页面 · 公开分享状态', () => {
+  it('路由 token 切换时清理旧数据并加载新 token', async () => {
+    const second = deferred<OnlinePublicPlanDTO>();
+    const getPublicPlan = vi
+      .fn()
+      .mockResolvedValueOnce(makeTitledDto('旧链接行程'))
+      .mockReturnValueOnce(second.promise);
+    const services = makeServices({ getPublicPlan });
+    renderShareWithTokenLinks(services);
+
+    expect((await screen.findAllByText('旧链接行程')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByText('切换到 token-2'));
+    await waitFor(() => expect(getPublicPlan).toHaveBeenLastCalledWith('token-2'));
+    expect(screen.queryByText('旧链接行程')).toBeNull();
+    expect(screen.getByText('加载中…')).toBeTruthy();
+
+    await act(async () => {
+      second.resolve(makeTitledDto('新链接行程'));
+    });
+    expect((await screen.findAllByText('新链接行程')).length).toBeGreaterThan(0);
+  });
+
+  it('旧 token 的慢响应晚到时不会覆盖新链接内容', async () => {
+    const first = deferred<OnlinePublicPlanDTO>();
+    const second = deferred<OnlinePublicPlanDTO>();
+    const getPublicPlan = vi.fn((token: string) =>
+      token === 'token-1' ? first.promise : second.promise,
+    );
+    const services = makeServices({ getPublicPlan });
+    renderShareWithTokenLinks(services);
+
+    await waitFor(() => expect(getPublicPlan).toHaveBeenCalledWith('token-1'));
+    fireEvent.click(screen.getByText('切换到 token-2'));
+    await waitFor(() => expect(getPublicPlan).toHaveBeenCalledWith('token-2'));
+
+    await act(async () => {
+      second.resolve(makeTitledDto('新链接行程'));
+    });
+    expect((await screen.findAllByText('新链接行程')).length).toBeGreaterThan(0);
+
+    await act(async () => {
+      first.resolve(makeTitledDto('旧链接晚到'));
+    });
+    expect(screen.queryByText('旧链接晚到')).toBeNull();
+    expect(screen.getAllByText('新链接行程').length).toBeGreaterThan(0);
+  });
+
+  it('旧 token 的迟到错误不会把新链接切为口令页', async () => {
+    const first = deferred<OnlinePublicPlanDTO>();
+    const second = deferred<OnlinePublicPlanDTO>();
+    const getPublicPlan = vi.fn((token: string) =>
+      token === 'token-1' ? first.promise : second.promise,
+    );
+    const services = makeServices({ getPublicPlan });
+    renderShareWithTokenLinks(services);
+
+    await waitFor(() => expect(getPublicPlan).toHaveBeenCalledWith('token-1'));
+    fireEvent.click(screen.getByText('切换到 token-2'));
+    await waitFor(() => expect(getPublicPlan).toHaveBeenCalledWith('token-2'));
+    await act(async () => {
+      second.resolve(makeTitledDto('新链接行程'));
+    });
+    expect((await screen.findAllByText('新链接行程')).length).toBeGreaterThan(0);
+
+    await act(async () => {
+      first.reject(new OnlineApiError(423, '该链接需要访问密码', 'PASSWORD_REQUIRED', {}));
+    });
+    expect(screen.queryByText('该链接需要访问密码。')).toBeNull();
+    expect(screen.getAllByText('新链接行程').length).toBeGreaterThan(0);
+  });
+
+  it('密码错误就近显示并通过表单提交恢复访问', async () => {
+    const getPublicPlan = vi
+      .fn()
+      .mockRejectedValueOnce(new OnlineApiError(423, '该链接需要访问密码', 'PASSWORD_REQUIRED', {}))
+      .mockRejectedValueOnce(
+        new OnlineApiError(423, '访问密码不正确', 'PASSWORD_REQUIRED', { wrong_password: true }),
+      )
+      .mockResolvedValueOnce(makeTitledDto('恢复后的行程'));
+    const setSharePassword = vi.fn();
+    const services = makeServices({ getPublicPlan, setSharePassword });
+    renderShare(services);
+
+    expect(await screen.findByText('该链接需要访问密码。')).toBeTruthy();
+    const input = screen.getByLabelText('访问密码');
+    const form = screen.getByTestId('share-password-form');
+    expect(screen.getByRole('button', { name: '查看' }).getAttribute('type')).toBe('submit');
+
+    fireEvent.change(input, { target: { value: 'wrong' } });
+    fireEvent.submit(form);
+    expect(await screen.findByText('访问密码不正确')).toBeTruthy();
+    expect(screen.queryByText('该链接需要访问密码。')).toBeNull();
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+
+    fireEvent.change(input, { target: { value: 'secret' } });
+    fireEvent.submit(screen.getByTestId('share-password-form'));
+    await waitFor(() => expect(setSharePassword).toHaveBeenLastCalledWith('secret'));
+    expect((await screen.findAllByText('恢复后的行程')).length).toBeGreaterThan(0);
+    expect(getPublicPlan).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    [
+      new OnlineApiError(423, '密码错误次数过多，链接已锁定 30 分钟', 'PASSWORD_LOCKED', {
+        retry_after_minutes: 30,
+      }),
+      '密码错误次数过多，请 30 分钟后再试。',
+    ],
+    [
+      new OnlineApiError(423, '密码错误次数过多，请稍后再试', 'PASSWORD_LOCKED'),
+      '密码错误次数过多，请稍后再试',
+    ],
+  ])('锁定状态 %#：显示暂不可重试提示并隐藏密码表单', async (error, expected) => {
+    const getPublicPlan = vi.fn().mockRejectedValue(error);
+    const services = makeServices({ getPublicPlan });
+    renderShare(services);
+
+    expect(await screen.findByText(expected)).toBeTruthy();
+    expect(screen.queryByTestId('share-password')).toBeNull();
+    expect(screen.queryByTestId('share-password-form')).toBeNull();
+    expect(screen.queryByRole('button', { name: '查看' })).toBeNull();
   });
 });
