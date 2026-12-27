@@ -4,6 +4,7 @@ import {
   encodeBase64,
   isAiReasoningEffort,
   validateWorkspaceBackupTables,
+  withAttachmentFileLock,
 } from '@tripatlas/core';
 import { sha256Bytes } from '@tripatlas/core/contract';
 import {
@@ -40,6 +41,13 @@ import {
   LOCAL_TABLE_COLUMNS,
   RESET_TABLES,
 } from './localSchema.js';
+import {
+  applyPreparedAttachmentRestore,
+  beginAttachmentRestore,
+  markAttachmentRestoreCommitted,
+  recoverAttachmentRestoreLocked,
+  type PreparedAttachmentRestore,
+} from './attachmentRestore.js';
 
 type Row = Record<string, unknown>;
 
@@ -898,8 +906,9 @@ export function createSqliteWorkspaceStoreForExecutor(executor: SqliteExecutor):
 }
 
 /**
- * 本地工作空间备份端口：导出一致性表快照（含附件文件，Base64 内嵌），
- * 恢复时校验格式、表、列、附件内容与大小，再整库替换（失败回滚数据库与附件文件）。
+ * 本地工作空间备份端口：导出一致性表快照（含附件文件，Base64 内嵌）。
+ * 恢复先校验格式、表、列、附件内容与大小，再通过附件暂存与 SQLite 恢复日志完成换库；
+ * 未完成的恢复会在下次进入或导出/恢复前自动回滚或收尾。
  */
 export function createSqliteBackupPort(
   driver: SqliteDriver,
@@ -908,21 +917,11 @@ export function createSqliteBackupPort(
 ): WorkspaceBackupPort {
   const clock = nowIso ?? (() => new Date().toISOString());
 
-  async function restorePriorFiles(prior: Map<string, Uint8Array | null>): Promise<void> {
-    if (!filesStore) return;
-    for (const [id, bytes] of prior) {
-      try {
-        if (bytes) await filesStore.put(id, bytes);
-        else await filesStore.delete(id);
-      } catch {
-        // 回滚尽力而为；数据库事务已回滚，原库仍是事实来源
-      }
-    }
-  }
-
   return {
     async exportSnapshot(): Promise<WorkspaceSnapshot> {
-      let tables: Record<string, Row[]> = {};
+      const exportUnderLock = async (): Promise<WorkspaceSnapshot> => {
+        if (filesStore) await recoverAttachmentRestoreLocked(driver, filesStore);
+        let tables: Record<string, Row[]> = {};
       let workspace: WorkspaceInfo = {
         id: 'local',
         name: '我的旅行空间',
@@ -989,6 +988,8 @@ export function createSqliteBackupPort(
         files: embeddedFiles,
         missingFiles,
       };
+      };
+      return filesStore ? withAttachmentFileLock(filesStore, exportUnderLock) : exportUnderLock();
     },
 
     async importSnapshot(snapshot: unknown): Promise<RestoreResult> {
@@ -1119,75 +1120,91 @@ export function createSqliteBackupPort(
         throw new Error('当前平台未配置附件文件存储，无法恢复该备份中的附件');
       }
 
-      const priorFiles = new Map<string, Uint8Array | null>();
-      const existingIds = filesStore ? await filesStore.listIds() : [];
-      if (filesStore) {
-        const touched = new Set<string>([...existingIds, ...decodedFiles.keys()]);
-        for (const id of touched) priorFiles.set(id, await filesStore.get(id));
-        try {
-          for (const [id, bytes] of decodedFiles) await filesStore.put(id, bytes);
-        } catch (error) {
-          await restorePriorFiles(priorFiles);
-          throw error;
+      const runRestore = async (): Promise<RestoreResult> => {
+        if (filesStore) await recoverAttachmentRestoreLocked(driver, filesStore);
+        const existingIds = filesStore ? await filesStore.listIds() : [];
+        let prepared: PreparedAttachmentRestore | null = null;
+        if (filesStore) {
+          prepared = await beginAttachmentRestore(driver, filesStore, decodedFiles, existingIds, clock());
         }
-      }
-
-      try {
-        await driver.transaction(async (tx) => {
-          const generationRows = await tx.query<{ binding_generation?: number | string }>(
-            'SELECT binding_generation FROM sync_binding WHERE id = 1',
-          );
-          const generation = Number(generationRows[0]?.binding_generation ?? 0) + 1;
-          // 清空业务表与同步元数据表（恢复得到未绑定且代次递增的本地空间）；仅回填备份白名单业务表。
-          for (const table of [...RESET_TABLES].reverse()) {
-            await tx.execute(`DELETE FROM "${table}"`);
+        try {
+          if (filesStore && prepared) {
+            await applyPreparedAttachmentRestore(filesStore, decodedFiles, prepared.entries);
           }
-          await tx.execute(
-            `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
-               replica_id, bound_at, updated_at, read_only)
-             VALUES (1, 'unbound', NULL, NULL, NULL, NULL, ?, NULL, NULL, ?, 0)`,
-            [generation, new Date().toISOString()],
-          );
-          for (const table of BACKUP_TABLES) {
-            const columns = LOCAL_TABLE_COLUMNS[table] ?? [];
-            for (const row of tables[table]) {
-              const present = columns.filter((column) => Object.prototype.hasOwnProperty.call(row, column));
-              if (present.length === 0) continue;
-              const placeholders = present.map(() => '?').join(', ');
-              const values = present.map((column) => {
-                const value = row[column];
-                if (value === undefined) return null;
-                if (typeof value === 'boolean') return value ? 1 : 0;
-                if (typeof value === 'number' || typeof value === 'string' || value === null) return value;
-                return JSON.stringify(value);
-              });
-              await tx.execute(
-                `INSERT INTO "${table}" (${present.map((column) => `"${column}"`).join(', ')}) VALUES (${placeholders})`,
-                values,
-              );
+          await driver.transaction(async (tx) => {
+            const generationRows = await tx.query<{ binding_generation?: number | string }>(
+              'SELECT binding_generation FROM sync_binding WHERE id = 1',
+            );
+            const generation = Number(generationRows[0]?.binding_generation ?? 0) + 1;
+            // 恢复统一清空业务表与同步元数据表，再回填备份中的业务表，得到未绑定空间。
+            for (const table of [...RESET_TABLES].reverse()) {
+              await tx.execute(`DELETE FROM "${table}"`);
+            }
+            await tx.execute(
+              `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
+                 replica_id, bound_at, updated_at, read_only)
+               VALUES (1, 'unbound', NULL, NULL, NULL, NULL, ?, NULL, NULL, ?, 0)`,
+              [generation, new Date().toISOString()],
+            );
+            for (const table of BACKUP_TABLES) {
+              const columns = LOCAL_TABLE_COLUMNS[table] ?? [];
+              for (const row of tables[table]) {
+                const present = columns.filter((column) => Object.prototype.hasOwnProperty.call(row, column));
+                if (present.length === 0) continue;
+                const placeholders = present.map(() => '?').join(', ');
+                const values = present.map((column) => {
+                  const value = row[column];
+                  if (value === undefined) return null;
+                  if (typeof value === 'boolean') return value ? 1 : 0;
+                  if (typeof value === 'number' || typeof value === 'string' || value === null) return value;
+                  return JSON.stringify(value);
+                });
+                await tx.execute(
+                  `INSERT INTO "${table}" (${present.map((column) => `"${column}"`).join(', ')}) VALUES (${placeholders})`,
+                  values,
+                );
+              }
+            }
+            if (prepared) await markAttachmentRestoreCommitted(tx, prepared.restoreId, clock());
+          });
+        } catch (error) {
+          if (filesStore && prepared) {
+            try {
+              await recoverAttachmentRestoreLocked(driver, filesStore);
+            } catch (rollbackError) {
+              const original = error instanceof Error ? error.message : String(error);
+              const rollback = rollbackError instanceof Error ? rollbackError.message : String(rollbackError);
+              throw new Error(`恢复失败且附件回滚未完成：${rollback}（原始错误：${original}）`);
             }
           }
-        });
-      } catch (error) {
-        await restorePriorFiles(priorFiles);
-        throw error;
-      }
-
-      // 数据库恢复成功后再清理旧数据中不再引用的附件文件（尽力而为，残留文件不影响一致性）
-      if (filesStore) {
-        for (const id of existingIds) {
-          if (!decodedFiles.has(id)) await filesStore.delete(id).catch(() => undefined);
+          throw error;
         }
-      }
-
-      return {
-        restored: true,
-        plans: tables.plans.length,
-        expenses: tables.expenses.length,
-        versions: tables.itinerary_versions.length,
-        attachments: activeAttachmentRows.length,
-        missingAttachments: missingIds.size,
+        if (filesStore) {
+          if (prepared) {
+            try {
+              await recoverAttachmentRestoreLocked(driver, filesStore);
+            } catch (finalizeError) {
+              const detail = finalizeError instanceof Error ? finalizeError.message : String(finalizeError);
+              throw new Error(`数据已恢复，但附件恢复收尾未完成：${detail}。请重新打开应用继续恢复附件。`);
+            }
+          } else {
+            // 无附件文件变更时仍需清理旧数据中不再引用的文件；残留不影响一致性。
+            for (const id of existingIds) {
+              if (!decodedFiles.has(id)) await filesStore.delete(id).catch(() => undefined);
+            }
+          }
+        }
+        return {
+          restored: true,
+          plans: tables.plans.length,
+          expenses: tables.expenses.length,
+          versions: tables.itinerary_versions.length,
+          attachments: activeAttachmentRows.length,
+          missingAttachments: missingIds.size,
+        };
       };
+
+      return filesStore ? withAttachmentFileLock(filesStore, runRestore) : runRestore();
     },
   };
 }

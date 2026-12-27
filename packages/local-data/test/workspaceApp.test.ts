@@ -15,14 +15,14 @@ import {
   type ProbeStore,
   type SecretStore,
 } from '@tripatlas/core';
+import { sha256Bytes } from '@tripatlas/core/contract';
 
 import {
   collectAttachmentGarbage,
   createSqliteBackupPort,
   createSqliteWorkspaceStore,
   LOCAL_MIGRATIONS,
-  migrate,
-} from '../src/index.js';
+  migrate, recoverAttachmentRestore, } from '../src/index.js';
 import { createMemoryAttachmentFileStore } from '../src/index.js';
 import { createNodeAttachmentFileStore, createNodeSqliteDriver } from '../src/nodeDriver.js';
 import { minimalTrip } from './support/tripV1.js';
@@ -636,5 +636,239 @@ describe('local workspace app', () => {
     expect(report.missingAttachmentIds).toEqual([]);
     expect(readdirSync(root).sort()).toEqual([meta.id]);
     expect((await second.app.attachments.read(meta.id)).bytes).toEqual(bytes);
+  });
+});
+
+
+describe('本地附件恢复日志与跨进程恢复', () => {
+  type TestApp = Awaited<ReturnType<typeof setup>>['app'];
+  type BackupSnapshot = {
+    format: string;
+    formatVersion: number;
+    exportedAt: string;
+    workspace: Record<string, unknown>;
+    tables: Record<string, Array<Record<string, unknown>>>;
+    files?: Record<string, string>;
+  };
+
+  const encodeText = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+  function updateAttachmentFixture(snapshot: BackupSnapshot, id: string, bytes: Uint8Array): void {
+    const row = (snapshot.tables['attachments'] ?? []).find((item) => item['id'] === id);
+    if (!row) throw new Error('missing attachment row ' + id);
+    row['sha256'] = sha256Bytes(bytes);
+  }
+
+  function installFileFaults(files: ReturnType<typeof createMemoryAttachmentFileStore>) {
+    const basePut = files.put.bind(files);
+    const baseGet = files.get.bind(files);
+    const baseDelete = files.delete.bind(files);
+    const baseListIds = files.listIds.bind(files);
+    const baseCleanupTemp = files.cleanupTemp ? files.cleanupTemp.bind(files) : undefined;
+    let failPut: ((id: string) => boolean) | null = null;
+    let failGet: ((id: string, call: number) => boolean) | null = null;
+    let offline = false;
+    let offlineOnError = false;
+    let getCalls = 0;
+
+    const raw = {
+      put: basePut,
+      get: baseGet,
+      delete: baseDelete,
+      listIds: baseListIds,
+      ...(baseCleanupTemp ? { cleanupTemp: baseCleanupTemp } : {}),
+    };
+
+    files.put = async (id, bytes) => {
+      if (offline) throw new Error('模拟文件存储不可用');
+      if (failPut?.(id)) {
+        if (offlineOnError) offline = true;
+        throw new Error('模拟附件写入失败');
+      }
+      await basePut(id, bytes);
+    };
+    files.get = async (id) => {
+      getCalls += 1;
+      if (offline) throw new Error('模拟文件存储不可用');
+      if (failGet?.(id, getCalls)) {
+        if (offlineOnError) offline = true;
+        throw new Error('模拟附件读取失败');
+      }
+      return baseGet(id);
+    };
+    files.delete = async (id) => {
+      if (offline) throw new Error('模拟文件存储不可用');
+      await baseDelete(id);
+    };
+
+    return {
+      raw,
+      reset() {
+        failPut = null;
+        failGet = null;
+        offline = false;
+        offlineOnError = false;
+        getCalls = 0;
+      },
+      failPuts(predicate: ((id: string) => boolean) | null, offlineOnErrorValue = false) {
+        failPut = predicate;
+        offlineOnError = offlineOnErrorValue;
+      },
+      failGets(predicate: ((id: string, call: number) => boolean) | null, offlineOnErrorValue = false) {
+        failGet = predicate;
+        getCalls = 0;
+        offlineOnError = offlineOnErrorValue;
+      },
+    };
+  }
+
+  async function exportSnapshot(app: TestApp): Promise<BackupSnapshot> {
+    const exported = await app.data.exportBackup();
+    return JSON.parse(exported.json) as BackupSnapshot;
+  }
+
+  async function seedPlan(app: TestApp, title = '恢复测试计划') {
+    const plan = await app.plans.create({
+      title,
+      origin: '上海',
+      destinations: ['杭州'],
+      travelers: 1,
+      preferences: {},
+    });
+    const first = await app.attachments.add({
+      planId: plan.id,
+      fileName: 'first.png',
+      mimeType: 'image/png',
+      bytes: encodeText('old-a'),
+    });
+    const second = await app.attachments.add({
+      planId: plan.id,
+      fileName: 'second.png',
+      mimeType: 'image/png',
+      bytes: encodeText('old-b'),
+    });
+    return { plan, first, second };
+  }
+
+  it('成功恢复后清理暂存文件、恢复日志和不再引用的旧附件', async () => {
+    const { app, backup, driver, files } = await setup();
+    const faults = installFileFaults(files);
+    const { first, second } = await seedPlan(app);
+    const snapshot = await exportSnapshot(app);
+    const newBytes = encodeText('new-a');
+    snapshot.files = { ...(snapshot.files ?? {}), [first.id]: encodeBase64(newBytes) };
+    updateAttachmentFixture(snapshot, first.id, newBytes);
+    delete snapshot.files[second.id];
+    snapshot.tables['attachments'] = snapshot.tables['attachments']!.filter((row) => row['id'] !== second.id);
+
+    await backup.importSnapshot(snapshot);
+
+    expect(await files.listIds()).toEqual([first.id]);
+    expect((await app.attachments.read(first.id)).bytes).toEqual(newBytes);
+    await expect(app.attachments.read(second.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await driver.query('SELECT state FROM attachment_restore_journal WHERE id = 1')).toEqual([]);
+    expect(await driver.query('SELECT title FROM plans')).toHaveLength(1);
+    faults.reset();
+  });
+
+  it('暂存新文件或旧文件失败时不改动现有附件与数据库', async () => {
+    const { app, backup, driver, files } = await setup();
+    const faults = installFileFaults(files);
+    const { first, second } = await seedPlan(app);
+    const snapshot = await exportSnapshot(app);
+    const newBytes = encodeText('new-a');
+    snapshot.files = { ...(snapshot.files ?? {}), [first.id]: encodeBase64(newBytes) };
+    updateAttachmentFixture(snapshot, first.id, newBytes);
+    const oldBytes = encodeText('old-a');
+
+    for (const marker of ['_new_', '_old_']) {
+      faults.reset();
+      faults.failPuts((id) => id.includes(marker));
+      await expect(backup.importSnapshot(JSON.parse(JSON.stringify(snapshot)))).rejects.toThrow('模拟附件写入失败');
+      expect(await files.listIds()).toEqual([first.id, second.id]);
+      expect((await app.attachments.read(first.id)).bytes).toEqual(oldBytes);
+      expect(await driver.query('SELECT state FROM attachment_restore_journal WHERE id = 1')).toEqual([]);
+      expect(await driver.query('SELECT title FROM plans')).toHaveLength(1);
+    }
+    faults.reset();
+  });
+
+  it('恢复最终文件写入失败并留下 prepared 日志后，可通过恢复日志校验旧文件并回滚', async () => {
+    const { app, backup, driver, files } = await setup();
+    const faults = installFileFaults(files);
+    const { plan, first, second } = await seedPlan(app);
+    const snapshot = await exportSnapshot(app);
+    const oldA = encodeText('old-a');
+    const oldB = encodeText('old-b');
+    const newA = encodeText('new-a');
+    const newB = encodeText('new-b');
+    snapshot.files = {
+      ...(snapshot.files ?? {}),
+      [first.id]: encodeBase64(newA),
+      [second.id]: encodeBase64(newB),
+    };
+    updateAttachmentFixture(snapshot, first.id, newA);
+    updateAttachmentFixture(snapshot, second.id, newB);
+    faults.reset();
+    faults.failPuts((id) => id === second.id, true);
+
+    await expect(backup.importSnapshot(JSON.parse(JSON.stringify(snapshot)))).rejects.toThrow('恢复失败且附件回滚未完成');
+
+    expect(await faults.raw.get(first.id)).toEqual(newA);
+    expect(await faults.raw.get(second.id)).toEqual(oldB);
+    const journals = await driver.query<{ state: string; payload_json: string }>(
+      'SELECT state, payload_json FROM attachment_restore_journal WHERE id = 1',
+    );
+    expect(journals).toHaveLength(1);
+    expect(journals[0]!.state).toBe('prepared');
+    const payload = JSON.parse(journals[0]!.payload_json) as {
+      entries: Array<{ id: string; oldStageId: string | null }>;
+    };
+    const firstEntry = payload.entries.find((entry) => entry.id === first.id);
+    expect(firstEntry?.oldStageId).toBeTruthy();
+    await faults.raw.put(firstEntry!.oldStageId!, encodeText('bad-a'));
+    await expect(recoverAttachmentRestore(driver, faults.raw)).rejects.toThrow('附件恢复回滚内容校验失败');
+    expect(await driver.query('SELECT state FROM attachment_restore_journal WHERE id = 1')).toHaveLength(1);
+
+    await faults.raw.put(firstEntry!.oldStageId!, oldA);
+    expect(await recoverAttachmentRestore(driver, faults.raw)).toBe(true);
+    expect((await faults.raw.listIds()).sort()).toEqual([first.id, second.id].sort());
+    expect(await faults.raw.get(first.id)).toEqual(oldA);
+    expect(await faults.raw.get(second.id)).toEqual(oldB);
+    expect(await driver.query('SELECT state FROM attachment_restore_journal WHERE id = 1')).toEqual([]);
+    const plans = await driver.query<{ title: string }>('SELECT title FROM plans');
+    expect(plans).toEqual([{ title: plan.title }]);
+  });
+
+  it('数据库提交后收尾失败保留 committed 日志，恢复时补写缺失最终文件并清理旧附件', async () => {
+    const { app, backup, driver, files } = await setup();
+    const faults = installFileFaults(files);
+    const { first, second } = await seedPlan(app);
+    const snapshot = await exportSnapshot(app);
+    const newA = encodeText('new-a');
+    snapshot.tables['plans']![0]!['title'] = '恢复后计划';
+    snapshot.files = { ...(snapshot.files ?? {}), [first.id]: encodeBase64(newA) };
+    updateAttachmentFixture(snapshot, first.id, newA);
+    delete snapshot.files[second.id];
+    snapshot.tables['attachments'] = snapshot.tables['attachments']!.filter((row) => row['id'] !== second.id);
+    faults.reset();
+    faults.failGets((_id, call) => call === 2);
+
+    await expect(backup.importSnapshot(JSON.parse(JSON.stringify(snapshot)))).rejects.toThrow(
+      '数据已恢复，但附件恢复收尾未完成',
+    );
+
+    expect(await driver.query('SELECT state FROM attachment_restore_journal WHERE id = 1')).toEqual([
+      { state: 'committed' },
+    ]);
+    expect(await faults.raw.get(first.id)).toEqual(newA);
+    await faults.raw.delete(first.id);
+    expect(await faults.raw.get(first.id)).toBeNull();
+
+    expect(await recoverAttachmentRestore(driver, faults.raw)).toBe(true);
+    expect(await faults.raw.get(first.id)).toEqual(newA);
+    expect(await faults.raw.listIds()).toEqual([first.id]);
+    expect(await driver.query('SELECT state FROM attachment_restore_journal WHERE id = 1')).toEqual([]);
+    expect(await driver.query('SELECT title FROM plans')).toEqual([{ title: '恢复后计划' }]);
   });
 });

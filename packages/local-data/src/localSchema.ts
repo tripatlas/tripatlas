@@ -497,6 +497,19 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 5,
+    name: 'attachment_restore_journal',
+    statements: [
+      `CREATE TABLE attachment_restore_journal (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        restore_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('prepared', 'committed')),
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 /** 备份格式 v2 导出与恢复的业务表；同步元数据永不进入备份。 */

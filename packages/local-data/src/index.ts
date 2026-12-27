@@ -17,6 +17,7 @@ export {
   createSqliteWorkspaceStoreForExecutor,
   createSqliteBackupPort,
 } from './workspaceStore.js';
+export { recoverAttachmentRestore } from './attachmentRestore.js';
 export { createSqliteOperatorBindingProvider, createSqliteOperatorBindingForExecutor } from './operatorBinding.js';
 export {
   createSqliteSyncedWorkspaceStore,

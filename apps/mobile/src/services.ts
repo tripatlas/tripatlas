@@ -19,7 +19,7 @@ import {
 import {
   LOCAL_MIGRATIONS,
   PROBE_MIGRATIONS,
-  collectAttachmentGarbage,
+  collectAttachmentGarbage, recoverAttachmentRestore,
   createSpaceRegistry,
   createSqliteBackupPort,
   createSqliteBoundCommandRunner,
@@ -248,6 +248,16 @@ export async function createMobileServices(log: (line: string) => void): Promise
   const secrets = createNativeSecretStore();
   const files = createNativeAttachmentFileStore(activeSpace.attachmentNamespace ?? undefined);
   const workspaceStore = createSqliteWorkspaceStore(workspaceDriver);
+  // 若上次恢复在附件落盘与数据库提交之间中断，先回滚或收尾恢复日志，再允许 GC 清理附件文件。
+  try {
+    const recovered = await recoverAttachmentRestore(workspaceDriver, files);
+    if (recovered) log('workspace.attachment_restore.recovered');
+  } catch (error) {
+    log(`workspace.attachment_restore.recovery_failed=${safeMessage(error)}`);
+    throw new Error(
+      `本地附件恢复未完成：${safeMessage(error)}。应用已停止加载业务数据，请重新打开应用重试；请勿卸载或清除应用数据。`,
+    );
+  }
   // 启动对账：清理崩溃遗留临时文件、无引用附件文件与 blob 缓存；失败不阻塞启动。
   try {
     const gc = await collectAttachmentGarbage({ driver: workspaceDriver, files });
