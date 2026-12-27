@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/tripatlas/tripatlas/compare/v1.1.0...v1.1.1) (2026-12-27)
+
+
+### 问题修复
+
+* 修复草稿编辑与地图体验并统一地点卡片及安卓发布地图配置 ([cc63b89](https://github.com/tripatlas/tripatlas/commit/cc63b8959b3e58dc20142ae82f59163441ad4ed9))
+
 ## [1.1.0](https://github.com/tripatlas/tripatlas/compare/v1.0.3...v1.1.0) (2026-12-26)
 
 
