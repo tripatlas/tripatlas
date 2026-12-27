@@ -22,6 +22,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom';
 import {
   annotateEditableAnchors,
+  annotateEditableAnchorsNow,
   buildMapPayload,
   buildPlaceCard,
   segmentMatchesFilter as sharedSegmentMatchesFilter,
@@ -39,6 +40,7 @@ import {
   buildTripArtifacts,
   mirrorBodyClass,
   setTripRuntimeActuals,
+  setTripRuntimeData,
 } from '../lib/tripRender';
 import { MapView } from './MapView';
 import { useEscapeLayer } from '../hooks/useEscapeLayer.js';
@@ -220,6 +222,20 @@ interface TripHostWithBoot extends HTMLElement {
 
 let tripSurfaceScopeSeq = 0;
 
+/**
+ * 需要整体重挂才能更新的行程结构指纹（标题 / meta / 天编号）。
+ *
+ * 地点属性、贴士、口碑等编辑不改这些字段，走运行时增量重画（保留外壳与地图实例）；
+ * 标题或天结构变化时仍退回整份重建，保证标题栏与日期 chip 同步。
+ */
+function tripStructureKey(data: TripData): string {
+  return JSON.stringify({
+    title: data.title,
+    meta: data.meta,
+    days: (data.days ?? []).map((day) => day.day_no),
+  });
+}
+
 /** 同源渲染宿主。 */
 export function TripSurface({
   data,
@@ -265,10 +281,9 @@ export function TripSurface({
   /**
    * `#side` 的滚动位置（跨 innerHTML 整体替换保留）。
    *
-   * 【为什么需要】本组件的 effect 依赖 `artifacts.fragment`，`data` 一变就把
-   * `host.innerHTML` 整体换掉 —— 新的 `#side` 是**全新元素**，`scrollTop` 归零。
-   * 就地编辑每改一处都会换一次 data，于是「改到第 5 天会被弹回第 1 天」。
-   * 所以替换前记录、替换后恢复（渲染器自带的筛选重画同理受益）。
+   * 【为什么需要】数据更新现在走运行时增量重画（不替换 `#side`），滚动位置自然保留；
+   * 仅在整体重挂（标题 / 天结构变化、布局切换）替换 `host.innerHTML` 时才会换新 `#side`，
+   * 此时用这里的记录恢复位置，避免「改到第 5 天会被弹回第 1 天」。
    */
   const sideScrollRef = useRef(0);
   /**
@@ -378,24 +393,61 @@ export function TripSurface({
   }, [mapOpen]);
 
   // 渲染产物：fragment 是**共享包产出的原始 HTML**，一字不改。
+  // 交互模式只在挂载 / 重挂时构建整份产物；数据更新走运行时增量重画（见下方 data effect）。
   // 静态只读模式不内联运行时脚本与数据区，挂载后不启动任何监听 / 地图。
-  // 按数据 / 布局记忆化：只读预览里切换高亮天或打开弹层时不必重复生成整份 HTML。
-  const artifacts = useMemo(
+  const renderOptions = useMemo(
+    () => ({
+      layout,
+      instanceScope,
+      ...(styleTokens ? { styleTokens } : {}),
+      ...(tabs ? { tabs } : {}),
+    }),
+    [layout, instanceScope, styleTokens, tabs],
+  );
+  const renderOptionsRef = useRef(renderOptions);
+  renderOptionsRef.current = renderOptions;
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  /** 整体重挂计数器（运行时不可用 / 结构变化时退回整份重建）。 */
+  const [remountNonce, setRemountNonce] = useState(0);
+  const renderOptionsKey = JSON.stringify({
+    layout,
+    tabs: tabs ?? null,
+    styleTokens: styleTokens ?? null,
+  });
+  const mountKey = JSON.stringify({
+    renderOptionsKey,
+    instanceScope,
+    isStatic,
+    showMapArea,
+    inlineMapHidden,
+    narrow,
+    renderStateScope,
+    userId,
+    remountNonce,
+  });
+  /** 已挂载进运行时的数据引用（`null` = 尚未挂载）；同引用跳过增量更新。 */
+  const appliedDataRef = useRef<TripData | null>(null);
+  /** 当前挂载对应的结构指纹；标题 / 天结构变化时退回整体重挂。 */
+  const mountedStructureRef = useRef('');
+
+  // 静态只读预览需要随数据变化重建产物；交互模式只需 CSS（与数据无关）。
+  const staticArtifacts = useMemo(
+    () => (isStatic ? buildStaticTripArtifacts(data, instanceScope) : null),
+    [isStatic, data, instanceScope],
+  );
+  const scopedCss = useMemo(
     () =>
       isStatic
-        ? buildStaticTripArtifacts(data, instanceScope)
-        : buildTripArtifacts(data, {
-            layout,
-            instanceScope,
-            ...(styleTokens ? { styleTokens } : {}),
-            ...(tabs ? { tabs } : {}),
-          }),
-    [data, instanceScope, isStatic, layout, styleTokens, tabs],
+        ? (staticArtifacts?.scopedCss ?? '')
+        : buildTripArtifacts(dataRef.current, renderOptionsRef.current).scopedCss,
+    // 交互模式只在布局 / 作用域变化时重算，数据更新不影响 CSS。
+    [isStatic, staticArtifacts, instanceScope, renderOptionsKey],
   );
 
   useLayoutEffect(() => {
     setHostElement(targetRef.current);
-  }, [targetRef, artifacts.fragment]);
+  }, [targetRef, isStatic, mountKey]);
 
   /**
    * 静态只读模式必须在浏览器布局前把共享渲染器 HTML 写入宿主：
@@ -403,20 +455,22 @@ export function TripSurface({
    * 评审页滚动容器的高度瞬间塌陷，滚动位置被浏览器夹回顶部。
    */
   useLayoutEffect(() => {
-    if (!isStatic) return undefined;
+    if (!isStatic || !staticArtifacts) return undefined;
     const host = targetRef.current;
     if (!host) return undefined;
-    host.innerHTML = artifacts.fragment;
+    host.innerHTML = staticArtifacts.fragment;
     return () => {
       host.innerHTML = '';
     };
-  }, [artifacts.fragment, targetRef, isStatic]);
+  }, [staticArtifacts, targetRef, isStatic]);
 
   // 非静态宿主与静态预览一样在布局阶段写入渲染产物：MapView 的 Portal 与槽位
   // 在同一帧提交，浏览器首次绘制前就已有地图占位/窄屏隐藏态，不会先画一帧空白地图列。
   useLayoutEffect(() => {
     const host = targetRef.current;
     if (!host || isStatic) return undefined;
+    const currentData = dataRef.current;
+    const artifacts = buildTripArtifacts(currentData, renderOptionsRef.current);
 
     // 0) 读取跨重挂的日期/视图状态；把启动参数（筛选态 / 实际记账数据）挂在根元素上：
     // 动态插入的 `<script>` 由浏览器**排队**执行，宿主这次同步启动可能赶在脚本
@@ -489,10 +543,10 @@ export function TripSurface({
     // 4.5) 运行时首次 paint 之后再给 DOM 打稳定锚点（data-eid），并在后续重渲染后自动重打。
     // 就地编辑交互由页面（`ItineraryTab`）挂到这些锚点上，本组件只负责"锚点可靠"；
     // 顺序不能反：boot 会重画 #daylist，先打标会被这次重画清掉。
-    const detachAnchors = annotateEditableAnchors(host, data);
+    const detachAnchors = annotateEditableAnchors(host, currentData);
 
     // 5) 从当前行程数据派生地图数据，并清空地图占位（地图由 MapView 接管）。
-    setPayload(buildMapPayload(data));
+    setPayload(buildMapPayload(currentData));
     const mapContainer = host.querySelector<HTMLElement>('#map');
     if (mapContainer && showMapArea) {
       mapContainer.innerHTML = '';
@@ -516,6 +570,9 @@ export function TripSurface({
       setMapElement(null);
     }
 
+    appliedDataRef.current = currentData;
+    mountedStructureRef.current = tripStructureKey(currentData);
+
     return () => {
       // 清空 innerHTML 之前先把 `#side` 的滚动位置存下来 —— 下一次 effect 拿到的
       // 是一个**全新**元素，不复位就等于「每改一个字弹回第 1 天」（见 sideScrollRef）。
@@ -530,20 +587,32 @@ export function TripSurface({
         if (name !== '') hostSlotsRef.current.set(name, slot);
       });
       host.innerHTML = '';
+      appliedDataRef.current = null;
+      mountedStructureRef.current = '';
       setMapElement(null);
     };
     // actuals 不进依赖：它是「数据更新」而不是「重新挂载」的触发条件（见下方 effect）。
-  }, [
-    artifacts.fragment,
-    targetRef,
-    showMapArea,
-    inlineMapHidden,
-    narrow,
-    isStatic,
-    renderStateScope,
-    userId,
-  ]);
-  // isStatic 固定时该 effect 直接返回；切换模式会重建产物并重新执行。
+  }, [mountKey, targetRef, isStatic]);
+
+  /**
+   * 数据更新：位置属性 / 贴士 / 口碑等编辑不改标题与天结构时，只把新数据交给运行中的
+   * 渲染器实例增量重画（保留外壳、滚动位置、`#map` 与地图实例，避免整页重挂卡顿）。
+   * 标题 / 天结构变化或运行时不可用时才退回整体重挂。
+   */
+  useLayoutEffect(() => {
+    if (isStatic) return;
+    const host = targetRef.current;
+    const applied = appliedDataRef.current;
+    if (!host || applied === null || applied === data) return;
+    if (mountedStructureRef.current === tripStructureKey(data) && setTripRuntimeData(host, data)) {
+      // 运行时重画了 #daylist：同步补回 data-eid 锚点，不等 MutationObserver 微任务。
+      annotateEditableAnchorsNow(host);
+      appliedDataRef.current = data;
+      setPayload(buildMapPayload(data));
+      return;
+    }
+    setRemountNonce((nonce) => nonce + 1);
+  }, [data, isStatic, targetRef, remountNonce]);
 
   /** 实际记账数据变化：只换列数据，不重挂行程（重挂会丢滚动位置与就地编辑焦点）。 */
   useEffect(() => {
@@ -557,7 +626,7 @@ export function TripSurface({
     const boot = (host as TripHostWithBoot).__tripBoot;
     if (boot) boot.actuals = actuals ?? null;
     setTripRuntimeActuals(host, actuals ?? null);
-  }, [actuals, targetRef, artifacts.fragment]);
+  }, [actuals, targetRef, mountKey]);
 
   /** 监听渲染器的筛选 / 聚焦事件 → 算出涉及的地点，交给地图聚焦。 */
   useEffect(() => {
@@ -580,12 +649,12 @@ export function TripSurface({
       }
       // 日期筛选要看「当天去过哪些点」：只靠交通段端点在无段的日子会得到空地图。
       if (typeof detail.day_no === 'number') {
-        const day = data.days.find((item) => item.day_no === detail.day_no);
+        const day = dataRef.current.days.find((item) => item.day_no === detail.day_no);
         for (const key of day?.place_keys ?? []) keys.add(key);
       }
       if (Array.isArray(detail.days) && detail.days.length > 0) {
         const days = new Set(detail.days);
-        for (const day of data.days) {
+        for (const day of dataRef.current.days) {
           if (!days.has(day.day_no)) continue;
           for (const key of day.place_keys) keys.add(key);
         }
@@ -681,7 +750,7 @@ export function TripSurface({
       document.removeEventListener('trip:focus', focusListener);
       document.removeEventListener('trip:focus-segment', segmentListener);
     };
-  }, [payload, data, targetRef, artifacts.fragment, renderStateScope, userId]);
+  }, [payload, targetRef, renderStateScope, userId]);
 
   /** 点浮层跳转目录的景点条目：单点聚焦并清掉路段选中。 */
   const handleSelectPlace = useCallback((key: string): void => {
@@ -731,7 +800,7 @@ export function TripSurface({
         渲染器 CSS（已加 `.trip-render-host` 作用域前缀）。
         必须是宿主的**兄弟节点**：挂载时会整体替换宿主的 innerHTML。
       */}
-      <style data-testid="trip-scoped-css" dangerouslySetInnerHTML={{ __html: artifacts.scopedCss }} />
+      <style data-testid="trip-scoped-css" dangerouslySetInnerHTML={{ __html: scopedCss }} />
       <div
         ref={targetRef}
         className={isStatic ? 'trip-render-host trip-render-host--static' : 'trip-render-host'}

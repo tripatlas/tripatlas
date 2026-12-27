@@ -18,7 +18,7 @@
  * 宿主与渲染器运行时使用同一份派生逻辑。
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { MapPayload } from '@tripatlas/core/renderer';
 import type { PlaceCard, PopupPosition } from '@tripatlas/core/renderer';
@@ -116,6 +116,32 @@ export function MapView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<MapInstance | null>(null);
+  /** 最新地图载荷走 ref：只有几何 / 配色变化才重建地图实例，名称 / 类型变化直接复用。 */
+  const payloadRef = useRef<MapPayload | null>(payload);
+  payloadRef.current = payload;
+  const geometryKey = useMemo(() => {
+    if (!payload) return '';
+    const hasPoint = (point: { lat?: number; lng?: number }): boolean =>
+      typeof point.lat === 'number' && typeof point.lng === 'number';
+    return JSON.stringify({
+      places: payload.places
+        .filter(hasPoint)
+        .map((place) => [place.key, place.lat, place.lng]),
+      segments: payload.segments
+        .filter((segment) => hasPoint(segment.from) && hasPoint(segment.to))
+        .map((segment) => [
+          segment.id,
+          segment.mode,
+          segment.from_key,
+          segment.to_key,
+          segment.from.lat,
+          segment.from.lng,
+          segment.to.lat,
+          segment.to.lng,
+        ]),
+      colors: payload.mode_colors,
+    });
+  }, [payload]);
   /** 最新聚焦参数：建图完成时 effect 不会重跑，需要从这里取当前值。 */
   const focusRef = useRef<{
     focusKeys: string[];
@@ -198,10 +224,11 @@ export function MapView({
   /** 本次重试的 `createMap` 是否还没 settle（settle 前按钮置灰、文案改口）。 */
   const [retrying, setRetrying] = useState(false);
 
-  /** 初始化地图（`payload` / `enableMap` / 重试计数变化时重建；Tab 切换只改显隐）。 */
+  /** 初始化地图（落点几何 / 配色、`enableMap`、重试计数变化时重建；Tab 切换只改显隐）。 */
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !payload || empty) {
+    const currentPayload = payloadRef.current;
+    if (!container || !currentPayload || empty) {
       setOnline(false);
       if (empty) {
         setDegraded(true);
@@ -228,7 +255,7 @@ export function MapView({
     }
     let cancelled = false;
     void adapter
-      .createMap(container, payload, selectPlace, selectSegment)
+      .createMap(container, currentPayload, selectPlace, selectSegment)
       .then((instance) => {
         if (cancelled) {
           instance?.destroy();
@@ -275,7 +302,7 @@ export function MapView({
       instanceRef.current = null;
       setOnline(false);
     };
-  }, [payload, enableMap, retryNonce, empty]);
+  }, [geometryKey, enableMap, retryNonce, empty]);
 
   /**
    * 坐标拾取模式：在线地图就绪且适配器支持 `setPickMode` 时进入拾取会话
@@ -287,7 +314,7 @@ export function MapView({
     const reportUnavailable = (): void => {
       pickRef.current.onPickUnavailable?.();
     };
-    if (degraded || empty || !payload || !enableMap) {
+    if (degraded || empty || !payloadRef.current || !enableMap) {
       reportUnavailable();
       return undefined;
     }
@@ -311,7 +338,7 @@ export function MapView({
       pickSessionRef.current = null;
       session.close();
     };
-  }, [picking, degraded, online, instanceNonce, payload, enableMap, empty]);
+  }, [picking, degraded, online, instanceNonce, geometryKey, enableMap, empty]);
 
   /** 同步拾取中的临时标记（与适配器点击落点同坐标时不重复创建）。 */
   const pickMarkerLat = pickMarker?.lat;
@@ -370,12 +397,12 @@ export function MapView({
       if (!spotKey) return;
     }
     instanceRef.current?.focus(focusTarget());
-  }, [focusKeys, spotKey, activeSegmentId, payload]);
+  }, [focusKeys, spotKey, activeSegmentId, geometryKey]);
 
   /** 选中段同步到在线地图（保留方式色，加粗/光晕/淡化其余线段）。 */
   useEffect(() => {
     instanceRef.current?.setActiveSegment?.(activeSegmentId || null);
-  }, [activeSegmentId, degraded, instanceNonce, payload]);
+  }, [activeSegmentId, degraded, instanceNonce, geometryKey]);
 
   /** 筛选变化：真实底图与降级示意图一样，都收敛可见路段。 */
   useEffect(() => {
@@ -402,7 +429,7 @@ export function MapView({
       observer?.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [payload, empty, degraded]);
+  }, [geometryKey, empty, degraded]);
 
   /** 在线地图：读取标记的投影坐标，并跟随拖动/缩放更新。 */
   useEffect(() => {
@@ -426,7 +453,7 @@ export function MapView({
       stopWatch?.();
       window.removeEventListener('resize', update);
     };
-  }, [degraded, spotKey, instanceNonce, payload, handleAnchorChange]);
+  }, [degraded, spotKey, instanceNonce, geometryKey, handleAnchorChange]);
 
   /** 信息卡渲染后测量实际尺寸，用于首次摆放即贴边不溢出。 */
   useLayoutEffect(() => {

@@ -369,6 +369,65 @@ function requireTextField(fields: EditTextField[], key: EditTextField['key']): E
   return field;
 }
 
+/** 所有地点类型都展示的核心字段（名称 / 取舍 / 类型 / 建议时长 / 地址 / 怎么到 / 注意事项 / 口碑依据）。 */
+const CORE_PANEL_FIELD_KEYS: ReadonlySet<string> = new Set([
+  'name',
+  'verdict',
+  'type',
+  'duration',
+  'address',
+  'getting_there',
+  'risk',
+  'evidence',
+]);
+
+/**
+ * 各地点类型的专属字段（只在为空时精简；已有内容的字段始终保留，避免旧数据变得不可编辑）。
+ * - 景点：看点 / 吃什么 / 着装 / 票务说明 / 开放说明；
+ * - 餐厅：开放说明（营业时间）/ 吃什么；
+ * - 住宿：开放说明（入住退房）；
+ * - 机场 / 车站：开放说明 / 票务说明；
+ * - 城市 / 片区：看点 / 吃什么。
+ */
+const EXTRA_PANEL_FIELD_KEYS: Readonly<Record<TripPlaceType, ReadonlyArray<string>>> = {
+  spot: ['open_note', 'tips_note', 'food', 'dress', 'ticket_note'],
+  food: ['open_note', 'food'],
+  hotel: ['open_note'],
+  airport: ['open_note', 'ticket_note'],
+  station: ['open_note', 'ticket_note'],
+  city: ['tips_note', 'food'],
+  area: ['tips_note', 'food'],
+};
+
+/**
+ * 当前地点用于决定字段精简的语义类型。
+ * 优先用 `place_type`（能区分机场 / 车站 / 片区），旧数据回退到 6 类 `Place.type`。
+ */
+function panelPlaceType(place: Place): TripPlaceType {
+  if (place.place_type) return place.place_type;
+  switch (place.type) {
+    case 'food':
+      return 'food';
+    case 'hotel':
+      return 'hotel';
+    case 'air':
+      return 'airport';
+    case 'road':
+      return 'station';
+    case 'city':
+      return 'city';
+    default:
+      return 'spot';
+  }
+}
+
+/** 字段在详情栏是否展示：核心字段 / 本类型专属字段 / 已有内容的字段。 */
+function panelFieldVisible(item: PlacePanelField, extras: ReadonlySet<string>): boolean {
+  const key = item.field.key;
+  if (CORE_PANEL_FIELD_KEYS.has(key) || extras.has(key)) return true;
+  return item.field.value.trim() !== '';
+}
+
 /**
  * 地点详情栏的分组与字段顺序（数据侧）。
  *
@@ -376,6 +435,9 @@ function requireTextField(fields: EditTextField[], key: EditTextField['key']): E
  * 标题行（名称 → 取舍 → 类型 → 建议时长）→ 实用信息（地址 → 开放说明）
  * → 看点与贴士（看点 → 怎么到 → 吃什么 → 着装 → 票务说明 → 注意事项）→ 口碑依据。
  * 每个字段自带提交去向，`.tsx` 只按描述器渲染，不按字段 key 自行路由。
+ *
+ * 字段按地点类型精简：核心字段始终出现；类型专属字段为空时省略；
+ * 已有内容的字段无论类型都保留，避免旧数据变得不可编辑。
  *
  * @param place 地点（视图）
  * @param rating 口碑条目（可缺省）
@@ -390,13 +452,14 @@ export function placePanelSections(
   const attrs = placeAttrTextFields(place);
   const ratings = placeRatingTextFields(rating);
   const tips = placeTipsTextFields(rawPlace);
+  const extras = new Set<string>(EXTRA_PANEL_FIELD_KEYS[panelPlaceType(place)] ?? []);
   const text = (target: PlacePanelTarget, field: EditTextField, tone?: PlacePanelTone): PlacePanelTextField => ({
     kind: 'text',
     target,
     field,
     ...(tone ? { tone } : {}),
   });
-  return [
+  const sections: PlacePanelSection[] = [
     {
       key: 'overview',
       title: '概览',
@@ -433,6 +496,10 @@ export function placePanelSections(
       fields: [text('rating', requireTextField(ratings, 'evidence'))],
     },
   ];
+  return sections.map((section) => ({
+    ...section,
+    fields: section.fields.filter((item) => panelFieldVisible(item, extras)),
+  }));
 }
 
 /**

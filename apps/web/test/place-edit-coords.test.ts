@@ -241,6 +241,71 @@ describe('地点编辑栏 · 手动补点与清除', () => {
     });
   });
 
+  it('详情栏按地点类型精简空字段，已有内容的字段始终保留', () => {
+    const labelsOf = (sections: ReturnType<typeof placePanelSections>): string[] =>
+      sections.flatMap((section) => section.fields.map((item) => item.field.label));
+
+    // 住宿：核心字段 + 开放说明；空白的看点 / 吃什么 / 着装 / 票务说明收起。
+    const hotelLabels = labelsOf(
+      placePanelSections({ key: 'p2', name: '听松客栈', type: 'hotel' }),
+    );
+    expect(hotelLabels).toEqual([
+      '名称',
+      '取舍',
+      '类型',
+      '建议时长',
+      '地址',
+      '开放说明',
+      '怎么到',
+      '注意事项',
+      '口碑依据',
+    ]);
+
+    // 餐厅：多出「吃什么」；空白的票务说明 / 看点 / 着装不出现。
+    const food = { key: 'p3', name: '米线店', type: 'food' } as Place;
+    expect(labelsOf(placePanelSections(food))).toEqual([
+      '名称',
+      '取舍',
+      '类型',
+      '建议时长',
+      '地址',
+      '开放说明',
+      '怎么到',
+      '吃什么',
+      '注意事项',
+      '口碑依据',
+    ]);
+
+    // 已有内容的字段即便不在该类型精简表里也保留，避免旧数据不可编辑。
+    const rawFood: TripPlace = {
+      name: '米线店',
+      type: 'food',
+      tips: { dress: '正装', food: '招牌米线' },
+    };
+    const withContent = labelsOf(placePanelSections(food, undefined, rawFood));
+    expect(withContent).toContain('着装');
+    expect(withContent).toContain('吃什么');
+    expect(withContent).not.toContain('看点');
+
+    // 机场 / 车站：保留开放说明、票务说明；空白的看点 / 吃什么 / 着装收起。
+    const airportLabels = labelsOf(
+      placePanelSections({ key: 'p1', name: '长水机场', type: 'air' }),
+    );
+    expect(airportLabels).toContain('开放说明');
+    expect(airportLabels).toContain('票务说明');
+    expect(airportLabels).not.toContain('看点');
+    expect(airportLabels).not.toContain('吃什么');
+    expect(airportLabels).not.toContain('着装');
+
+    // 编译后的车站（place_type=station、旧 type=city）按车站口径精简。
+    const stationLabels = labelsOf(
+      placePanelSections({ key: 'p4', name: '昆明南站', type: 'city', place_type: 'station' }),
+    );
+    expect(stationLabels).toContain('票务说明');
+    expect(stationLabels).not.toContain('看点');
+    expect(stationLabels).not.toContain('吃什么');
+  });
+
   it('地点定位状态优先取视图 geo_status，缺省按坐标推断并展示中文标签', () => {
     expect(placeGeoStatus({ ...legacyPlace, geo_status: 'approximate' })).toBe('approximate');
     expect(placeGeoStatus(legacyPlace)).toBe('exact');

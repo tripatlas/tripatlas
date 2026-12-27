@@ -34,6 +34,7 @@
  * - `__tripRendererSetActuals(actuals, root?)`：写入「实际记账」数据（宿主注入的
  * 描述符；导出 / 分享页永远不会调用它，因此产物里不出现该列）；
  * - `__tripRendererSetState(state, root?)` / `__tripRendererGetState(root?)`：读写筛选态；
+ * - `__tripRendererSetData(data, root?)`：写入最新行程数据并只重画数据相关区块（不重挂外壳 / 地图）；
  * - `__tripRendererDestroy(root?)`：卸载时摘掉监听（React 严格模式双挂载必须）。
  *
  * 宿主在挂载 `innerHTML` 之前把启动参数挂到根元素的 `__tripBoot` 上：脚本自动启动
@@ -78,10 +79,16 @@ import {
   indexPlaces,
   renderCostDetail,
   renderCostOverviewMeta,
+  renderCostScope,
   renderCostSummary,
   renderCostTypeSummary,
   renderDayCards,
+  renderDecisions,
+  renderKpis,
   renderLiveNode,
+  renderReminderList,
+  renderRouteBar,
+  renderStayList,
   segmentHtml,
   spotHtml,
   transitOf,
@@ -141,6 +148,13 @@ const INLINE_RENDERERS = [
   renderCostOverviewMeta,
   renderCostDetail,
   renderCostTypeSummary,
+  // 数据增量更新时同步重画的总览 / 住宿 / 提醒与计费口径
+  renderCostScope,
+  renderKpis,
+  renderRouteBar,
+  renderDecisions,
+  renderStayList,
+  renderReminderList,
 ] as const;
 
 /** 需要内联的引擎函数（来自 money / budget —— 口径只有这一份实现）。 */
@@ -391,6 +405,22 @@ function startInstance(root, options) {
     markChip('costtypebar', 'data-ctype', state.ctype);
   }
 
+  /* 总览决策列表没有独立 id 容器：有内容时替换、清空时移除，文案仍由渲染器产出。 */
+  function paintDecisions() {
+    var routecard = root && typeof root.querySelector === 'function' ? root.querySelector('.routecard') : null;
+    if (!routecard) return;
+    var html = renderDecisions(CTX, data);
+    var existing = routecard.querySelector('.decisions');
+    if (existing) {
+      if (html === '') existing.parentNode.removeChild(existing);
+      else existing.outerHTML = html;
+      return;
+    }
+    if (html !== '' && typeof routecard.insertAdjacentHTML === 'function') {
+      routecard.insertAdjacentHTML('beforeend', html);
+    }
+  }
+
   function paint() {
     setHtml(root, 'daylist', renderDayCards(CTX, data, { day_no: state.day || undefined }));
     markSpot(state.spot);
@@ -399,6 +429,12 @@ function startInstance(root, options) {
     setHtml(root, 'costoverviewmeta', renderCostOverviewMeta(CTX, data, cf, actuals || undefined));
     setHtml(root, 'costdetail', renderCostDetail(CTX, data, cf, actuals || undefined));
     setHtml(root, 'costtypesum', renderCostTypeSummary(CTX, data, cf, actuals || undefined));
+    setHtml(root, 'costscope', renderCostScope(CTX, data));
+    setHtml(root, 'kpis', renderKpis(CTX, data));
+    setHtml(root, 'routebar', renderRouteBar(CTX, data));
+    paintDecisions();
+    setHtml(root, 'staylist', renderStayList(CTX, data));
+    setHtml(root, 'reminderlist', renderReminderList(CTX, data));
     paintChips();
   }
 
@@ -429,6 +465,29 @@ function startInstance(root, options) {
     if (JSON.stringify(actuals || null) === JSON.stringify(normalized)) return;
     actuals = normalized;
     paint();
+  }
+
+  /**
+   * 写入最新行程数据并只重画数据相关区块（不替换外壳 / #map、不重绑监听）。
+   * 宿主在数据更新时优先走这里，避免每次编辑都整页重挂与地图重建。
+   */
+  function setData(next) {
+    var nextData = next && next.trip ? next.trip : next;
+    if (!nextData) return false;
+    data = nextData;
+    if (dataEl) {
+      try { dataEl.textContent = JSON.stringify({ trip: data }, null, 2); } catch (e) {}
+    }
+    paint();
+    emitFilter();
+    try {
+      var nextMap = buildMapPayloadWithColors(data, CTX.segmentModeColors);
+      if (nextMap) {
+        try { window.__TRIP_MAP_DATA__ = nextMap; } catch (e) {}
+        emit(root, 'trip:map-data', nextMap);
+      }
+    } catch (e) {}
+    return true;
   }
 
   /* 节点 key 拆出定位所需的三级区间（d2-meal-breakfast / d2-slot-morning / 段 / 景点） */
@@ -1425,6 +1484,7 @@ function startInstance(root, options) {
     getState: getState,
     setState: setState,
     setActuals: setActuals,
+    setData: setData,
     isStale: function () { return nodeOf(root, 'trip-data') !== dataEl; },
     destroy: function () {
       for (var i = 0; i < listeners.length; i += 1) {
@@ -1507,6 +1567,10 @@ if (typeof window !== 'undefined') {
   window.__tripRendererSetState = function (next, root) {
     var inst = instanceOf(root);
     if (inst) inst.setState(next);
+  };
+  window.__tripRendererSetData = function (next, root) {
+    var inst = instanceOf(root);
+    return inst && typeof inst.setData === 'function' ? inst.setData(next) : false;
   };
   window.__tripRendererGetState = function (root) {
     var inst = instanceOf(root);

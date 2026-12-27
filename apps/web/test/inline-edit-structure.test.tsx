@@ -348,12 +348,22 @@ describe('结构级就地编辑', () => {
     expect(panel).toBeTruthy();
     expect(panel.textContent).toContain('第 1 天');
 
+    // 编辑只增量重画行程正文：外壳 / 侧栏 / 地图容器保持同一节点（地图不重载）。
+    const hostBefore = container.querySelector('.trip-render-host');
+    const sideBefore = container.querySelector('.trip-render-host #side');
+    const mapBefore = container.querySelector('.trip-render-host #map');
+
     const nameInput = screen.getByTestId('place-attr-name') as HTMLInputElement;
     expect(nameInput.value).toBe('听松客栈');
     fireEvent.change(nameInput, { target: { value: '听松客栈（新馆）' } });
     fireEvent.blur(nameInput);
 
     expect(spotTexts(container, 1)).toEqual(['长水机场', '听松客栈（新馆）', '听松客栈（新馆）']);
+    expect(container.querySelector('.trip-render-host')).toBe(hostBefore);
+    expect(container.querySelector('.trip-render-host #side')).toBe(sideBefore);
+    expect(container.querySelector('.trip-render-host #map')).toBe(mapBefore);
+    // 数据区随增量更新刷新，运行时的后续重画（如切日期）用的是新数据。
+    expect(hostBefore?.querySelector('#trip-data')?.textContent).toContain('听松客栈（新馆）');
 
     // 详情栏是模态面板：关闭后重新从行内编辑图标打开机场（p1），验证「从这天移除」。
     fireEvent.click(screen.getByTestId('place-detail-close'));
@@ -381,7 +391,8 @@ describe('结构级就地编辑', () => {
   it('地点详情栏：分组与字段顺序与行程地点卡片一致，分组按「怎么坐 / 提醒」样式折叠', () => {
     const { container } = renderTab();
 
-    fireEvent.click(editSpotAt(container, 1, 1));
+    // 景点展示完整字段集（含看点 / 吃什么 / 着装 / 票务说明）。
+    fireEvent.click(editSpotAt(container, 2, 0));
     const panel = screen.getByTestId('place-detail-panel');
     const groups = Array.from(panel.querySelectorAll<HTMLElement>('[data-place-group]'));
     expect(groups.map((group) => group.getAttribute('data-place-group'))).toEqual([
@@ -423,10 +434,39 @@ describe('结构级就地编辑', () => {
     );
   });
 
+  it('地点详情栏按地点类型精简空字段：已有内容的字段始终保留，换类型即时生效', async () => {
+    const { container } = renderTab();
+
+    // 住宿：只留核心字段 + 开放说明；空白的看点 / 吃什么 / 着装 / 票务说明不出现。
+    fireEvent.click(editSpotAt(container, 1, 1));
+    expect(screen.getByTestId('place-attr-open-note')).toBeTruthy();
+    expect(screen.getByTestId('place-tips-getting-there')).toBeTruthy();
+    expect(screen.queryByTestId('place-tips-note')).toBeNull();
+    expect(screen.queryByTestId('place-tips-food')).toBeNull();
+    expect(screen.queryByTestId('place-tips-dress')).toBeNull();
+    expect(screen.queryByTestId('place-ticket-note')).toBeNull();
+    fireEvent.click(screen.getByTestId('place-detail-close'));
+    await waitFor(() => expect(screen.queryByTestId('place-detail-panel')).toBeNull());
+
+    // 机场：保留开放说明 / 票务说明；空白看点 / 吃什么 / 着装收起。
+    fireEvent.click(editSpotAt(container, 1, 0));
+    expect(screen.getByTestId('place-attr-open-note')).toBeTruthy();
+    expect(screen.getByTestId('place-ticket-note')).toBeTruthy();
+    expect(screen.queryByTestId('place-tips-note')).toBeNull();
+    expect(screen.queryByTestId('place-tips-food')).toBeNull();
+    expect(screen.queryByTestId('place-tips-dress')).toBeNull();
+
+    // 改成餐厅：空白票务说明收起，空白的「吃什么」补出来。
+    fireEvent.change(screen.getByTestId('place-attr-type'), { target: { value: 'food' } });
+    expect(screen.getByTestId('place-tips-food')).toBeTruthy();
+    expect(screen.queryByTestId('place-ticket-note')).toBeNull();
+    expect(screen.getByTestId('place-attr-open-note')).toBeTruthy();
+  });
+
   it('宿主整体重渲染之后，「添加地点」与拖动感知会被重新装回来', async () => {
     const { container } = renderTab();
 
-    // 改一处正文 → data 变化 → `TripSurface` 把 innerHTML 整体换掉（新节点）。
+    // 改一处正文 → data 变化 → 渲染器运行时重画 #daylist（新节点）。
     editTextByEid(container, 'day:1:slot:morning', '清早飞大理');
     // 重装走 MutationObserver（微任务），刷一次。
     await act(async () => {

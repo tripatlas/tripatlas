@@ -80,6 +80,24 @@ function annotateArticle(article: Element, dayNo: number): void {
 }
 
 /**
+ * 立即给已挂载的行程 DOM 打上稳定锚点（幂等、同步）。
+ *
+ * 渲染器运行时在数据增量重画 `#daylist` 后由宿主同步调用，保证后续读取锚点的逻辑
+ * 不必等 MutationObserver 的微任务；持久化观察仍由 `annotateEditableAnchors` 负责。
+ *
+ * @param root 已挂载渲染产物的宿主元素（包含 `#daylist`）
+ */
+export function annotateEditableAnchorsNow(root: HTMLElement): void {
+  const daylist = root.querySelector<HTMLElement>('#daylist');
+  if (!daylist) return;
+  for (const article of daylist.querySelectorAll('article.daycard')) {
+    const dayNo = Number(article.getAttribute('data-d'));
+    if (!Number.isInteger(dayNo) || dayNo < 1) continue;
+    annotateArticle(article, dayNo);
+  }
+}
+
+/**
  * 给一段已挂载的行程 DOM 打上稳定锚点，并在渲染器重渲染后自动重打。
  *
  * @param root 已挂载渲染产物的宿主元素（包含 `#daylist`）
@@ -88,15 +106,7 @@ function annotateArticle(article: Element, dayNo: number): void {
  * @returns cleanup：断开观察器（在宿主卸载时调用）
  */
 export function annotateEditableAnchors(root: HTMLElement, _data: TripData): () => void {
-  const annotateNow = (): void => {
-    const daylist = root.querySelector<HTMLElement>('#daylist');
-    if (!daylist) return;
-    for (const article of daylist.querySelectorAll('article.daycard')) {
-      const dayNo = Number(article.getAttribute('data-d'));
-      if (!Number.isInteger(dayNo) || dayNo < 1) continue;
-      annotateArticle(article, dayNo);
-    }
-  };
+  const annotateNow = (): void => annotateEditableAnchorsNow(root);
 
   // 首次打标（同步，挂载后即可用）。
   annotateNow();

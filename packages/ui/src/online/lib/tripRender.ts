@@ -90,6 +90,8 @@ export function renderTripDocumentHtml(data: TripData, options: RenderOptions = 
  * @param host 已挂载渲染产物的宿主元素
  */
 export function activateTripRuntime(host: HTMLElement): void {
+  // 运行时脚本装过一次就常驻 window：后续重挂只需 boot/autoboot，不必重新注入整段脚本。
+  if (typeof window !== 'undefined' && typeof window.__tripRendererBoot === 'function') return;
   const inline = host.querySelector('script#trip-renderer');
   if (!inline) return;
   const code = inline.textContent ?? '';
@@ -157,6 +159,7 @@ declare global {
     ) => TripRuntimeBridge | null;
     __tripRendererSetActuals?: (actuals: unknown, root?: Element) => void;
     __tripRendererSetState?: (state: unknown, root?: Element) => void;
+    __tripRendererSetData?: (data: unknown, root?: Element) => boolean;
     __tripRendererGetState?: (root?: Element) => Record<string, unknown> | null;
     __tripRendererDestroy?: (root?: Element) => void;
   }
@@ -186,6 +189,17 @@ export function bootTripRuntime(
  */
 export function setTripRuntimeActuals(host: HTMLElement, actuals: unknown): void {
   window.__tripRendererSetActuals?.(actuals, host);
+}
+
+/**
+ * 把最新行程数据写入运行中的渲染器实例并局部重画（不重挂外壳 / 地图）。
+ *
+ * @param host 已挂载渲染产物的宿主元素
+ * @param data 最新行程数据（TripData）
+ * @returns 是否成功交给了运行中的实例（`false` 时调用方应退回整体重挂）
+ */
+export function setTripRuntimeData(host: HTMLElement, data: unknown): boolean {
+  return window.__tripRendererSetData?.(data, host) === true;
 }
 
 /**
