@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.2.2](https://github.com/tripatlas/tripatlas/compare/v1.2.1...v1.2.2) (2026-12-27)
+
+
+### 问题修复
+
+* 修复公开分享页状态与口令交互 ([5220a88](https://github.com/tripatlas/tripatlas/commit/5220a8883e96f819f37ab6511032fec1c45153e3))
+* 修复计划列表预取与进入反馈 ([626ce9b](https://github.com/tripatlas/tripatlas/commit/626ce9b959689be2418e23c92aaef9bd037bf84e))
+* 对齐删除撤销提示与回收站恢复 ([c01c4ca](https://github.com/tripatlas/tripatlas/commit/c01c4cad009c59b10383a9e9619560c76e6b1176))
+* 移除计划卡片菜单重复入口 ([b012306](https://github.com/tripatlas/tripatlas/commit/b012306a7f1c6088f4a44eefc4a97e13f6952e4d))
+* 统一手机端返回标题栏几何规范 ([8989d4d](https://github.com/tripatlas/tripatlas/commit/8989d4d9803055ccfcda1951604365735b9c9b18))
+* 补全本地备份表完整性校验 ([5468fa9](https://github.com/tripatlas/tripatlas/commit/5468fa9bbd2abcd4068279779f206709c82de401))
+* 补齐本地恢复跨进程崩溃安全性 ([1168c08](https://github.com/tripatlas/tripatlas/commit/1168c083dad56b4496f49e71fa796d9861623933))
+* 补齐草稿视图切换的无障碍语义 ([117fd0c](https://github.com/tripatlas/tripatlas/commit/117fd0c1f2e36f9db282c0d97f06ea4a49338cb6))
+
+
+### 性能改进
+
+* 批量读取计划列表摘要数据 ([80c2c3f](https://github.com/tripatlas/tripatlas/commit/80c2c3f6bcbb2a6c4cf2a21ea3f2d52676a76418))
+
 ## [1.2.1](https://github.com/tripatlas/tripatlas/compare/v1.2.0...v1.2.1) (2026-12-27)
 
 
