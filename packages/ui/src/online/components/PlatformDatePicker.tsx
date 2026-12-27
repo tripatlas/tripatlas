@@ -109,6 +109,11 @@ export function PlatformDatePicker({
             error,
             helperText,
             inputProps: testId ? { 'data-testid': testId } : undefined,
+            sx: {
+              '& .MuiInputBase-input': {
+                WebkitTapHighlightColor: 'transparent',
+              },
+            },
           },
         }}
       />

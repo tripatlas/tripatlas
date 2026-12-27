@@ -45,7 +45,6 @@ function MobileOnlineRoot({
   const snapshot = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot);
   const [syncRevision, setSyncRevision] = useState(0);
   const profileKey = capabilityProfileKey(snapshot.capabilities);
-  const sessionKey = `${snapshot.session.user.id}:${snapshot.session.user.platform_role}`;
   useEffect(() => {
     const sync = services.sync;
     if (!sync) return undefined;
@@ -104,11 +103,11 @@ function MobileOnlineRoot({
   }, [profileKey, runtime]);
   return (
     <OnlineApp
-      key={`${profileKey}:${sessionKey}`}
       contentKey={syncRevision}
       auth={runtime.auth}
       services={services}
       capabilities={snapshot.capabilities}
+      session={snapshot.session}
       router={router}
     />
   );
@@ -327,11 +326,6 @@ async function boot(): Promise<void> {
   });
   log('native.backButton=registered');
 
-  // 客户端更新：启动后静默检查（24 小时节流、可关闭），回到前台再次检查；失败不打扰用户。
-  void services.appUpdate
-    .initialize()
-    .then(() => services.appUpdate.autoCheckIfDue())
-    .catch((error: unknown) => log(`appUpdate.autoCheck.failed=${error instanceof Error ? error.message : String(error)}`));
   // 深链登录移交：冷启动与已在运行时的 appUrlOpen 都交给共享确认弹窗，用户确认后才兑换。
   void CapacitorApp.getLaunchUrl()
     .then((launch) => {
@@ -351,6 +345,11 @@ async function boot(): Promise<void> {
       <MobileOnlineRoot runtime={runtime} services={ui} />
     </StrictMode>,
   );
+  // 客户端更新：先挂载全局提示，再初始化并静默检查（24 小时节流、可关闭）。
+  void services.appUpdate
+    .initialize()
+    .then(() => services.appUpdate.autoCheckIfDue())
+    .catch((error: unknown) => log(`appUpdate.autoCheck.failed=${error instanceof Error ? error.message : String(error)}`));
   void runtime.start();
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {

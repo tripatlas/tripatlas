@@ -53,6 +53,11 @@ a:hover{
   border-radius: 6px;
 }
 
+/* 移动端点击反馈由组件自己的 pressed/active 状态表达，避免 Android 原生蓝色高亮覆盖日期格等控件。 */
+button, a, input, textarea, select, [role="button"]{
+  -webkit-tap-highlight-color: transparent;
+}
+
 h1, h2, h3, p{
   margin: 0;
 }

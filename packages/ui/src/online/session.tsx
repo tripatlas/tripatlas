@@ -171,22 +171,30 @@ export interface SessionContextValue {
 const SessionContext = createContext<SessionContextValue | null>(null);
 
 /** 会话 Provider：必须在 `OnlineAuthProvider` 内使用。 */
-export function SessionProvider({ children }: { children: ReactNode }): JSX.Element {
+export function SessionProvider({
+  children,
+  initialSession,
+}: {
+  children: ReactNode;
+  initialSession?: OnlineSession | null;
+}): JSX.Element {
   const auth = useContext(AuthPortContext);
   if (!auth) throw new Error('在线会话缺少认证端口，请先挂载 <OnlineAuthProvider>');
 
-  return <SessionStateProvider auth={auth}>{children}</SessionStateProvider>;
+  return <SessionStateProvider auth={auth} initialSession={initialSession}>{children}</SessionStateProvider>;
 }
 
 function SessionStateProvider({
   auth,
   children,
+  initialSession,
 }: {
   auth: AuthPort;
   children: ReactNode;
+  initialSession?: OnlineSession | null;
 }): JSX.Element {
-  const [session, setSession] = useState<OnlineSession | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [session, setSession] = useState<OnlineSession | null>(initialSession ?? null);
+  const [loading, setLoading] = useState(initialSession === undefined);
   const [error, setError] = useState<Error | null>(null);
 
   const bootstrap = useCallback(async (): Promise<void> => {
@@ -202,8 +210,15 @@ function SessionStateProvider({
   }, [auth]);
 
   useEffect(() => {
+    if (initialSession !== undefined) {
+      setSession(initialSession);
+      setError(null);
+      setLoading(false);
+      return undefined;
+    }
     void bootstrap();
-  }, [bootstrap]);
+    return undefined;
+  }, [bootstrap, initialSession]);
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<void> => {
