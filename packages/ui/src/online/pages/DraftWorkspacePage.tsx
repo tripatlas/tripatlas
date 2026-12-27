@@ -27,6 +27,7 @@ import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftGeometryPanel } from '../components/DraftGeometryPanel.js';
 import { DraftGeometryMapPicker } from '../components/DraftGeometryMapPicker.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
+import { handleHorizontalTabKeys } from '../lib/tabKeyboard.js';
 import { ItineraryEditToolbar } from '../components/ItineraryEditToolbar.js';
 import { ArchivesPanel } from '../components/ArchivesPanel.js';
 import { AiDrawer } from '../components/AiDrawer.js';
@@ -1089,11 +1090,28 @@ export function DraftWorkspacePage({
             backAriaLabel={backLabel}
           />
           <div className="ta-workspace__head-actions">
-            <nav className="ta-workspace__modes" aria-label="草稿视图" data-testid="draft-mode-switch">
+            <div
+              className="ta-workspace__modes"
+              role="tablist"
+              aria-label="草稿视图"
+              data-testid="draft-mode-switch"
+              onKeyDown={(event) =>
+                handleHorizontalTabKeys(
+                  event,
+                  ['itinerary', 'compare'] as const,
+                  mode,
+                  handleSwitchMode,
+                  'draft-mode-tab',
+                )
+              }
+            >
               <button
                 type="button"
                 role="tab"
+                id="draft-mode-tab-itinerary"
                 aria-selected={mode === 'itinerary'}
+                aria-controls="draft-mode-panel-itinerary"
+                tabIndex={mode === 'itinerary' ? 0 : -1}
                 className={`ta-workspace__mode${mode === 'itinerary' ? ' ta-workspace__mode--on' : ''}`}
                 onClick={() => handleSwitchMode('itinerary')}
                 data-testid="draft-mode-itinerary"
@@ -1103,14 +1121,17 @@ export function DraftWorkspacePage({
               <button
                 type="button"
                 role="tab"
+                id="draft-mode-tab-compare"
                 aria-selected={mode === 'compare'}
+                aria-controls="draft-mode-panel-compare"
+                tabIndex={mode === 'compare' ? 0 : -1}
                 className={`ta-workspace__mode${mode === 'compare' ? ' ta-workspace__mode--on' : ''}`}
                 onClick={() => handleSwitchMode('compare')}
                 data-testid="draft-mode-compare"
               >
                 <span className="ta-workspace__mode-label" data-short="对比">对比</span>
               </button>
-            </nav>
+            </div>
           </div>
         </div>
       </div>
@@ -1119,6 +1140,9 @@ export function DraftWorkspacePage({
         {mode === 'itinerary' ? (
           <div
             className="ta-workspace__preview"
+            id="draft-mode-panel-itinerary"
+            role="tabpanel"
+            aria-labelledby="draft-mode-tab-itinerary"
             data-testid="draft-itinerary-pane"
             style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
           >
@@ -1162,6 +1186,9 @@ export function DraftWorkspacePage({
         ) : (
           <div
             className="ta-review-page ta-workspace__compare"
+            id="draft-mode-panel-compare"
+            role="tabpanel"
+            aria-labelledby="draft-mode-tab-compare"
             data-testid="draft-compare-pane"
             ref={comparePaneRef}
           >
@@ -1239,11 +1266,28 @@ export function DraftWorkspacePage({
 
             {diff && diff.has_changes ? (
               <div data-testid="draft-compare-result">
-                <div className="ta-review-tabs" role="tablist" aria-label="对比方式" data-testid="draft-review-tabs">
+                <div
+                  className="ta-review-tabs"
+                  role="tablist"
+                  aria-label="对比方式"
+                  data-testid="draft-review-tabs"
+                  onKeyDown={(event) =>
+                    handleHorizontalTabKeys(
+                      event,
+                      ['changes', 'itinerary'] as const,
+                      compareView,
+                      switchCompareView,
+                      'draft-review-tab',
+                    )
+                  }
+                >
                   <button
                     type="button"
                     role="tab"
+                    id="draft-review-tab-changes"
                     aria-selected={compareView === 'changes'}
+                    aria-controls="draft-compare-panel"
+                    tabIndex={compareView === 'changes' ? 0 : -1}
                     className={`ta-review-tab${compareView === 'changes' ? ' ta-review-tab--on' : ''}`}
                     onClick={() => switchCompareView('changes')}
                     data-testid="draft-tab-changes"
@@ -1254,7 +1298,10 @@ export function DraftWorkspacePage({
                   <button
                     type="button"
                     role="tab"
+                    id="draft-review-tab-itinerary"
                     aria-selected={compareView === 'itinerary'}
+                    aria-controls="draft-compare-panel"
+                    tabIndex={compareView === 'itinerary' ? 0 : -1}
                     className={`ta-review-tab${compareView === 'itinerary' ? ' ta-review-tab--on' : ''}`}
                     onClick={() => switchCompareView('itinerary')}
                     data-testid="draft-tab-itinerary"
@@ -1289,7 +1336,16 @@ export function DraftWorkspacePage({
                   ) : null}
                 </div>
 
-                {compareView === 'changes' ? (
+                                <div
+                  id="draft-compare-panel"
+                  role="tabpanel"
+                  aria-labelledby={
+                    compareView === 'changes'
+                      ? 'draft-review-tab-changes'
+                      : 'draft-review-tab-itinerary'
+                  }
+                >
+{compareView === 'changes' ? (
                   <DraftChangeList
                     diff={diff}
                     activeDay={compareDay}
@@ -1317,6 +1373,7 @@ export function DraftWorkspacePage({
                     readOnlyCoords
                   />
                 ) : null}
+                </div>
 
               </div>
             ) : null}

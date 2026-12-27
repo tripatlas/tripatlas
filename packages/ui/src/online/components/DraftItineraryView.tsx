@@ -14,6 +14,7 @@ import type { DiffTarget, DiffTargets } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 import { TripSurface } from './TripSurface.js';
 import { SlidingTabList } from './SlidingTabs.js';
+import { handleHorizontalTabKeys } from '../lib/tabKeyboard.js';
 import { useTabSlide } from '../hooks/useTabSlide.js';
 
 /** 选中目标的高亮类名（样式见 global.css，用 outline 呈现，不改变布局）。 */
@@ -524,11 +525,26 @@ export function DraftItineraryView({
                 role="tablist"
                 aria-label="逐日对比视图"
                 radius={999}
-              >
+
+            onKeyDown={(event) =>
+              handleHorizontalTabKeys(
+                event,
+                ['after', 'before'] as const,
+                view,
+                (next) => {
+                  if (next === 'before') handleBefore();
+                  else handleAfter();
+                },
+                'preview-tab',
+              )
+            }>
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={view === 'after'}
+                  id="preview-tab-after"
+            aria-selected={view === 'after'}
+            aria-controls="preview-panel"
+            tabIndex={view === 'after' ? 0 : -1}
                   data-testid="preview-view-after"
                   onClick={handleAfter}
                   className={view === 'after' ? 'ta-segmented__btn ta-segmented__btn--on' : 'ta-segmented__btn'}
@@ -538,7 +554,10 @@ export function DraftItineraryView({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={view === 'before'}
+                  id="preview-tab-before"
+            aria-selected={view === 'before'}
+            aria-controls="preview-panel"
+            tabIndex={view === 'before' ? 0 : -1}
                   data-testid="preview-view-before"
                   onClick={handleBefore}
                   className={view === 'before' ? 'ta-segmented__btn ta-segmented__btn--on' : 'ta-segmented__btn'}
@@ -575,7 +594,10 @@ export function DraftItineraryView({
         </div>
       ) : null}
 
-      <div ref={bodyRef} className="ta-itinerary-days ta-preview-body" data-testid="preview-body">
+      <div ref={bodyRef} className="ta-itinerary-days ta-preview-body" id="preview-panel"
+            role="tabpanel"
+            aria-labelledby={view === 'before' ? 'preview-tab-before' : 'preview-tab-after'}
+            data-testid="preview-body">
         {!showingBefore || !beforeReady ? (
           <div
             data-testid="preview-after"

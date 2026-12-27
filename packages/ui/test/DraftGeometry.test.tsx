@@ -5,7 +5,7 @@
  *
  * 流程约定：地图选点 / 手输 → 二次确认 → 「确认保存」才写入；取消 / 返回 / Esc 不写入。
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Trip } from '@tripatlas/core';
@@ -472,5 +472,121 @@ describe('草稿工作台 · 当前草稿可编辑坐标', () => {
     expect(screen.queryByTestId('place-detail-panel')).toBeNull();
     expect(screen.queryByTestId('coord-dialog')).toBeNull();
     expect(services.drafts.updateDraft).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('草稿工作台 · 视图切换可访问性', () => {
+  it('行程/对比模式 tab 关联面板，并支持方向键与 Home/End 切换', async () => {
+    renderWorkbench(makeWorkServices());
+    await screen.findByTestId('draft-workspace');
+
+    const tablist = screen.getByRole('tablist', { name: '草稿视图' });
+    const itineraryTab = within(tablist).getByRole('tab', { name: '行程' });
+    const compareTab = within(tablist).getByRole('tab', { name: '对比' });
+    expect(itineraryTab.id).toBe('draft-mode-tab-itinerary');
+    expect(itineraryTab.getAttribute('aria-selected')).toBe('true');
+    expect(itineraryTab.getAttribute('aria-controls')).toBe('draft-mode-panel-itinerary');
+    expect(itineraryTab.tabIndex).toBe(0);
+    expect(compareTab.getAttribute('aria-selected')).toBe('false');
+    expect(compareTab.tabIndex).toBe(-1);
+
+    const itineraryPane = screen.getByTestId('draft-itinerary-pane');
+    expect(itineraryPane.id).toBe('draft-mode-panel-itinerary');
+    expect(itineraryPane.getAttribute('role')).toBe('tabpanel');
+    expect(itineraryPane.getAttribute('aria-labelledby')).toBe('draft-mode-tab-itinerary');
+
+    itineraryTab.focus();
+    fireEvent.keyDown(itineraryTab, { key: 'ArrowRight' });
+    await waitFor(() => expect(compareTab.getAttribute('aria-selected')).toBe('true'));
+    expect(compareTab.tabIndex).toBe(0);
+    expect(itineraryTab.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(compareTab);
+    const comparePane = screen.getByTestId('draft-compare-pane');
+    expect(comparePane.id).toBe('draft-mode-panel-compare');
+    expect(comparePane.getAttribute('role')).toBe('tabpanel');
+    expect(comparePane.getAttribute('aria-labelledby')).toBe('draft-mode-tab-compare');
+
+    fireEvent.keyDown(compareTab, { key: 'Home' });
+    await waitFor(() => expect(itineraryTab.getAttribute('aria-selected')).toBe('true'));
+    expect(document.activeElement).toBe(itineraryTab);
+    expect(screen.getByTestId('draft-itinerary-pane')).toBeTruthy();
+
+    fireEvent.keyDown(itineraryTab, { key: 'End' });
+    await waitFor(() => expect(compareTab.getAttribute('aria-selected')).toBe('true'));
+    expect(document.activeElement).toBe(compareTab);
+
+    fireEvent.keyDown(compareTab, { key: 'ArrowLeft' });
+    await waitFor(() => expect(itineraryTab.getAttribute('aria-selected')).toBe('true'));
+    expect(document.activeElement).toBe(itineraryTab);
+    expect(screen.getByTestId('draft-itinerary-pane')).toBeTruthy();
+  });
+
+  it('对比方式与逐日对比视图 tab 关联面板并支持键盘切换，保留按下态按钮组', async () => {
+    const changedTrip: Trip = structuredClone(WORK_TRIP);
+    changedTrip.days[0]!.steps[0]!.do = '从长沙出发（草稿修改）';
+    renderWorkbench(makeWorkServices({ trip: changedTrip, payload: workView(changedTrip) }));
+    await screen.findByTestId('draft-workspace');
+
+    fireEvent.click(screen.getByTestId('draft-mode-compare'));
+    const reviewTabs = await screen.findByRole('tablist', { name: '对比方式' });
+    const changesTab = within(reviewTabs).getByTestId('draft-tab-changes');
+    const itineraryTab = within(reviewTabs).getByTestId('draft-tab-itinerary');
+    expect(changesTab.id).toBe('draft-review-tab-changes');
+    expect(changesTab.getAttribute('aria-selected')).toBe('true');
+    expect(changesTab.getAttribute('aria-controls')).toBe('draft-compare-panel');
+    expect(changesTab.tabIndex).toBe(0);
+    expect(itineraryTab.tabIndex).toBe(-1);
+    const comparePanel = document.getElementById('draft-compare-panel');
+    expect(comparePanel?.getAttribute('role')).toBe('tabpanel');
+    expect(comparePanel?.getAttribute('aria-labelledby')).toBe('draft-review-tab-changes');
+
+    const baseline = screen.getByRole('group', { name: '对比基准' });
+    const baseButton = within(baseline).getByTestId('draft-compare-base');
+    const currentButton = within(baseline).getByTestId('draft-compare-current');
+    expect(baseButton.tagName).toBe('BUTTON');
+    expect(baseButton.getAttribute('aria-pressed')).toBe('true');
+    expect(currentButton.getAttribute('aria-pressed')).toBe('false');
+
+    changesTab.focus();
+    fireEvent.keyDown(changesTab, { key: 'ArrowRight' });
+    await waitFor(() => expect(itineraryTab.getAttribute('aria-selected')).toBe('true'));
+    expect(itineraryTab.tabIndex).toBe(0);
+    expect(changesTab.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(itineraryTab);
+    expect(comparePanel?.getAttribute('aria-labelledby')).toBe('draft-review-tab-itinerary');
+
+    const viewTabs = await screen.findByRole('tablist', { name: '逐日对比视图' });
+    const afterTab = within(viewTabs).getByTestId('preview-view-after');
+    const beforeTab = within(viewTabs).getByTestId('preview-view-before');
+    expect(afterTab.id).toBe('preview-tab-after');
+    expect(afterTab.getAttribute('aria-selected')).toBe('true');
+    expect(afterTab.getAttribute('aria-controls')).toBe('preview-panel');
+    expect(afterTab.tabIndex).toBe(0);
+    expect(beforeTab.getAttribute('aria-selected')).toBe('false');
+    expect(beforeTab.tabIndex).toBe(-1);
+    const previewBody = screen.getByTestId('preview-body');
+    expect(previewBody.id).toBe('preview-panel');
+    expect(previewBody.getAttribute('role')).toBe('tabpanel');
+    expect(previewBody.getAttribute('aria-labelledby')).toBe('preview-tab-after');
+    const dayButton = screen.getByTestId('day-jump-1');
+    expect(dayButton.tagName).toBe('BUTTON');
+    expect(dayButton.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(dayButton);
+    await waitFor(() => expect(dayButton.getAttribute('aria-pressed')).toBe('true'));
+
+    afterTab.focus();
+    fireEvent.keyDown(afterTab, { key: 'ArrowRight' });
+    await waitFor(() => expect(beforeTab.getAttribute('aria-selected')).toBe('true'));
+    expect(beforeTab.tabIndex).toBe(0);
+    expect(afterTab.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(beforeTab);
+    expect(previewBody.getAttribute('aria-labelledby')).toBe('preview-tab-before');
+    expect(screen.getByTestId('preview-before')).toBeTruthy();
+
+    fireEvent.keyDown(beforeTab, { key: 'ArrowLeft' });
+    await waitFor(() => expect(afterTab.getAttribute('aria-selected')).toBe('true'));
+    expect(document.activeElement).toBe(afterTab);
+    expect(previewBody.getAttribute('aria-labelledby')).toBe('preview-tab-after');
   });
 });
