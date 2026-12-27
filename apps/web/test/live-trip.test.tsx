@@ -404,6 +404,30 @@ describe('记一笔 · 真实点击记账', () => {
     expect(container.querySelector('#costactual')).toBeNull();
   });
 
+  it('关联预算项选择「不关联」时标签保持收起，不与显示的「不关联」重叠', async () => {
+    const { container } = render(<Harness trip={trip} />);
+    const button = await waitFor(() => {
+      const hit = container.querySelector<HTMLButtonElement>(
+        `[data-live-node="${spotNode.key}"] [data-testid="record-button"]`,
+      );
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    fireEvent.click(button);
+    const select = await waitFor(() => {
+      const hit = container.querySelector<HTMLSelectElement>('[data-testid="record-budget-item"]');
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(select.value).toBe(''));
+    const field = select.closest('.MuiFormControl-root');
+    expect(field?.querySelector('.MuiSelect-select')?.textContent).toBe('不关联');
+    const label = field?.querySelector('label');
+    expect(label?.textContent).toBe('关联预算项');
+    expect(label?.getAttribute('data-shrink')).toBe('true');
+  });
+
   it('当天视角的手写账单不带节点前缀，只进当天合计', async () => {
     const { container } = render(<Harness trip={trip} />);
     const dayButton = await waitFor(() => {

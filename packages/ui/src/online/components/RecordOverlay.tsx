@@ -691,6 +691,8 @@ export function RecordOverlay({
               },
               inputProps: { 'data-testid': 'record-budget-item' },
             }}
+            // 「不关联」时值为空串，但界面显示「不关联」；不固定收起标签，标签会盖在显示值上。
+            InputLabelProps={{ shrink: true }}
             sx={{ mb: 1 }}
           >
             <MenuItem value="">不关联</MenuItem>
