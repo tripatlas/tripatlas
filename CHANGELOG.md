@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.3](https://github.com/tripatlas/tripatlas/compare/v1.2.2...v1.2.3) (2026-12-27)
+
+
+### 问题修复
+
+* **mobile:** 修复启动闪动并完善更新提示 ([a0da3f6](https://github.com/tripatlas/tripatlas/commit/a0da3f6beed1d430e10bacadb9ea62552ef2d94a))
+
 ## [1.2.2](https://github.com/tripatlas/tripatlas/compare/v1.2.1...v1.2.2) (2026-12-27)
 
 
