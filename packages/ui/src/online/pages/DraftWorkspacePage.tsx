@@ -705,14 +705,7 @@ export function DraftWorkspacePage({
       testId: 'itinerary-apply-notice',
       closeTestId: 'itinerary-apply-notice-close',
     });
-    completeTo(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`, {
-      extraState: {
-        itineraryNotice: {
-          text: '已应用到当前行程 · 已自动存档应用前内容',
-          undoAutoArchiveId: result.auto_archive_id,
-        },
-      },
-    });
+    completeTo(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`);
   }, [draftId, location, navigate, planId, userId]);
 
   const handleUndoApply = async (): Promise<void> => {

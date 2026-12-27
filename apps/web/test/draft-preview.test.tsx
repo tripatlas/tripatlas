@@ -6,15 +6,18 @@
  * - 预览读取失败重试（只有一次初始预览请求）与应用失败提示。
  */
 import type { ReactNode } from 'react';
+import { useMemo } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useRoutes } from 'react-router-dom';
 import {
   DraftWorkspacePage as SharedDraftWorkspacePage,
   OnlineAuthProvider,
   SessionProvider,
   TEXT_INPUT_TESTID,
   createLocalAuthPort,
+  createOnlineRoutes,
+  usePlanUiStore,
 } from '@tripatlas/ui/online';
 import type {
   DraftApplyPreview,
@@ -249,17 +252,23 @@ function Providers({ children }: { children: ReactNode }): JSX.Element {
 
 const DraftWorkspacePage = SharedDraftWorkspacePage;
 
-/** 轻量当前行程路由：只暴露应用后跳转携带的位置与提示状态。 */
+/** 轻量当前行程路由：只暴露跳转位置与工作区通知 store 中的应用提示。 */
 function ItineraryDestination(): JSX.Element {
   const location = useLocation();
-  const state = location.state as
-    | { itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null } }
-    | null;
-  const notice = state?.itineraryNotice;
+  const store = usePlanUiStore();
+  const notices = (store.notices[`${store.identity}::plan_1`] ?? []).filter(
+    (item) => item.testId === 'itinerary-apply-notice',
+  );
+  const notice = notices[0];
+  const routeNotice = (
+    location.state as { itineraryNotice?: unknown } | null
+  )?.itineraryNotice;
   return (
     <div
       data-testid="itinerary-destination"
       data-pathname={location.pathname}
+      data-notice-count={notices.length}
+      data-has-route-notice={routeNotice === undefined ? 'false' : 'true'}
       data-undo-auto-archive-id={notice?.undoAutoArchiveId ?? ''}
     >
       <span data-testid="itinerary-destination-notice">{notice?.text ?? ''}</span>
@@ -273,6 +282,10 @@ function ItineraryDestination(): JSX.Element {
 async function expectItineraryNotice(undoAutoArchiveId: string): Promise<void> {
   const destination = await screen.findByTestId('itinerary-destination');
   expect(destination.getAttribute('data-pathname')).toBe('/plans/plan_1/itinerary');
+  expect(destination.getAttribute('data-has-route-notice')).toBe('false');
+  await waitFor(() =>
+    expect(destination.getAttribute('data-notice-count')).toBe('1'),
+  );
   expect(screen.getByTestId('itinerary-destination-notice').textContent).toBe(
     '已应用到当前行程 · 已自动存档应用前内容',
   );
@@ -297,6 +310,22 @@ function renderWorkspace(): ReturnType<typeof render> {
             element={<div data-testid="drafts-list-placeholder">草稿列表占位</div>}
           />
         </Routes>
+      </MemoryRouter>
+    </Providers>,
+  );
+}
+
+const REAL_WORKSPACE_ROUTES = createOnlineRoutes();
+function RealWorkspaceRoutes(): JSX.Element | null {
+  const routes = useMemo(() => REAL_WORKSPACE_ROUTES, []);
+  return useRoutes(routes);
+}
+
+function renderRealWorkspace(): ReturnType<typeof render> {
+  return render(
+    <Providers>
+      <MemoryRouter initialEntries={['/plans/plan_1/drafts/draft_1']}>
+        <RealWorkspaceRoutes />
       </MemoryRouter>
     </Providers>,
   );
@@ -635,5 +664,20 @@ describe('应用草稿 · 成功跳转、提示与撤销', () => {
 
     await expectItineraryNotice('');
     expect(draftsApi.apply).toHaveBeenCalledWith('draft_1', {});
+  });
+
+  it('真实计划工作区中应用草稿回到行程后只显示一个相同提示框', async () => {
+    renderRealWorkspace();
+    await openApplyDialog();
+    await waitPreviewReady();
+    fireEvent.click(screen.getByTestId('draft-apply-confirm'));
+
+    await waitFor(() => expect(draftsApi.apply).toHaveBeenCalledWith('draft_1', {}));
+    await waitFor(() => expect(screen.queryByTestId('draft-workspace')).toBeNull());
+    expect(await screen.findAllByTestId('itinerary-apply-notice')).toHaveLength(1);
+    expect(screen.getAllByTestId('itinerary-apply-undo')).toHaveLength(1);
+    expect(screen.getByTestId('itinerary-apply-notice').textContent).toContain(
+      '已应用到当前行程 · 已自动存档应用前内容',
+    );
   });
 });

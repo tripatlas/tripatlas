@@ -64,7 +64,6 @@ import {
   navigateBackToTarget,
   navigateWithReturn,
   consumePendingReturnIntent,
-  routeStateHasIntent,
 } from '../lib/navigation.js';
 import { bypassNextNavigationOnce } from '../lib/navigationGuard.js';
 import {
@@ -373,11 +372,6 @@ export function PlanWorkspaceLayout(): JSX.Element {
     if (!planId) return;
     if (appliedIntentKeyRef.current === location.key) return;
     const pending = consumePendingReturnIntent(location);
-    const stateRecord =
-      location.state && typeof location.state === 'object'
-        ? (location.state as { itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null } })
-        : null;
-    const incomingNotice = stateRecord?.itineraryNotice;
     let applied = false;
     let keysToClear: string[] = [];
     if (pending?.intent.reopenArchives) {
@@ -392,22 +386,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
       applied = true;
       keysToClear = [...keysToClear, 'reopenAi'];
     }
-    if (incomingNotice?.text) {
-      pushNotice({
-        id: `itinerary-apply-${location.key}`,
-        tone: 'success',
-        text: incomingNotice.text,
-        autoHideMs: incomingNotice.undoAutoArchiveId ? 0 : 4000,
-        ...(incomingNotice.undoAutoArchiveId !== undefined
-          ? { undoAutoArchiveId: incomingNotice.undoAutoArchiveId }
-          : {}),
-        testId: 'itinerary-apply-notice',
-        closeTestId: 'itinerary-apply-notice-close',
-      });
-      applied = true;
-      keysToClear = [...keysToClear, 'itineraryNotice'];
-    }
-    if (!applied && !routeStateHasIntent(location.state) && !pending) return;
+    if (!applied && !pending) return;
     appliedIntentKeyRef.current = location.key;
     if (keysToClear.length > 0) {
       let nextState = location.state;
@@ -646,11 +625,12 @@ export function PlanWorkspaceLayout(): JSX.Element {
     }
   }, [dismissNotice, performCopyShare, planId, sync, userId]);
 
-  const handleUndoApply = async (autoArchiveId: string): Promise<void> => {
+  const handleUndoApply = async (noticeId: string, autoArchiveId: string): Promise<void> => {
     if (!planId || undoingApply) return;
     setUndoingApply(true);
     try {
       await services.itinerary.restoreArchive(planId, autoArchiveId);
+      dismissNotice(noticeId);
       pushNotice({
         id: 'undo-apply-success',
         tone: 'success',
@@ -660,6 +640,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
       await shell.reload();
       reloadPlan();
     } catch (cause) {
+      dismissNotice(noticeId);
       pushNotice({
         id: `undo-apply-error-${Date.now()}`,
         tone: 'danger',
@@ -949,7 +930,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
                 <Button
                   size="small"
                   variant="outlined"
-                  onClick={() => void handleUndoApply(notice.undoAutoArchiveId!)}
+                  onClick={() => void handleUndoApply(notice.id, notice.undoAutoArchiveId!)}
                   disabled={undoingApply}
                   data-testid="itinerary-apply-undo"
                 >

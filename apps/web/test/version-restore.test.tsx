@@ -349,6 +349,46 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     await waitFor(() => expect(listArchives.mock.calls.length).toBeGreaterThan(archivesCallsBefore));
   });
 
+  it('撤销存档恢复后关闭原常驻提示，只保留一条撤销成功提示', async () => {
+    const { services, restoreArchive } = makeServices();
+    renderPage(services, `/plans/${PLAN.id}/archives/arc_named`);
+
+    await screen.findByTestId('archive-preview-page');
+    fireEvent.click(await screen.findByTestId('archive-preview-restore'));
+    fireEvent.click(await screen.findByTestId('archive-preview-restore-confirm'));
+    await waitFor(() => expect(restoreArchive).toHaveBeenCalledWith(PLAN.id, 'arc_named'));
+
+    const restoredNotice = await screen.findByTestId('itinerary-apply-notice');
+    expect(restoredNotice.textContent).toContain('已恢复为存档「出发前定稿」');
+    expect(screen.getAllByTestId('itinerary-apply-notice')).toHaveLength(1);
+
+    fireEvent.click(screen.getByTestId('itinerary-apply-undo'));
+    await waitFor(() =>
+      expect(restoreArchive).toHaveBeenCalledWith(PLAN.id, 'arc_before_restore'),
+    );
+    expect(await screen.findByText('已撤销应用，当前行程已恢复到应用前内容')).toBeTruthy();
+    expect(document.querySelectorAll('.ta-floating-notice')).toHaveLength(1);
+    expect(screen.queryByText(/已恢复为存档/)).toBeNull();
+    expect(screen.queryByTestId('itinerary-apply-undo')).toBeNull();
+  });
+
+  it('撤销恢复失败时用带重试按钮的失败提示替换原常驻提示，不并排堆叠', async () => {
+    const { services, restoreArchive } = makeServices();
+    renderPage(services, `/plans/${PLAN.id}/archives/arc_named`);
+
+    await screen.findByTestId('archive-preview-page');
+    fireEvent.click(await screen.findByTestId('archive-preview-restore'));
+    fireEvent.click(await screen.findByTestId('archive-preview-restore-confirm'));
+    await screen.findByTestId('itinerary-apply-notice');
+
+    restoreArchive.mockRejectedValueOnce(new Error('回滚失败'));
+    fireEvent.click(screen.getByTestId('itinerary-apply-undo'));
+    expect(await screen.findByText('撤销失败：回滚失败')).toBeTruthy();
+    expect(document.querySelectorAll('.ta-floating-notice')).toHaveLength(1);
+    expect(screen.queryByText(/已恢复为存档/)).toBeNull();
+    expect(screen.getAllByTestId('itinerary-apply-undo')).toHaveLength(1);
+  });
+
   it('将当前行程存为命名存档：空名称不可提交，成功提交名称与备注并刷新列表', async () => {
     const { services, createArchive, listArchives } = makeServices();
     renderPage(services);

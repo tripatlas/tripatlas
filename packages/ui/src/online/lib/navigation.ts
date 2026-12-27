@@ -50,14 +50,10 @@ export interface OriginLocation {
 export interface ReturnNavigationOptions {
   fallback: string;
   intent?: Omit<ReturnIntent, 'targetKey'>;
-  /** 额外随导航写入的 route state（如 itineraryNotice）。 */
-  extraState?: Record<string, unknown>;
 }
 
 export interface CompleteToOptions {
   intent?: Omit<ReturnIntent, 'targetKey'>;
-  /** 额外写入的 route state（仅 replace 分支可携带）。 */
-  extraState?: Record<string, unknown>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -110,7 +106,6 @@ function pathOnly(path: string): string {
 /** 把一次性意图字段转为 route state（不含 targetKey）。 */
 export function intentToRouteState(
   intent: Partial<Omit<ReturnIntent, 'targetKey'>> | undefined,
-  extraState?: Record<string, unknown>,
 ): Record<string, unknown> | null {
   const state: Record<string, unknown> = {};
   if (intent) {
@@ -119,7 +114,6 @@ export function intentToRouteState(
     if (intent.undoPlanId) state['undoPlanId'] = intent.undoPlanId;
     if (intent.reopenAi) state['reopenAi'] = intent.reopenAi;
   }
-  if (extraState) Object.assign(state, extraState);
   return Object.keys(state).length > 0 ? state : null;
 }
 
@@ -130,8 +124,7 @@ export function routeStateHasIntent(state: unknown): boolean {
     record['reopenArchives'] ||
       record['archivesShowAuto'] ||
       record['undoPlanId'] ||
-      record['reopenAi'] ||
-      record['itineraryNotice'],
+      record['reopenAi'],
   );
 }
 
@@ -175,7 +168,7 @@ export function consumePendingReturnIntent(
   return pending;
 }
 
-/** 读取并清理当前路由的一次性意图（保留 itineraryNotice 等页面自有提示）。 */
+/** 读取并清理当前路由的一次性意图，其余 state 字段原样保留。 */
 export function clearPendingReturnIntentKey(state: unknown, keys: readonly string[]): unknown {
   let next: unknown = state;
   for (const key of keys) next = omitRouteStateKey(next, key);
@@ -201,11 +194,11 @@ export function navigateWithReturn(
   navigate: NavigateFunction,
   location: OriginLocation,
   to: string,
-  options: { returnTo?: string; returnKey?: string; extraState?: Record<string, unknown> } = {},
+  options: { returnTo?: string; returnKey?: string } = {},
 ): void {
   const returnTo = options.returnTo ?? currentRoutePath(location);
   const returnKey = options.returnKey ?? locationEntryKey(location);
-  const state: Record<string, unknown> = { returnTo, returnKey, ...(options.extraState ?? {}) };
+  const state: Record<string, unknown> = { returnTo, returnKey };
   void navigate(to, { state });
 }
 
@@ -214,7 +207,7 @@ export function navigateReplaceKeepingReturn(
   navigate: NavigateFunction,
   location: OriginLocation,
   to: string,
-  options: { returnTo?: string; returnKey?: string; extraState?: Record<string, unknown> } = {},
+  options: { returnTo?: string; returnKey?: string } = {},
 ): void {
   const existing = asRecord(location.state);
   const inheritedReturnTo = sanitizeReturnTo(existing?.['returnTo']);
@@ -228,11 +221,10 @@ export function navigateReplaceKeepingReturn(
   if (returnTo) state['returnTo'] = returnTo;
   if (returnKey) state['returnKey'] = returnKey;
   if (existing) {
-    for (const key of ['reopenArchives', 'archivesShowAuto', 'undoPlanId', 'reopenAi', 'itineraryNotice'] as const) {
+    for (const key of ['reopenArchives', 'archivesShowAuto', 'undoPlanId', 'reopenAi'] as const) {
       if (existing[key] !== undefined) state[key] = existing[key];
     }
   }
-  if (options.extraState) Object.assign(state, options.extraState);
   void navigate(to, { replace: true, state: Object.keys(state).length > 0 ? state : null });
 }
 
@@ -328,7 +320,7 @@ export function navigateBackSafe(
     return;
   }
   const target = returnTo ?? options.fallback;
-  const nextState = intentToRouteState(options.intent, options.extraState);
+  const nextState = intentToRouteState(options.intent);
   void navigate(target, {
     replace: true,
     ...(nextState ? { state: nextState } : {}),
@@ -379,7 +371,7 @@ export function completeTo(
     }
   }
   bypassNextNavigationOnce();
-  const nextState = intentToRouteState(options.intent, options.extraState);
+  const nextState = intentToRouteState(options.intent);
   void navigate(target, {
     replace: true,
     ...(nextState ? { state: nextState } : {}),
@@ -401,7 +393,7 @@ export function navigateBackToTarget(
   navigate: NavigateFunction,
   location: OriginLocation,
   target: string,
-  options: { intent?: Omit<ReturnIntent, 'targetKey'>; extraState?: Record<string, unknown>; bypassGuard?: boolean } = {},
+  options: { intent?: Omit<ReturnIntent, 'targetKey'>; bypassGuard?: boolean } = {},
 ): void {
   const idx = hostHistoryIdx();
   const previous = getPreviousRouteEntry();
@@ -417,7 +409,7 @@ export function navigateBackToTarget(
     void navigate(-1);
     return;
   }
-  const nextState = intentToRouteState(options.intent, options.extraState);
+  const nextState = intentToRouteState(options.intent);
   void navigate(target, {
     replace: true,
     ...(nextState ? { state: nextState } : {}),
@@ -432,7 +424,7 @@ export function navigateBackToTargetOrHistory(
   navigate: NavigateFunction,
   location: OriginLocation,
   target: string,
-  options: { intent?: Omit<ReturnIntent, 'targetKey'>; extraState?: Record<string, unknown>; bypassGuard?: boolean } = {},
+  options: { intent?: Omit<ReturnIntent, 'targetKey'>; bypassGuard?: boolean } = {},
 ): void {
   const idx = hostHistoryIdx();
   const previous = getPreviousRouteEntry();

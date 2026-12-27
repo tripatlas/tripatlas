@@ -222,7 +222,6 @@ describe('共享导航纯决策与条目栈', () => {
           returnTo: '/plans/p1/drafts',
           returnKey: 'k-list',
           reopenAi: 'config',
-          itineraryNotice: { text: 'hi' },
         },
       },
       '/plans/p1/drafts/d3',
@@ -233,7 +232,6 @@ describe('共享导航纯决策与条目栈', () => {
         returnTo: '/plans/p1/drafts',
         returnKey: 'k-list',
         reopenAi: 'config',
-        itineraryNotice: { text: 'hi' },
       },
     });
   });
@@ -349,12 +347,12 @@ describe('共享导航纯决策与条目栈', () => {
       navigate as unknown as NavigateFunction,
       { pathname: '/plans/p1/import', key: 'imp' },
       '/plans/p1/itinerary',
-      { extraState: { itineraryNotice: { text: '已导入' } } },
+      { intent: { reopenArchives: true } },
     );
     expect(replaced).toBe('replaced');
     expect(navigate).toHaveBeenCalledWith('/plans/p1/itinerary', {
       replace: true,
-      state: { itineraryNotice: { text: '已导入' } },
+      state: { reopenArchives: true },
     });
   });
 
