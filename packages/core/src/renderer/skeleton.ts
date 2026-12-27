@@ -189,14 +189,20 @@ ${tabRules}
 .livedetail-line{margin-top:6px}
 .livedetail-group + .livedetail-group{margin-top:8px}
 .livedetail-title{font-size:11px;font-weight:700;color:var(--muted);line-height:1.5;letter-spacing:.02em}
-.nodebody .livedetail-group{margin-top:2px}
 .livedetail{list-style:none;margin:2px 0 0;padding:0 0 0 44px;font-size:11.5px;color:var(--sub);line-height:1.7}
-.nodebody .livedetail{padding-left:0;margin-top:0;display:grid;gap:2px}
 .livedetail li{overflow-wrap:anywhere}
 .ptype{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--soft);color:var(--muted);font-size:10.5px;font-weight:700;line-height:1.7;vertical-align:2px;white-space:nowrap}
-.nodebody .ld-row{display:flex;align-items:flex-start;gap:8px;line-height:1.65}
-.ld-label{flex:none;min-width:52px;padding:0 5px;border-radius:5px;background:var(--soft);color:var(--muted);font-size:10.5px;font-weight:700;line-height:1.75;text-align:center;white-space:nowrap}
-.ld-value{flex:1;min-width:0;color:var(--body-ink);font-size:11.5px;overflow-wrap:anywhere}
+/* 地点详情正文与交通「怎么坐 / 提醒」同款卡片：accent 加粗标签 + 文字，注意事项用提醒配色 */
+.nodebody details[data-place-details]{margin-top:6px}
+.nodebody details[data-place-details]>.livedetail-group{margin-top:8px}
+.nodebody details[data-place-details]>.livedetail-group:first-of-type{margin-top:4px}
+.nodebody .livedetail{margin-top:4px;padding-left:0;display:grid;gap:4px}
+.nodebody .ld-row{display:block;padding:5px 8px;border-radius:6px;background:var(--card);border:1px solid var(--line);color:var(--body-ink);font-size:11.5px;line-height:1.7;overflow-wrap:anywhere}
+.ld-label{display:inline;min-width:0;margin-right:5px;padding:0;border-radius:0;background:none;color:var(--accent);font-size:11.5px;font-weight:700;line-height:inherit;text-align:left;white-space:normal}
+.ld-value{display:inline;min-width:0;color:inherit;font-size:inherit;overflow-wrap:anywhere}
+.nodebody .ld-row[data-field="risk"]{background:var(--warn);border-color:transparent;color:var(--warn-ink)}
+.nodebody .ld-row[data-field="risk"] .ld-label{color:inherit}
+.nodebody .livedetail-group--link{margin-top:8px;padding-left:0}
 .livedetail-group--link{padding-left:0}
 .livedetail-link{color:var(--accent);font-weight:600;text-decoration:none}
 .livedetail-link:hover,.livedetail-link:focus-visible{text-decoration:underline}
@@ -236,11 +242,14 @@ ${tabRules}
 .mini .cny2{background:var(--warn);border-color:transparent;color:var(--warn-ink)}
 .mini .cny2 b{color:inherit;margin-right:5px}
 .t-air{--c:var(--air)}.t-road{--c:var(--road)}.t-city{--c:var(--city)}.t-walk{--c:var(--walk)}.t-within{--c:var(--within)}
-details.more2{margin-top:6px}
-details.more2>summary{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--accent);cursor:pointer;list-style:none;outline:none;border-radius:6px;padding:2px 0}
+details.more2{margin-top:6px;interpolate-size:allow-keywords}
+details.more2>summary{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--accent);cursor:pointer;list-style:none;outline:none;border-radius:6px;padding:2px 0;transition:transform .15s ease,color .15s ease;transform-origin:left center}
+details.more2>summary:active{transform:scale(.97)}
 details.more2>summary::-webkit-details-marker{display:none}
 details.more2>summary::before{content:"";width:0;height:0;border-left:4px solid currentColor;border-top:3.5px solid transparent;border-bottom:3.5px solid transparent;transition:transform .15s ease}
 details.more2[open]>summary::before{transform:rotate(90deg)}
+details.more2::details-content{block-size:0;overflow:hidden;transition:block-size .18s ease,content-visibility .18s allow-discrete}
+details.more2[open]::details-content{block-size:auto}
 .more-body{display:grid;gap:4px;margin-top:4px}
 
 /* ══════════ 费用：概览 + 预算明细列表 + 分类汇总 + 账单区块 ══════════ */

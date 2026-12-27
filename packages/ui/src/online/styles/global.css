@@ -6485,9 +6485,9 @@ body.ti-edit-drag-active{
   margin-top: 12px;
 }
 
-/* 地点详情栏 · 与行程卡片 /「怎么坐 / 提醒」同款的折叠分组与字段卡片 */
+/* 地点详情栏 · 与行程「怎么坐 / 提醒」同款的字段卡片；分组标题支持平滑折叠缩放 */
 .ta-pe-group{
-  margin-top: 12px;
+  margin-top: 8px;
 }
 
 .ta-pe-group:first-child{
@@ -6508,17 +6508,36 @@ body.ti-edit-drag-active{
   align-items: center;
   gap: 5px;
   padding: 4px 0;
+  border: 0;
   border-radius: 6px;
+  background: transparent;
+  font: inherit;
   font-size: 11.5px;
   font-weight: 600;
+  line-height: 1.6;
   color: var(--accent);
   cursor: pointer;
-  list-style: none;
   outline: none;
+  user-select: none;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  transform-origin: left center;
+  transition: transform .18s ease, color .15s ease;
 }
 
-.ta-pe-group__summary::-webkit-details-marker{
-  display: none;
+.ta-pe-group__summary:hover,
+.ta-pe-group__summary:focus,
+.ta-pe-group__summary:active{
+  background: transparent;
+}
+
+.ta-pe-group[data-open="false"] > .ta-pe-group__summary{
+  transform: scale(.97);
+}
+
+.ta-pe-group__summary:active{
+  transform: scale(.96);
 }
 
 .ta-pe-group__summary::before{
@@ -6528,10 +6547,10 @@ body.ti-edit-drag-active{
   border-left: 4px solid currentColor;
   border-top: 3.5px solid transparent;
   border-bottom: 3.5px solid transparent;
-  transition: transform .15s ease;
+  transition: transform .18s ease;
 }
 
-.ta-pe-group[open] > .ta-pe-group__summary::before{
+.ta-pe-group[data-open="true"] > .ta-pe-group__summary::before{
   transform: rotate(90deg);
 }
 
@@ -6540,100 +6559,39 @@ body.ti-edit-drag-active{
   outline-offset: 2px;
 }
 
-.ta-pe-group__body{
+.ta-pe-group__collapse{
   display: grid;
-  gap: 4px;
-  margin-top: 4px;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows .2s ease, opacity .2s ease, visibility 0s linear .2s;
 }
 
-.ta-pe-field{
+.ta-pe-group[data-open="true"] > .ta-pe-group__collapse{
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows .2s ease, opacity .2s ease, visibility 0s linear 0s;
+}
+
+.ta-pe-group__body{
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ta-pe-group__fields{
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--card);
+  gap: 12px;
 }
 
-.ta-pe-field:focus-within{
-  border-color: var(--accent-line);
-  box-shadow: 0 0 0 1px var(--accent-line);
+/* MUI shrink 标签浮在输入框上边框上方，顶部留足空间确保第一行标题不被折叠容器裁掉 */
+.ta-pe-group__fields{
+  padding-top: 12px;
+  margin-top: 0;
 }
 
-.ta-pe-field__label{
-  font-size: 11.5px;
-  font-weight: 700;
-  line-height: 1.6;
-  color: var(--accent);
-}
-
-.ta-pe-field__control{
-  width: 100%;
-  box-sizing: border-box;
-  margin: 0;
-  padding: 1px 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--body-ink);
-  font: inherit;
-  font-size: 12.5px;
-  line-height: 1.65;
-  outline: none;
-  resize: none;
-}
-
-.ta-pe-field__control::placeholder{
-  color: var(--muted);
-}
-
-.ta-pe-select{
-  position: relative;
-  display: block;
-}
-
-.ta-pe-select::after{
-  content: "";
-  position: absolute;
-  top: 50%;
-  right: 2px;
-  width: 0;
-  height: 0;
-  margin-top: -2px;
-  border-left: 3.5px solid transparent;
-  border-right: 3.5px solid transparent;
-  border-top: 4px solid var(--muted);
-  pointer-events: none;
-}
-
-.ta-pe-field--select .ta-pe-field__control{
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 18px;
-  cursor: pointer;
-}
-
-.ta-pe-field--warn{
-  border-color: transparent;
-  background: var(--warn);
-  color: var(--warn-ink);
-}
-
-.ta-pe-field--warn:focus-within{
-  border-color: var(--warn-ink);
-  box-shadow: 0 0 0 1px var(--warn-ink);
-}
-
-.ta-pe-field--warn .ta-pe-field__label,
-.ta-pe-field--warn .ta-pe-field__control{
-  color: inherit;
-}
-
-.ta-pe-field--warn .ta-pe-select::after{
-  border-top-color: currentColor;
-}
+/* 地点编辑字段沿用 MUI TextField / Select（与交通详情栏 SegmentDetailPanel 一致） */
 
 /* 手机底部抽屉：顶部拖拽条 + 内容区滚动 + 底部操作固定 */
 .ta-sheet-handle{
@@ -6765,11 +6723,6 @@ body.ti-edit-drag-active{
   }
 
   .ta-place-drawer .MuiInputBase-input{
-    font-size: 16px;
-  }
-
-  .ta-place-drawer .ta-pe-field__control{
-    min-height: 44px;
     font-size: 16px;
   }
 

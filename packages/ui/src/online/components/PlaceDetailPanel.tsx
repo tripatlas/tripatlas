@@ -12,7 +12,7 @@
  * 与每日地点卡片一致：概览（名称 → 取舍 → 类型 → 建议时长）→ 实用信息（地址 → 开放说明）
  * → 看点与贴士（看点 → 怎么到 → 吃什么 → 着装 → 票务说明 → 注意事项）→ 口碑依据。
  * 样式沿用行程正文的「怎么坐 / 提醒」：accent 小标题 + 三角箭头的折叠分组，
- * 分组内是一张张字段卡片；注意事项用提醒卡片（warn）配色。
+ * 分组内是一张张字段卡片（accent 加粗标签与可编辑内容同一行）；注意事项用提醒卡片（warn）配色。
  * 字段按地点类型精简（规则同样在 `placePanelSections`）：核心字段始终展示，
  * 类型专属字段为空时省略，已有内容的字段始终保留可编辑。
  *
@@ -28,6 +28,8 @@
 
 import { useEffect, useState } from 'react';
 import Button from '@mui/material/Button';
+import MenuItem from '@mui/material/MenuItem';
+import TextField from '@mui/material/TextField';
 import { BackDrawer as Drawer } from './BackOverlays.js';
 import type { Place, PlaceRating } from '@tripatlas/core/types';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
@@ -47,6 +49,7 @@ import {
   type EditSelectField,
   type EditTextField,
   type PlacePanelField,
+  type PlacePanelSectionKey,
   type PlacePanelTarget,
   type PlacePanelTone,
 } from '../lib/placeEditFields.js';
@@ -73,19 +76,9 @@ export interface PlaceDetailPanelProps {
   onRemoveFromDay: () => void;
 }
 
-/** 字段卡片类名（warn = 注意事项的提醒样式）。 */
-function fieldClassName(kind: 'text' | 'select', tone?: PlacePanelTone): string {
-  return [
-    'ta-pe-field',
-    kind === 'select' ? 'ta-pe-field--select' : '',
-    tone === 'warn' ? 'ta-pe-field--warn' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-}
-
 /**
  * 草稿输入：本地 state 跟随外部真源，**失焦 / 回车**才提交一次。
+ * 与交通详情栏（SegmentDetailPanel）共用同一套 MUI TextField 表单控件与交互。
  *
  * @param props 描述器 + 提交回调
  */
@@ -100,33 +93,33 @@ function DraftField(props: {
   // 真源变化（提交成功 / 切了另一个地点）时同步草稿，避免显示过期值。
   useEffect(() => setDraft(field.value), [field.value, field.testId]);
 
-  // 行数随草稿增长（1–4 行），不再随长度切换 input / textarea，避免输入过程中丢焦点。
-  const rows = Math.min(4, Math.max(1, draft.split('\n').length + Math.floor(draft.length / 18)));
-
   return (
-    <label className={fieldClassName('text', tone)}>
-      <span className="ta-pe-field__label">{field.label}</span>
-      <textarea
-        className="ta-pe-field__control"
-        rows={rows}
-        value={draft}
-        placeholder={field.placeholder ?? ''}
-        data-testid={field.testId}
-        aria-label={field.label}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => onCommit(field.key, draft)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          onCommit(field.key, draft);
-        }}
-      />
-    </label>
+    <TextField
+      fullWidth
+      multiline={draft.length > 14 || (field.placeholder?.length ?? 0) > 14}
+      minRows={1}
+      maxRows={4}
+      size="small"
+      label={field.label}
+      InputLabelProps={{ shrink: true }}
+      value={draft}
+      placeholder={field.placeholder ?? ''}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => onCommit(field.key, draft)}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        onCommit(field.key, draft);
+      }}
+      inputProps={{ 'data-testid': field.testId, 'aria-label': field.label }}
+      className={tone === 'warn' ? 'ta-pe-field ta-pe-field--warn' : 'ta-pe-field'}
+    />
   );
 }
 
 /**
  * 下拉字段：选中即提交（选一次就是一次明确的提交点，不需要再等失焦）。
+ * 与交通详情栏的「交通方式」一致，使用 MUI TextField 的 select 变体。
  *
  * @param props 描述器 + 提交回调
  */
@@ -137,24 +130,30 @@ function SelectField(props: {
 }): JSX.Element {
   const { field, tone, onCommit } = props;
   return (
-    <label className={fieldClassName('select', tone)}>
-      <span className="ta-pe-field__label">{field.label}</span>
-      <span className="ta-pe-select">
-        <select
-          className="ta-pe-field__control"
-          value={field.value}
-          data-testid={field.testId}
-          aria-label={field.label}
-          onChange={(event) => onCommit(field.key, String(event.target.value))}
-        >
-          {field.options.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </span>
-    </label>
+    <TextField
+      select
+      fullWidth
+      size="small"
+      label={field.label}
+      InputLabelProps={{ shrink: true }}
+      value={field.value}
+      onChange={(event) => onCommit(field.key, String(event.target.value))}
+      SelectProps={{
+        displayEmpty: true,
+        renderValue: (selected) =>
+          field.options.find((option) => option.value === selected)?.label ??
+          field.options[0]?.label ??
+          '',
+        inputProps: { 'data-testid': field.testId },
+      }}
+      className={tone === 'warn' ? 'ta-pe-field ta-pe-field--warn' : 'ta-pe-field'}
+    >
+      {field.options.map((option) => (
+        <MenuItem key={option.value} value={option.value}>
+          {option.label}
+        </MenuItem>
+      ))}
+    </TextField>
   );
 }
 
@@ -164,11 +163,19 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
     props;
   const narrow = useIsNarrowViewport();
   const [coordOpen, setCoordOpen] = useState(false);
+  /** 已折叠的分组（缺省 = 展开）；切换地点时全部回到展开。 */
+  const [collapsedGroups, setCollapsedGroups] = useState<
+    Partial<Record<PlacePanelSectionKey, boolean>>
+  >({});
 
   // 切换地点或关闭面板时收起坐标弹层，避免把上一个地点的编辑带到新地点。
   useEffect(() => {
     setCoordOpen(false);
   }, [place?.key, open]);
+
+  useEffect(() => {
+    setCollapsedGroups({});
+  }, [place?.key]);
 
   /** 按字段描述器的提交去向分发到属性 / 贴士 / 口碑三类解析。 */
   const commitField = (target: PlacePanelTarget, key: string, text: string): void => {
@@ -257,23 +264,45 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
               </div>
 
               <div className="ta-place-panel__body">
-                {sections.map((section) =>
-                  section.key === 'overview' ? (
-                    <div
-                      className="ta-pe-group ta-pe-group--overview"
+                {sections.map((section) => {
+                  if (section.key === 'overview') {
+                    return (
+                      <div
+                        className="ta-pe-group ta-pe-group--overview"
+                        key={section.key}
+                        data-place-group={section.key}
+                      >
+                        <div className="ta-pe-group__title">{section.title}</div>
+                        <div className="ta-pe-group__fields">{section.fields.map(renderField)}</div>
+                      </div>
+                    );
+                  }
+                  const expanded = collapsedGroups[section.key] !== true;
+                  return (
+                    <section
+                      className="ta-pe-group"
                       key={section.key}
                       data-place-group={section.key}
+                      data-open={expanded ? 'true' : 'false'}
                     >
-                      <div className="ta-pe-group__title">{section.title}</div>
-                      <div className="ta-pe-group__body">{section.fields.map(renderField)}</div>
-                    </div>
-                  ) : (
-                    <details className="ta-pe-group" key={section.key} data-place-group={section.key} open>
-                      <summary className="ta-pe-group__summary">{section.title}</summary>
-                      <div className="ta-pe-group__body">{section.fields.map(renderField)}</div>
-                    </details>
-                  ),
-                )}
+                      <button
+                        type="button"
+                        className="ta-pe-group__summary"
+                        aria-expanded={expanded}
+                        onClick={() =>
+                          setCollapsedGroups((prev) => ({ ...prev, [section.key]: expanded }))
+                        }
+                      >
+                        {section.title}
+                      </button>
+                      <div className="ta-pe-group__collapse">
+                        <div className="ta-pe-group__body">
+                          <div className="ta-pe-group__fields">{section.fields.map(renderField)}</div>
+                        </div>
+                      </div>
+                    </section>
+                  );
+                })}
               </div>
             </>
           ) : null}

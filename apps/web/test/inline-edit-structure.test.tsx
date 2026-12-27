@@ -404,16 +404,36 @@ describe('结构级就地编辑', () => {
     expect(
       groups.map((group) => group.querySelector('.ta-pe-group__title, .ta-pe-group__summary')?.textContent),
     ).toEqual(['概览', '实用信息', '看点与贴士', '口碑依据']);
-    // 概览常显；其余三组与「地点详情 / 怎么坐 / 提醒」一样是可折叠的 details，默认展开。
+    // 概览常显；其余三组与「地点详情 / 怎么坐 / 提醒」一样是可折叠分组，默认展开。
     expect(groups[0]!.tagName).toBe('DIV');
     for (const group of groups.slice(1)) {
-      expect(group.tagName).toBe('DETAILS');
-      expect(group.hasAttribute('open')).toBe(true);
+      expect(group.tagName).toBe('SECTION');
+      expect(group.getAttribute('data-open')).toBe('true');
+      const summary = group.querySelector<HTMLButtonElement>('.ta-pe-group__summary');
+      expect(summary?.tagName).toBe('BUTTON');
+      expect(summary?.getAttribute('aria-expanded')).toBe('true');
     }
+    // 点分组标题折叠 / 展开：data-open 与 aria-expanded 同步切换（配合平滑折叠缩放动效）。
+    const tipsGroup = groups[2]!;
+    const tipsSummary = tipsGroup.querySelector<HTMLButtonElement>('.ta-pe-group__summary')!;
+    fireEvent.click(tipsSummary);
+    expect(tipsGroup.getAttribute('data-open')).toBe('false');
+    expect(tipsSummary.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(tipsSummary);
+    expect(tipsGroup.getAttribute('data-open')).toBe('true');
+    expect(tipsSummary.getAttribute('aria-expanded')).toBe('true');
+
+    // 字段控件与交通详情栏一致，使用公共 MUI TextField / Select（不是自绘原生控件）。
+    const nameInput = screen.getByTestId('place-attr-name');
+    expect(nameInput.classList.contains('MuiInputBase-input')).toBe(true);
+    expect(nameInput.closest('.MuiFormControl-root')).not.toBeNull();
+    expect(screen.getByTestId('place-rating-verdict').closest('.MuiInputBase-root')).not.toBeNull();
 
     const ids = Array.from(
       panel.querySelectorAll<HTMLElement>('.ta-place-panel__body [data-testid]'),
-    ).map((el) => el.getAttribute('data-testid'));
+    )
+      .map((el) => el.getAttribute('data-testid'))
+      .filter((id): id is string => id !== null && id.startsWith('place-'));
     expect(ids).toEqual([
       'place-attr-name',
       'place-rating-verdict',
