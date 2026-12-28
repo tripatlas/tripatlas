@@ -18,6 +18,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Snackbar from '@mui/material/Snackbar';
 import TextField from '@mui/material/TextField';
 import { useAsyncData } from './hooks/useAsyncData.js';
+import { useSyncPortRefresh } from './hooks/useRefreshOnFocus.js';
 import { useAppFeature } from './appCapabilities.js';
 import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanSummary } from './services.js';
 import type { Member } from '@tripatlas/core/types';
@@ -58,6 +59,7 @@ function coverOf(id: string): string {
 
 /** 撤销提示条的真实可见时限。 */
 const UNDO_HIDE_MS = 10_000;
+const LOADING_SKELETON_DELAY_MS = 180;
 
 /** 计划列表页。 */
 export function PlanListPage(): JSX.Element {
@@ -69,6 +71,8 @@ export function PlanListPage(): JSX.Element {
     () => services.plans.listPlans(sort),
     [sort, services],
   );
+  useSyncPortRefresh(reload);
+  const [showLoadingSkeleton, setShowLoadingSkeleton] = useState(false);
   const [undoId, setUndoId] = useState<string | null>(null);
   const [recycleOpen, setRecycleOpen] = useState(false);
   const [confirmPlan, setConfirmPlan] = useState<{ id: string; title: string } | null>(null);
@@ -88,6 +92,14 @@ export function PlanListPage(): JSX.Element {
       workspacePageAliveRef.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (!loading || data) {
+      setShowLoadingSkeleton(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setShowLoadingSkeleton(true), LOADING_SKELETON_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [data, loading]);
 
   /**
    * 从列表进入工作区统一入口：先等当前计划的预取（已在视口/悬停/触摸时发起）落定再切 URL，
@@ -227,8 +239,8 @@ export function PlanListPage(): JSX.Element {
         </div>
       ) : null}
 
-      {loading && !data ? (
-        <div className="ta-plangrid">
+      {loading && !data && showLoadingSkeleton ? (
+        <div className="ta-plangrid" data-testid="plan-list-loading">
           {[0, 1, 2].map((i) => (
             <div key={i} className="ta-card" style={{ height: 190 }}>
               <div className="ta-skeleton" style={{ height: 70, marginBottom: 14 }} />

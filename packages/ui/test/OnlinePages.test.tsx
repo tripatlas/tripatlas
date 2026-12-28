@@ -198,6 +198,34 @@ describe('在线共享页面通过注入服务完成用例', () => {
     await waitFor(() => expect(services.plans.restorePlan).toHaveBeenCalledWith('p1'));
   });
 
+  it('计划列表快速加载时不闪骨架，慢加载时延迟展示骨架', async () => {
+    let resolvePlans: ((plans: []) => void) | undefined;
+    const services = makeServices({
+      plans: {
+        listPlans: vi.fn(() => new Promise<[]>((resolve) => {
+          resolvePlans = resolve;
+        })),
+      },
+    });
+    render(
+      <OnlineServicesProvider services={services}>
+        <MemoryRouter initialEntries={['/plans']}>
+          <Routes>
+            <Route path="/plans" element={<PlanListPage />} />
+          </Routes>
+        </MemoryRouter>
+      </OnlineServicesProvider>,
+    );
+
+    expect(screen.queryByTestId('plan-list-loading')).toBeNull();
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 220)));
+    expect(screen.getByTestId('plan-list-loading')).toBeTruthy();
+
+    await act(async () => resolvePlans?.([]));
+    expect(await screen.findByText('还没有旅行计划')).toBeTruthy();
+    expect(screen.queryByTestId('plan-list-loading')).toBeNull();
+  });
+
   it('删除撤销提示条在 10 秒后自动收起且不自动恢复', async () => {
     vi.useFakeTimers();
     try {

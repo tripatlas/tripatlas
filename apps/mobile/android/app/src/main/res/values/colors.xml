@@ -4,4 +4,8 @@
     <color name="colorPrimary">#0f766e</color>
     <color name="colorPrimaryDark">#1f2933</color>
     <color name="colorAccent">#0f766e</color>
+    <color name="appBackground">#f1f5f9</color>
+    <color name="splashBackground">#f1f5f9</color>
+    <color name="splashIcon">#0f766e</color>
+    <color name="splashAccent">#f59e0b</color>
 </resources>

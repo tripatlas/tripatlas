@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------
  * - 作用域键固定为 `(sessionUserId ?? 'local-owner', planId)` 或身份级生成表单；
  * - 通过 `useSyncExternalStore` 订阅，不依赖 React Router context；
- * - 位于 `OnlineRouterProvider key={contentKey}` 之外，后台同步重挂后仍保留视图/筛选/表单，
+ * - 路由页面卸载后仍保留视图、筛选和表单，
  *   但用户身份变化时必须同步清空计划状态、一次性意图并重置路由条目栈；
  * - 同时维护纯内存路由条目栈与一次性返回意图，供返回决策与完成跳转 helper 共用。
  */

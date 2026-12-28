@@ -54,6 +54,15 @@ const SIGNED_IN: SyncConnectionView = {
   },
 };
 
+const SIGNED_OUT: SyncConnectionView = {
+  ...DISCONNECTED,
+  phase: 'connected_signed_out',
+  serverUrl: SERVER_URL,
+  protocolVersion: 1,
+  mergeRulesVersion: 1,
+  minClientVersion: '0.1.0',
+};
+
 const UNBOUND: SyncStatusView = {
   binding: 'unbound',
   libraryId: null,
@@ -421,6 +430,23 @@ describe('移动在线能力运行时', () => {
     }
   });
 
+  it('解绑后重启保留服务器地址但维持本地能力，不请求在线能力清单', async () => {
+    const h = harness({ connection: SIGNED_OUT, status: UNBOUND, savedUrl: SERVER_URL });
+    try {
+      await h.runtime.start();
+      const snapshot = h.runtime.getSnapshot();
+      expect(snapshot.remoteActive).toBe(false);
+      expect(snapshot.bound).toBe(false);
+      expect(snapshot.session.user).toBe(LOCAL_OWNER_USER);
+      expect(hasFeature(snapshot.capabilities, 'accounts')).toBe(false);
+      expect(h.sync.connect).not.toHaveBeenCalled();
+      expect(h.send).not.toHaveBeenCalled();
+      expect(h.metaValues.get(MOBILE_SERVER_URL_META_KEY)).toBe(SERVER_URL);
+    } finally {
+      h.runtime.dispose();
+    }
+  });
+
   it('账号会话过期时用设备凭证强制续期，并发续期共用一次兑换', async () => {
     const h = harness({ connection: SIGNED_IN, status: BOUND });
     try {
@@ -480,7 +506,11 @@ describe('移动在线能力运行时', () => {
   it('能力切换时规范账号/设置路由并生成稳定能力键', () => {
     const local = createCapabilityProfile('local');
     const cloud = createCapabilityProfile('cloud');
-    expect(normalizeCapabilityHash('#/account', local)).toBe('#/settings');
+    expect(normalizeCapabilityHash('#/account?from=bind', local)).toBe('#/settings?from=bind');
+    expect(normalizeCapabilityHash('#/plans/p1/conflicts?from=sync', local)).toBe('#/plans?from=sync');
+    expect(normalizeCapabilityHash('#/invite/token?source=push', local)).toBe('#/plans?source=push');
+    expect(normalizeCapabilityHash('#/s/token', local)).toBe('#/plans');
+    expect(normalizeCapabilityHash('#/login', local)).toBe('#/plans');
     expect(normalizeCapabilityHash('#/plans', local)).toBeNull();
     expect(normalizeCapabilityHash('#/settings?from=bind', cloud)).toBeNull();
     expect(normalizeCapabilityHash('#/account', cloud)).toBeNull();

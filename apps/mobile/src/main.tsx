@@ -1,13 +1,12 @@
 import { App as CapacitorApp } from '@capacitor/app';
 import { registerPlugin } from '@capacitor/core';
-import { StrictMode, useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from 'react';
+import { StrictMode, useMemo, useSyncExternalStore, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import {
   OnlineApp,
   createBackHandlerController,
   createOnlineRouter,
-  flushRegisteredEditors,
   getHostPort,
   setHostPort,
   setMapCredentialProvider,
@@ -25,6 +24,7 @@ import { bytesToBase64 } from './adapters/attachmentFileStore.js';
 
 const BinaryFileNative = registerPlugin<{
   saveBinaryFile(options: { name: string; mimeType: string; base64: string }): Promise<{ uri: string }>;
+  markLaunchReady(): Promise<void>;
 }>('TriAtlasPlatform');
 
 // 在线底图凭证走构建期 Vite 环境变量；未配置时共享地图自动降级为示意图。
@@ -43,58 +43,7 @@ function MobileOnlineRoot({
   services: OnlineServices;
 }): ReactElement {
   const snapshot = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot);
-  const [syncRevision, setSyncRevision] = useState(0);
   const profileKey = capabilityProfileKey(snapshot.capabilities);
-  useEffect(() => {
-    const sync = services.sync;
-    if (!sync) return undefined;
-    let disposed = false;
-    let running = false;
-    let queued = false;
-    const bumpWhenClean = (): void => {
-      if (disposed) return;
-      if (running) {
-        queued = true;
-        return;
-      }
-      running = true;
-      void (async () => {
-        let ok = false;
-        try {
-          // 同步完成触发内容重挂前，先 flush 草稿/行程等已登记的脏编辑器；失败则延后重挂。
-          ok = await flushRegisteredEditors();
-        } catch {
-          ok = false;
-        }
-        if (disposed) return;
-        running = false;
-        if (ok) {
-          setSyncRevision((value) => value + 1);
-          if (queued) {
-            queued = false;
-            bumpWhenClean();
-          }
-        } else {
-          queued = false;
-          setTimeout(() => {
-            if (!disposed) bumpWhenClean();
-          }, 1500);
-        }
-      })();
-    };
-    const unsubscribe = sync.subscribe((event) => {
-      if (
-        event.type === 'data-changed'
-        && (event.reason === 'pull' || event.reason === 'bootstrap' || event.reason === 'purge')
-      ) {
-        bumpWhenClean();
-      }
-    });
-    return () => {
-      disposed = true;
-      unsubscribe();
-    };
-  }, [services]);
   const router = useMemo(() => {
     const current = runtime.getSnapshot();
     const target = normalizeCapabilityHash(window.location.hash, current.capabilities);
@@ -103,7 +52,6 @@ function MobileOnlineRoot({
   }, [profileKey, runtime]);
   return (
     <OnlineApp
-      contentKey={syncRevision}
       auth={runtime.auth}
       services={services}
       capabilities={snapshot.capabilities}
@@ -340,6 +288,9 @@ async function boot(): Promise<void> {
     if (state.isActive) void services.appUpdate.autoCheckIfDue();
   });
 
+  // 先完成本地空间、保存的连接和能力快照，再绘制业务首帧，避免绑定冷启动先显示本地页再切到在线页。
+  await runtime.start();
+
   createRoot(container).render(
     <StrictMode>
       <MobileOnlineRoot runtime={runtime} services={ui} />
@@ -350,10 +301,10 @@ async function boot(): Promise<void> {
     .initialize()
     .then(() => services.appUpdate.autoCheckIfDue())
     .catch((error: unknown) => log(`appUpdate.autoCheck.failed=${error instanceof Error ? error.message : String(error)}`));
-  void runtime.start();
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       log(`boot.toDoubleRafMs=${Math.round(performance.now() - bootMark)}`);
+      void BinaryFileNative.markLaunchReady();
     });
   });
 }
@@ -364,4 +315,5 @@ boot().catch((error: unknown) => {
   if (container) {
     container.textContent = `启动失败：${error instanceof Error ? error.message : String(error)}`;
   }
+  void BinaryFileNative.markLaunchReady();
 });

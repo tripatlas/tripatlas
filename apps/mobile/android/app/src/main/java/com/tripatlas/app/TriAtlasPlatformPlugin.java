@@ -253,6 +253,14 @@ public class TriAtlasPlatformPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void markLaunchReady(PluginCall call) {
+        if (getActivity() instanceof MainActivity) {
+            ((MainActivity) getActivity()).markLaunchReady();
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
     public void shareText(PluginCall call) {
         String title = call.getString("title", "TriAtlas");
         String text = call.getString("text");

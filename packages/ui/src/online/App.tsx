@@ -34,8 +34,6 @@ export interface OnlineAppProps {
   capabilities?: CapabilityProfile;
   /** 可选自定义路由（测试或宿主扩展）。 */
   router?: Parameters<typeof OnlineRouterProvider>[0]['router'];
-  /** 数据版本变化时仅重建路由内容（保留根组件与全局提示，不丢失同步提示）。 */
-  contentKey?: string | number;
   /** 宿主已知的当前会话；变化时更新会话上下文，不重建整棵应用。 */
   session?: OnlineSession | null;
 }
@@ -46,7 +44,6 @@ export function OnlineApp({
   services,
   capabilities = CLOUD_CAPABILITIES,
   router,
-  contentKey,
   session,
 }: OnlineAppProps): JSX.Element {
   // 首帧绘制前注入共享 CSS 变量，所有宿主与视觉回归夹具共用同一份令牌真源。
@@ -60,10 +57,10 @@ export function OnlineApp({
       <CssBaseline />
       <CapabilityProvider capabilities={capabilities}>
         <OnlineAuthProvider auth={authPort}>
-            <SessionProvider {...(session !== undefined ? { initialSession: session } : {})}>
+          <SessionProvider {...(session !== undefined ? { initialSession: session } : {})}>
             <OnlineServicesProvider services={services}>
               <AiGenerationProvider>
-                <OnlineRouterProvider key={contentKey} {...(router ? { router } : {})} />
+                <OnlineRouterProvider {...(router ? { router } : {})} />
                 <SyncChangeNotice />
                 <AppHandoffPrompt />
                 <GlobalAppUpdateNotice />

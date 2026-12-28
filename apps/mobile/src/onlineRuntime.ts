@@ -119,9 +119,24 @@ function isAuthFailure(message: string): boolean {
 
 /** 当前能力档案下需要校正的 hash 路由；无需校正时返回 null。 */
 export function normalizeCapabilityHash(hash: string, profile: CapabilityProfile): string | null {
-  const path = hash.replace(/^#/, '').split('?')[0] || '/';
+  const normalized = hash.replace(/^#/, '');
+  const queryIndex = normalized.indexOf('?');
+  const path = (queryIndex >= 0 ? normalized.slice(0, queryIndex) : normalized) || '/';
+  const query = queryIndex >= 0 ? normalized.slice(queryIndex) : '';
   const accounts = hasFeature(profile, 'accounts');
-  if (!accounts && (path === '/account' || path.startsWith('/account/'))) return '#/settings';
+  if (accounts) return null;
+  if (path === '/account' || path.startsWith('/account/')) return `#/settings${query}`;
+  if (
+    path === '/login'
+    || path.startsWith('/join/')
+    || path.startsWith('/invite/')
+    || path.startsWith('/s/')
+    || path === '/admin'
+    || path.startsWith('/admin/')
+    || /^\/plans\/[^/]+\/conflicts(?:\/|$)/.test(path)
+  ) {
+    return `#/plans${query}`;
+  }
   return null;
 }
 
