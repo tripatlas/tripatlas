@@ -141,6 +141,7 @@ const ACTION_WIDTH: Record<'archives' | 'ai' | 'share', number> = {
 };
 
 const HEADER_RESERVED_WIDTH = 112 + 176 + 44 + 44 + 56;
+const WORKSPACE_ENTRY_SKELETON_DELAY_MS = 180;
 
 function formatShortDate(value: string | undefined): string {
   if (!value) return '';
@@ -683,6 +684,26 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const permissionsTransientError = Boolean(permissions.error) && !permissions.forbidden;
   const showLoading = !noAccess && !planNotFound && !transientPlanError && !permissionsTransientError && (!plan || !permissions.ready);
   const showNormal = readyMember && !noAccess && !planNotFound && !transientPlanError && !permissionsTransientError;
+  const [readyWorkspaceId, setReadyWorkspaceId] = useState<string | null>(null);
+  const [showEntrySkeleton, setShowEntrySkeleton] = useState(false);
+  const entersItinerary = tab === 'itinerary' && overlayKind === null && readyWorkspaceId !== planId;
+  const itineraryPending = !version && (shell.state.loading || shell.state.detailLoading);
+  const entryPending = entersItinerary && (showLoading || (showNormal && itineraryPending));
+  const showWorkspaceChrome = showNormal && !entryPending;
+
+  useEffect(() => {
+    if (showWorkspaceChrome) setReadyWorkspaceId(planId);
+  }, [planId, showWorkspaceChrome]);
+
+  useEffect(() => {
+    if (!entryPending) {
+      setShowEntrySkeleton(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setShowEntrySkeleton(true), WORKSPACE_ENTRY_SKELETON_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [entryPending, planId]);
+
   useBeforeUnloadGuard(() => {
     const guard = leaveGuardRef.current;
     return Boolean(guard && guard.hasUnsaved());
@@ -838,7 +859,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
   /* ── 高度与渲染 ───────────────────────────────────────── */
   const bottomRef = useRef<HTMLElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  usePlanBottomNavHeight(bottomRef, Boolean(isMobile && showNormal && overlayKind === null));
+  usePlanBottomNavHeight(bottomRef, isMobile && showWorkspaceChrome && overlayKind === null);
 
   // 覆盖层打开时：底层 chrome 与内容区设 inert（不可聚焦/点击/被读屏访问），并聚焦到覆盖层。
   useEffect(() => {
@@ -1094,7 +1115,9 @@ export function PlanWorkspaceLayout(): JSX.Element {
     );
   };
 
-  const headerTitle = plan?.title ?? (planLoading ? '加载计划中…' : planError ? '计划加载失败' : '计划');
+  const headerTitle = entryPending ? null : (
+    plan?.title ?? (planLoading ? '加载计划中…' : planError ? '计划加载失败' : '计划')
+  );
   const moreTrigger = showMoreButton ? (
     <button
       id="detail-more-trigger"
@@ -1257,11 +1280,16 @@ export function PlanWorkspaceLayout(): JSX.Element {
         </div>
       );
     }
-    if (showLoading) {
+    if (entryPending || showLoading) {
       return (
         <div className="ta-page ta-page--pad ta-plan-state" data-testid="plan-loading">
-          <div className="ta-skeleton" style={{ height: 28, width: '42%', marginBottom: 14 }} />
-          <div className="ta-skeleton" style={{ height: 160 }} />
+          {(!entryPending || showEntrySkeleton) && (
+            <>
+              {entryPending && <span className="ta-sr-only" role="status">正在加载行程…</span>}
+              <div className="ta-skeleton" style={{ height: 28, width: '42%', marginBottom: 14 }} />
+              <div className="ta-skeleton" style={{ height: 160 }} />
+            </>
+          )}
         </div>
       );
     }
@@ -1340,12 +1368,12 @@ export function PlanWorkspaceLayout(): JSX.Element {
           <div className="ta-plan-topbar__identity">
             <h1 className="ta-plan-topbar__title">{headerTitle}</h1>
             <div className="ta-plan-topbar__meta" data-testid="detail-meta">
-              {plan ? metaTextMobile : showLoading ? '\u00a0' : ''}
+              {entryPending ? '\u00a0' : plan ? metaTextMobile : showLoading ? '\u00a0' : ''}
             </div>
           </div>
           <div className="ta-plan-topbar__actions">
-            {conflictBadge}
-            {moreTrigger}
+            {entryPending ? null : conflictBadge}
+            {entryPending ? null : moreTrigger}
           </div>
         </header>
       ) : (
@@ -1365,16 +1393,16 @@ export function PlanWorkspaceLayout(): JSX.Element {
             <div className="ta-plan-header__identity">
               <h1 className="ta-plan-header__title">{headerTitle}</h1>
               <div className="ta-plan-header__meta" data-testid="detail-meta">
-                {plan ? metaTextDesktop : showLoading ? '\u00a0' : ''}
+                {entryPending ? '\u00a0' : plan ? metaTextDesktop : showLoading ? '\u00a0' : ''}
               </div>
             </div>
             <div className="ta-plan-header__actions" data-testid="plan-header-actions">
-              {conflictBadge}
-              {showNormal ? inlineIds.map((id) => renderDesktopInlineAction(id)) : null}
-              {moreTrigger}
+              {entryPending ? null : conflictBadge}
+              {showWorkspaceChrome ? inlineIds.map((id) => renderDesktopInlineAction(id)) : null}
+              {entryPending ? null : moreTrigger}
             </div>
           </div>
-          {showNormal ? (
+          {showWorkspaceChrome ? (
             <nav className="ta-plan-nav" aria-label="计划分区" data-testid="detail-tabs">
               {tabItems.map((item) => {
                 const active = item.tab === tab;
@@ -1414,7 +1442,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
         {renderStateBody()}
       </main>
 
-      {isMobile && showNormal ? (
+      {isMobile && showWorkspaceChrome ? (
         <nav ref={bottomRef} className="ta-plan-bottombar" aria-label="计划分区" data-testid="detail-tabs">
           {tabItems.map((item) => {
             const active = item.tab === tab;

@@ -100,6 +100,14 @@ const PAGES = [
     ],
   },
   {
+    name: 'itinerary-loading',
+    path: '/plans/p1/itinerary',
+    fixture: 'plans-opening',
+    ready: '[data-testid="plan-loading"] .ta-skeleton',
+    targets: KEY_TARGETS,
+    checks: [{ type: 'visible-within-viewport', selector: '[data-testid="plan-loading"]' }],
+  },
+  {
     name: 'expenses',
     path: '/plans/p1/expenses',
     ready: '[data-testid="plan-workspace-header"]',

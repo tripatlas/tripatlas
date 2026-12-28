@@ -132,8 +132,8 @@ export function useTripShell(
   const [dayFilter, setDayFilterState] = useState<number | null>(null);
   const [collapsed, setCollapsedState] = useState(false);
   const [focusKeys, setFocusKeys] = useState<string[]>([]);
-  // 首帧未知时按「加载中」处理：绝不先渲染「还没有行程」空态再跳成骨架/内容。
-  const [loading, setLoading] = useState(Boolean(planId) && initialBundle === null);
+  // 预取没有生效行程时还需确认版本与冲突状态，不能先展示空态。
+  const [loading, setLoading] = useState(Boolean(planId) && initialActiveDetail === null);
   const initialHasVersion = initialVersionId !== null && version !== null;
   const [detailLoading, setDetailLoading] = useState(
     Boolean(planId) && initialVersionId !== null && !initialHasVersion,
@@ -210,9 +210,8 @@ export function useTripShell(
             ? prev
             : bundle.active,
       );
-      if (activeChanged || activeDetailRef.current === null) {
-        setActiveDetail(bundle.activeDetail);
-      }
+      const nextActiveDetail = activeChanged ? bundle.activeDetail : activeDetailRef.current ?? bundle.activeDetail;
+      setActiveDetail(nextActiveDetail);
       activeIdRef.current = nextActiveId;
       // 目标 id：
       // - 用户原本在跟随生效行（当前查看的就是旧生效行，或尚未选择）→ 跟到新生效行
@@ -225,6 +224,11 @@ export function useTripShell(
       const followingActive = current === null || current === previousActiveId;
       const fallback = bundle.active?.id ?? bundle.versions[0]?.id ?? null;
       const target = followingActive || !inVersionList ? fallback : current;
+      if (target === nextActiveId) {
+        // 内联的生效正文随摘要一起提交，避免加载结束后等详情 effect 才填入正文。
+        setVersion(nextActiveDetail);
+        setDetailLoading(false);
+      }
       setVersionId(target);
     } catch (cause) {
       if (seq !== bundleSeqRef.current) return;
@@ -276,6 +280,7 @@ export function useTripShell(
   /** 解析当前查看版本的详情：生效版本走内联，历史版本走。 */
   const activeId = activeVersion?.id ?? null;
   useEffect(() => {
+    const seq = ++detailSeqRef.current;
     if (!planId || !versionId) {
       setVersion(null);
       setDetailLoading(false);
@@ -287,7 +292,6 @@ export function useTripShell(
       setDetailLoading(false);
       return undefined;
     }
-    const seq = ++detailSeqRef.current;
     setDetailLoading(true);
     void services.itinerary.getVersionDetail(planId, versionId)
       .then((detail) => {
@@ -390,7 +394,7 @@ export function useTripShell(
       collapsed,
       focusKeys,
       loading,
-      detailLoading,
+      detailLoading: detailLoading || (versionId !== null && version === null && error === null),
       error,
     },
     hostRef,

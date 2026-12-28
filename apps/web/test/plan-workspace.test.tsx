@@ -801,7 +801,7 @@ describe('进入计划前的预取', () => {
     });
   });
 
-  it('bundle 尚未返回时首帧只显示行程骨架，不误入「还没有行程」空态', async () => {
+  it('直接打开已有行程：慢加载只显示一组骨架，返回正文时从不显示空态', async () => {
     let resolveBundle!: (bundle: unknown) => void;
     const version = makeVersion();
     const services = makeServices({
@@ -815,15 +815,65 @@ describe('进入计划前的预取', () => {
       } as unknown as OnlineServices['itinerary'],
     });
     renderWorkspace(services);
-    await waitFor(() => expect(screen.getByTestId('detail-tabs')).toBeTruthy());
+    const loading = await screen.findByTestId('plan-loading');
+    expect(loading.querySelector('.ta-skeleton')).toBeNull();
+    await screen.findByText('正在加载行程…');
+    expect(screen.getByTestId('plan-loading')).toBe(loading);
+    expect(screen.queryByTestId('detail-tabs')).toBeNull();
     expect(screen.queryByText(/这个计划还没有行程/)).toBeNull();
-    expect(screen.queryByTestId('empty-generate-button')).toBeNull();
-    expect(document.querySelectorAll('[data-tab-panel="itinerary"] .ta-skeleton').length).toBeGreaterThan(0);
 
+    const addedText: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) addedText.push(node.textContent ?? '');
+      }
+    });
+    observer.observe(screen.getByTestId('plan-workspace'), { childList: true, subtree: true });
     resolveBundle({ versions: [version], active: version, activeDetail: version });
-    await waitFor(() =>
-      expect(document.querySelector('[data-testid="trip-render-host"] #app')).toBeTruthy(),
-    );
+    try {
+      await waitFor(() =>
+        expect(document.querySelector('[data-testid="trip-render-host"] #app')).toBeTruthy(),
+      );
+      expect(addedText.join('\n')).not.toContain('这个计划还没有行程');
+      expect(screen.queryByTestId('plan-loading')).toBeNull();
+      expect(screen.getByTestId('detail-tabs')).toBeTruthy();
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it.each([false, true])('无行程时先确认冲突再展示空态（已预取：%s）', async (prefetched) => {
+    let resolveConflicts!: (conflicts: []) => void;
+    const listSyncConflicts = vi.fn(() => new Promise<[]>((resolve) => {
+      resolveConflicts = resolve;
+    }));
+    const services = makeServices();
+    services.plans.listSyncConflicts = listSyncConflicts;
+    services.itinerary.getItineraryBundle = async () => ({ versions: [], active: null, activeDetail: null });
+    if (prefetched) await ensurePlanWorkspaceData('plan_edit', services);
+
+    const emptyFrames: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          const text = node.textContent ?? '';
+          if (text.includes('这个计划还没有行程')) emptyFrames.push(text);
+        }
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      renderWorkspace(services);
+      await waitFor(() => expect(listSyncConflicts).toHaveBeenCalled());
+      expect(screen.queryByTestId('empty-generate-button')).toBeNull();
+      expect(emptyFrames).toEqual([]);
+
+      resolveConflicts([]);
+      expect(await screen.findByTestId('empty-generate-button')).toBeTruthy();
+      expect(screen.queryByTestId('plan-loading')).toBeNull();
+    } finally {
+      observer.disconnect();
+    }
   });
 
   it('窄屏打开行程：页内地图列首帧直接隐藏，不先挂空白地图卡再塌缩', async () => {
