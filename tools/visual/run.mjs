@@ -310,6 +310,16 @@ const PAGES = [
     targets: STANDARD_TARGETS,
   },
   {
+    name: 'plans-opening',
+    path: '/plans',
+    fixture: 'plans-opening',
+    ready: '[data-testid="open-itinerary"]',
+    pauseClock: true,
+    steps: [{ click: '[data-testid="open-itinerary"]', advanceClockMs: 500 }],
+    readyAfter: '[data-testid="plan-card-p1"]',
+    targets: KEY_TARGETS,
+  },
+  {
     name: 'plans-delete-confirm',
     path: '/plans',
     ready: '[data-testid="plan-card-p1"]',
@@ -1218,6 +1228,12 @@ async function run() {
             resolveForTarget(pageDef.readyByTarget, target.name) ?? pageDef.ready;
           if (!readySelector) throw new Error('场景缺少当前目标可用的 ready 选择器');
           await page.waitForSelector(readySelector, { timeout: 15000 });
+          if (pageDef.pauseClock) {
+            // 固定短暂交互状态，避免截图与业务等待上限竞争。
+            const time = new Date(FIXED_TIME).valueOf();
+            await page.clock.install({ time: time - 60_000 });
+            await page.clock.pauseAt(time);
+          }
           for (const step of pageDef.steps ?? []) {
             if (step.targets && !step.targets.includes(target.name)) continue;
             if (step.waitFor) {
@@ -1230,6 +1246,7 @@ async function run() {
             }
             if (step.fill) await page.fill(step.fill.selector, step.fill.value);
             if (step.click) await page.click(step.click);
+            if (step.advanceClockMs) await page.clock.runFor(step.advanceClockMs);
           }
           const readyAfter =
             resolveForTarget(pageDef.readyAfterByTarget, target.name) ?? pageDef.readyAfter;

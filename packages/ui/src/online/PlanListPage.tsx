@@ -8,7 +8,6 @@
  */
 
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import CircularProgress from '@mui/material/CircularProgress';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -83,13 +82,10 @@ export function PlanListPage(): JSX.Element {
     plan: OnlinePlanDetail;
     members: Member[];
   } | null>(null);
-  const workspacePageAliveRef = useRef(true);
-  const workspaceOpenTicketRef = useRef(0);
-  const [opening, setOpening] = useState<{ planId: string; to: string } | null>(null);
+  const openingWorkspaceRef = useRef<{ to: string } | null>(null);
   useEffect(() => {
-    workspacePageAliveRef.current = true;
     return () => {
-      workspacePageAliveRef.current = false;
+      openingWorkspaceRef.current = null;
     };
   }, []);
   useEffect(() => {
@@ -104,15 +100,17 @@ export function PlanListPage(): JSX.Element {
   /**
    * 从列表进入工作区统一入口：先等当前计划的预取（已在视口/悬停/触摸时发起）落定再切 URL，
    * 避免点得快或移动端点按瞬间进入时先闪一帧「加载计划中…」整页骨架。
-   * 修饰键/新标签页仍由链接原生行为处理；等待期间再次点其他卡片以最后一次为准。
+   * 修饰键/新标签页仍由链接原生行为处理；等待期间改点其他入口以最后一次为准。
    */
   const openWorkspace = (to: string, planId: string): void => {
-    const ticket = ++workspaceOpenTicketRef.current;
-    setOpening({ planId, to });
+    if (openingWorkspaceRef.current?.to === to) return;
+    const request = { to };
+    openingWorkspaceRef.current = request;
     void ensurePlanWorkspaceData(planId, services)
       .catch(() => undefined)
       .then(() => {
-        if (!workspacePageAliveRef.current || workspaceOpenTicketRef.current !== ticket) return;
+        if (openingWorkspaceRef.current !== request) return;
+        openingWorkspaceRef.current = null;
         navigate(to);
       });
   };
@@ -272,7 +270,6 @@ export function PlanListPage(): JSX.Element {
             onEditProfile={() => openProfile(plan.id)}
             onDelete={() => setConfirmPlan({ id: plan.id, title: plan.title })}
             onOpenWorkspace={(to) => openWorkspace(to, plan.id)}
-            openingTo={opening?.planId === plan.id ? opening.to : null}
           />
         ))}
       </div>
@@ -351,14 +348,12 @@ function PlanCard({
   onEditProfile,
   onDelete,
   onOpenWorkspace,
-  openingTo,
 }: {
   plan: OnlinePlanSummary;
   onPrefetch: () => void;
   onEditProfile: () => void;
   onDelete: () => void;
   onOpenWorkspace: (to: string) => void;
-  openingTo: string | null;
 }): JSX.Element {
   const cardRef = useRef<HTMLElement | null>(null);
   const prefetchRef = useRef(onPrefetch);
@@ -387,14 +382,7 @@ function PlanCard({
   const itineraryTo = `/plans/${plan.id}/itinerary`;
   const expensesTo = `/plans/${plan.id}/expenses`;
   const teamTo = `/plans/${plan.id}/team`;
-  const openingItinerary = openingTo === itineraryTo;
-  const openingExpenses = openingTo === expensesTo;
-  const openingTeam = openingTo === teamTo;
   const handleWorkspaceLink = (event: ReactMouseEvent<HTMLAnchorElement>, to: string): void => {
-    if (openingTo === to) {
-      event.preventDefault();
-      return;
-    }
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     onOpenWorkspace(to);
@@ -455,12 +443,9 @@ function PlanCard({
             component={Link}
             to={itineraryTo}
             onClick={(event) => handleWorkspaceLink(event, itineraryTo)}
-            disabled={openingItinerary}
-            aria-busy={openingItinerary || undefined}
-            startIcon={openingItinerary ? <CircularProgress size={14} color="inherit" aria-hidden="true" /> : undefined}
             data-testid="open-itinerary"
           >
-            {openingItinerary ? '正在打开…' : '打开行程'}
+            打开行程
           </Button>
           <Button
             size="small"
@@ -468,11 +453,8 @@ function PlanCard({
             component={Link}
             to={expensesTo}
             onClick={(event) => handleWorkspaceLink(event, expensesTo)}
-            disabled={openingExpenses}
-            aria-busy={openingExpenses || undefined}
-            startIcon={openingExpenses ? <CircularProgress size={14} color="inherit" aria-hidden="true" /> : undefined}
           >
-            {openingExpenses ? '正在打开…' : '记账'}
+            记账
           </Button>
           <Button
             size="small"
@@ -480,11 +462,8 @@ function PlanCard({
             component={Link}
             to={teamTo}
             onClick={(event) => handleWorkspaceLink(event, teamTo)}
-            disabled={openingTeam}
-            aria-busy={openingTeam || undefined}
-            startIcon={openingTeam ? <CircularProgress size={14} color="inherit" aria-hidden="true" /> : undefined}
           >
-            {openingTeam ? '正在打开…' : hasShare ? '分享' : '团队'}
+            {hasShare ? '分享' : '团队'}
           </Button>
           <span className="ta-grow" />
           <IconButton

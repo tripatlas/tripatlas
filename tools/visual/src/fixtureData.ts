@@ -62,10 +62,10 @@ export const FIXTURE_PLAN: OnlinePlanSummary = {
   budget_estimate_yuan: 4380,
 };
 
-export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'profile-participant';
+export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant';
 
 export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
-  if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading') return value;
+  if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading' || value === 'plans-opening') return value;
   if (value === 'profile-participant') return value;
   return 'default';
 }
@@ -425,7 +425,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
     };
     const itinerary: OnlineServices['itinerary'] = {
       listVersions: async () => [versionSummary],
-      getItineraryBundle: async () => bundle,
+      getItineraryBundle: async () => mode === 'plans-opening' ? new Promise<never>(() => undefined) : bundle,
       getVersionDetail: async () => versionDetail,
       getActiveItinerary: async () => versionDetail,
       saveItineraryVersion: unsupported,

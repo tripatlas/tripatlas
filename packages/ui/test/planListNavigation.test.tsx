@@ -95,10 +95,15 @@ function deferredByPlan() {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
-describe('PlanListPage 预取与进入反馈', () => {
-  it('点击进入后立即显示加载反馈并阻止重复触发，预取完成后导航', async () => {
+describe('PlanListPage 预取与导航', () => {
+  it.each([
+    ['打开行程', 'itinerary'],
+    ['记账', 'expenses'],
+    ['分享', 'team'],
+  ])('点击「%s」后保持入口原样，不弹出等待提示', async (label, section) => {
     const services = makeServices();
     const requests = deferredByPlan();
     services.plans.listPlans = vi.fn(async () => [planSummary('plan-a', '成都四日')]);
@@ -107,25 +112,51 @@ describe('PlanListPage 预取与进入反馈', () => {
     services.members.listMembers = vi.fn((planId: string) => requests.members(planId));
 
     renderList(services);
-    const openButton = await screen.findByTestId('open-itinerary');
-    fireEvent.click(openButton);
+    const card = await screen.findByTestId('plan-card-plan-a');
+    const openLink = within(card).getByRole('link', { name: label });
+    vi.useFakeTimers();
+    fireEvent.click(openLink);
 
-    expect(openButton.textContent).toContain('正在打开…');
-    expect(openButton.getAttribute('aria-busy')).toBe('true');
+    act(() => vi.advanceTimersByTime(500));
+    expect(within(card).getByRole('link', { name: label })).toBe(openLink);
+    expect(openLink.getAttribute('aria-disabled')).toBeNull();
+    expect(screen.queryByText(/正在打开/)).toBeNull();
     expect(screen.queryByTestId('location')).toBeNull();
-
-    fireEvent.click(openButton);
-    expect(services.itinerary.getItineraryBundle).toHaveBeenCalledTimes(1);
     expect(services.plans.getPlanRecord).toHaveBeenCalledTimes(1);
     expect(services.members.listMembers).toHaveBeenCalledTimes(1);
+    if (section === 'itinerary') expect(services.itinerary.getItineraryBundle).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       requests.resolve('plan-a');
       await Promise.resolve();
     });
-    await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toBe('/plans/plan-a/itinerary');
-    });
+    expect(screen.getByTestId('location').textContent).toBe(`/plans/plan-a/${section}`);
+  });
+
+  it('等待期间仍允许 Ctrl / Cmd 点击走原生链接行为', async () => {
+    const services = makeServices();
+    const requests = deferredByPlan();
+    services.plans.listPlans = vi.fn(async () => [planSummary('plan-a', '成都四日')]);
+    services.itinerary.getItineraryBundle = vi.fn(requests.bundle);
+    services.plans.getPlanRecord = vi.fn(requests.record);
+    services.members.listMembers = vi.fn(requests.members);
+
+    renderList(services);
+    const openLink = await screen.findByRole('link', { name: '打开行程' });
+    fireEvent.click(openLink);
+    expect(screen.queryByTestId('location')).toBeNull();
+
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+      const wasPrevented = vi.fn();
+      document.addEventListener('click', (event) => {
+        wasPrevented(event.defaultPrevented);
+        event.preventDefault(); // jsdom 不执行浏览器的新标签页导航。
+      }, { once: true });
+      fireEvent.click(openLink, modifier);
+      expect(wasPrevented).toHaveBeenCalledWith(false);
+    }
+    await act(async () => requests.resolve('plan-a'));
+    expect(screen.getByTestId('location').textContent).toBe('/plans/plan-a/itinerary');
   });
 
   it('快速依次点击两个计划时只导航到最后点击的计划', async () => {
@@ -145,18 +176,12 @@ describe('PlanListPage 预取与进入反馈', () => {
 
     fireEvent.click(buttons[0]!);
     fireEvent.click(buttons[1]!);
-    expect(buttons[0]!.textContent).not.toContain('正在打开…');
-    expect(buttons[0]!.getAttribute('aria-busy')).toBeNull();
-    expect(buttons[1]!.textContent).toContain('正在打开…');
-    expect(buttons[1]!.getAttribute('aria-busy')).toBe('true');
 
     await act(async () => {
       requests.resolve('plan-b');
       await Promise.resolve();
     });
-    await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toBe('/plans/plan-b/itinerary');
-    });
+    expect(screen.getByTestId('location').textContent).toBe('/plans/plan-b/itinerary');
 
     await act(async () => {
       requests.resolve('plan-a');
@@ -165,7 +190,7 @@ describe('PlanListPage 预取与进入反馈', () => {
     expect(screen.getByTestId('location').textContent).toBe('/plans/plan-b/itinerary');
   });
 
-  it('预取超过等待上限时仍进入工作区', async () => {
+  it('重复点击同一个入口不重置预取等待上限', async () => {
     const services = makeServices();
     const requests = deferredByPlan();
     services.plans.listPlans = vi.fn(async () => [planSummary('plan-a', '成都四日')]);
@@ -175,16 +200,16 @@ describe('PlanListPage 预取与进入反馈', () => {
 
     renderList(services);
     const openButton = await screen.findByTestId('open-itinerary');
+    vi.useFakeTimers();
     fireEvent.click(openButton);
-    expect(openButton.textContent).toContain('正在打开…');
+    act(() => vi.advanceTimersByTime(500));
+    fireEvent.click(openButton);
+    expect(services.itinerary.getItineraryBundle).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(399));
     expect(screen.queryByTestId('location')).toBeNull();
 
-    await waitFor(
-      () => {
-        expect(screen.getByTestId('location').textContent).toBe('/plans/plan-a/itinerary');
-      },
-      { timeout: 2500 },
-    );
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByTestId('location').textContent).toBe('/plans/plan-a/itinerary');
   });
 
   it('预取请求失败时仍正常进入工作区', async () => {
