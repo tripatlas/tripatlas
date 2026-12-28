@@ -25,17 +25,65 @@
         min-height: 100%;
       }
       .ta-boot {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        height: 100vh;
-        font: 14px/1.6 -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
-        color: #64748b;
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 12px;
+        visibility: hidden;
+        background: var(--surface-2, #f8fafc);
+        color: var(--ink, #1f2933);
+        font: 14px/1.5 system-ui, 'Microsoft YaHei', sans-serif;
+        animation: ta-boot-reveal 1ms step-start 400ms forwards;
+      }
+      @keyframes ta-boot-reveal {
+        to { visibility: visible; }
+      }
+      .ta-boot__brand {
+        font-size: 24px;
+        font-weight: 650;
+      }
+      .ta-boot__message {
+        color: var(--sub, #64748b);
+      }
+      .ta-boot__track {
+        width: 96px;
+        height: 4px;
+        margin-top: 4px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: var(--soft, #e8f3f1);
+      }
+      .ta-boot__track::after {
+        content: '';
+        display: block;
+        width: 40%;
+        height: 100%;
+        margin-inline: auto;
+        border-radius: inherit;
+        background: var(--accent, #0f766e);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .ta-boot__track::after {
+          animation: ta-boot-progress 1.25s ease-in-out 400ms infinite alternate;
+        }
+      }
+      @keyframes ta-boot-progress {
+        from { transform: translateX(-75%); }
+        to { transform: translateX(75%); }
       }
     </style>
   </head>
   <body>
-    <div id="root"><div class="ta-boot">正在加载 TripAtlas…</div></div>
+    <div id="root">
+      <span class="ta-boot" role="status">
+        <img src="/favicon.svg" width="56" height="56" alt="" />
+        <strong class="ta-boot__brand">TripAtlas</strong>
+        <span class="ta-boot__message">正在启动…</span>
+        <span class="ta-boot__track" aria-hidden="true"></span>
+      </span>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

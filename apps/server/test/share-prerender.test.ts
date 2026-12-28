@@ -9,7 +9,7 @@
  * 5. `show_map = 0`：HTML 里没有地图容器；
  * 6. 只读门禁：文本不含编辑 / 采纳 / 和 AI 改，也不含 `data-eid`。
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -322,12 +322,12 @@ describe('分享页预渲染与 SPA 外壳（不出现两份内容）', () => {
   let planId = '';
 
   beforeAll(async () => {
-    // 造一份「真实形状」的前端产物：`#root` 是空的，页面脚本由 index.html 引入。
+    // 使用真实入口外壳，只把脚本地址换成构建后资源的形状。
     distDir = mkdtempSync(join(tmpdir(), 'tripatlas-share-dist-'));
+    const webShell = readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
     writeFileSync(
       join(distDir, 'index.html'),
-      '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Tripatlas</title></head>' +
-        '<body><div id="root"></div><script type="module" src="/assets/app.js"></script></body></html>',
+      webShell.replace('/src/main.tsx', '/assets/app.js'),
       'utf8',
     );
     mkdirSync(join(distDir, 'assets'), { recursive: true });
@@ -381,7 +381,8 @@ describe('分享页预渲染与 SPA 外壳（不出现两份内容）', () => {
     expect(html).toContain('<script type="module" src="/assets/app.js">');
     // ③ `<title>` 已被真实标题替换（微信 / 搜索读到的是行程名，不是站点名）
     expect(html).toMatch(/<title>[^<]*滇西七日[^<]*<\/title>/);
-    expect(html).not.toContain('<title>Tripatlas</title>');
+    expect(html).not.toContain('<title>TripAtlas · 旅行计划 + 记账</title>');
+    expect(html).not.toContain('class="ta-boot"');
     // ④ 只有一份正文骨架：一个根节点、一份渲染器骨架
     // （`DAY1_TITLE` 会出现两次是正常的：一次是可见正文，一次是数据区 JSON 载荷）
     expect(html.split('<div id="root">').length - 1).toBe(1);

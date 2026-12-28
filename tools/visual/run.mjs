@@ -70,6 +70,12 @@ const mobileHeaderCheck = ({ header, back, title, top = 0 }) => ({
 
 const PAGES = [
   {
+    name: 'web-startup',
+    ready: '.ta-boot__track',
+    targets: KEY_TARGETS,
+    checks: [{ type: 'visible-within-viewport', selector: '.ta-boot__track' }],
+  },
+  {
     name: 'plans',
     path: '/plans',
     ready: '[data-testid="plan-card-p1"]',
@@ -507,6 +513,33 @@ function startStaticServer() {
       resolveListen({ server, url: `http://127.0.0.1:${address.port}` });
     });
   });
+}
+
+async function openWebStartup(page, url) {
+  // 用真实 Web 外壳，留住入口脚本接管前的短暂状态。
+  await page.route(`${url}/web-startup`, (route) => route.fulfill({
+    path: join(REPO_ROOT, 'apps/web/index.html'),
+    contentType: 'text/html; charset=utf-8',
+  }));
+  await page.route(`${url}/favicon.svg`, (route) => route.fulfill({
+    path: join(REPO_ROOT, 'apps/web/public/favicon.svg'),
+  }));
+  await page.route(`${url}/src/main.tsx`, (route) => route.fulfill({
+    body: '',
+    contentType: 'text/javascript',
+  }));
+  await page.goto(`${url}/web-startup`);
+  const visibility = await page.locator('.ta-boot').evaluate((element) => {
+    const [reveal] = element.getAnimations();
+    reveal.pause();
+    reveal.currentTime = 399;
+    const before = getComputedStyle(element).visibility;
+    reveal.currentTime = 401;
+    return [before, getComputedStyle(element).visibility];
+  });
+  if (visibility[0] !== 'hidden' || visibility[1] !== 'visible') {
+    throw new Error(`Web 启动提示应在 400ms 后显示，实际状态：${visibility.join(' → ')}`);
+  }
 }
 
 function readPng(file) {
@@ -1219,11 +1252,15 @@ async function run() {
         const pageErrors = [];
         page.on('pageerror', (error) => pageErrors.push(error.message));
         try {
-          const search = new URLSearchParams({ path: pageDef.path });
-          if (pageDef.fixture) search.set('fixture', pageDef.fixture);
-          await page.goto(`${url}/?${search.toString()}`, {
-            waitUntil: 'networkidle',
-          });
+          if (pageDef.name === 'web-startup') {
+            await openWebStartup(page, url);
+          } else {
+            const search = new URLSearchParams({ path: pageDef.path });
+            if (pageDef.fixture) search.set('fixture', pageDef.fixture);
+            await page.goto(`${url}/?${search.toString()}`, {
+              waitUntil: 'networkidle',
+            });
+          }
           const readySelector =
             resolveForTarget(pageDef.readyByTarget, target.name) ?? pageDef.ready;
           if (!readySelector) throw new Error('场景缺少当前目标可用的 ready 选择器');
