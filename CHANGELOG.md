@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.4](https://github.com/tripatlas/tripatlas/compare/v1.2.3...v1.2.4) (2026-12-28)
+
+
+### 问题修复
+
+* 减少移动端启动与计划加载闪动 ([57c35c8](https://github.com/tripatlas/tripatlas/commit/57c35c8bd319a0c44c49f37c10ac2b967bb44565))
+
 ## [1.2.3](https://github.com/tripatlas/tripatlas/compare/v1.2.2...v1.2.3) (2026-12-27)
 
 
