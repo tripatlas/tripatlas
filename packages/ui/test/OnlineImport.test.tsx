@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Trip } from '@tripatlas/core';
 import {
@@ -11,9 +11,14 @@ import {
   type AuthPort,
   type OnlineServices,
 } from '../src/online/index.js';
+import { getHostPort, setHostPort } from '../src/online/host.js';
 import { createStubServices } from './support/serviceStubs.js';
 
-afterEach(cleanup);
+const originalHost = getHostPort();
+afterEach(() => {
+  cleanup();
+  setHostPort(originalHost);
+});
 
 /** 合法行程：昆明 → 大理 3 天 2 晚（与计划日期一致）。 */
 const TRIP: Trip = {
@@ -105,6 +110,7 @@ function makeServices(): OnlineServices {
     drafts: {
       ...base.drafts,
       createDraft: vi.fn(async () => draft('draft-1')),
+      getDraft: vi.fn(async (id: string) => draft(id) as never),
       adoptDraft: vi.fn(async () => ({}) as never),
     },
   };
@@ -127,12 +133,13 @@ function draft(id: string) {
   };
 }
 
-function renderImport(services: OnlineServices): void {
+function renderImport(services: OnlineServices, withPlanSwitch = false): void {
   render(
     <OnlineAuthProvider auth={auth}>
       <SessionProvider>
         <OnlineServicesProvider services={services}>
           <MemoryRouter initialEntries={['/plans/plan-1/import']}>
+            {withPlanSwitch ? <Link to="/plans/plan-2/import">切到计划二</Link> : null}
             <Routes>
               <Route path="/plans/:planId/import" element={<ImportPage />} />
               <Route path="/plans/:planId/itinerary" element={<div>行程页落点</div>} />
@@ -282,5 +289,132 @@ describe('共享在线页面 · 行程 JSON 导入', () => {
     expect(secondPayload.client_mutation_id).toEqual(expect.stringMatching(/\S/));
     expect(secondPayload.client_mutation_id).not.toBe(firstPayload.client_mutation_id);
     expect(secondPayload.trip.days[2]!.steps[1]!.do).toBe('抵达昆明');
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function mockFilePicker() {
+  const pickFiles = vi.fn<NonNullable<ReturnType<typeof getHostPort>['pickFiles']>>();
+  setHostPort({ ...originalHost, pickFiles });
+  return pickFiles;
+}
+
+function pickedFile(name: string, text: () => Promise<string>): File {
+  return Object.assign(new File([], name, { type: 'application/json' }), { text });
+}
+
+function tripJson(title: string): string {
+  return JSON.stringify({ trip: { ...TRIP, title } });
+}
+
+function pickJsonFile(): void {
+  fireEvent.click(screen.getByRole('button', { name: '选择 JSON 文件' }));
+}
+
+describe('共享在线页面 · 仅应用当前文件读取结果', () => {
+  it('先选择的文件后读完时保留后选文件的正文、文件名和预览', async () => {
+    const slow = deferred<string>();
+    const readSlow = vi.fn(() => slow.promise);
+    mockFilePicker()
+      .mockResolvedValueOnce([pickedFile('slow.json', readSlow)])
+      .mockResolvedValueOnce([pickedFile('fast.json', async () => tripJson('后选行程'))]);
+    renderImport(makeServices());
+
+    pickJsonFile();
+    await waitFor(() => expect(readSlow).toHaveBeenCalledOnce());
+    pickJsonFile();
+    await screen.findByText('已选择：fast.json');
+
+    await act(async () => slow.resolve(tripJson('先选行程')));
+
+    expect(screen.getByTestId<HTMLTextAreaElement>('import-input').value).toBe(tripJson('后选行程'));
+    expect(screen.getByTestId('import-file-name').textContent).toBe('已选择：fast.json');
+    expect(screen.getByTestId('import-preview-title').textContent).toBe('后选行程');
+  });
+
+  it('手动粘贴后忽略迟到的宿主选文件结果', async () => {
+    const selection = deferred<File[]>();
+    mockFilePicker().mockReturnValueOnce(selection.promise);
+    renderImport(makeServices());
+
+    pickJsonFile();
+    const textarea = screen.getByTestId<HTMLTextAreaElement>('import-input');
+    fireEvent.change(textarea, { target: { value: tripJson('手动粘贴行程') } });
+
+    await act(async () => selection.resolve([pickedFile('late.json', async () => tripJson('迟到行程'))]));
+
+    expect(textarea.value).toBe(tripJson('手动粘贴行程'));
+    expect(screen.queryByTestId('import-file-name')).toBeNull();
+    expect(screen.getByTestId('import-preview-title').textContent).toBe('手动粘贴行程');
+  });
+
+  it('清空内容后不会被未完成的文件读取重新填入', async () => {
+    const slow = deferred<string>();
+    const readSlow = vi.fn(() => slow.promise);
+    mockFilePicker()
+      .mockResolvedValueOnce([pickedFile('previous.json', async () => tripJson('已有行程'))])
+      .mockResolvedValueOnce([pickedFile('slow.json', readSlow)]);
+    renderImport(makeServices());
+
+    pickJsonFile();
+    await screen.findByText('已选择：previous.json');
+    pickJsonFile();
+    await waitFor(() => expect(readSlow).toHaveBeenCalledOnce());
+    expect(screen.getByTestId<HTMLButtonElement>('import-adopt').disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>('import-save-draft').disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '清空内容' }));
+
+    await act(async () => slow.resolve(tripJson('迟到行程')));
+
+    expect(screen.getByTestId<HTMLTextAreaElement>('import-input').value).toBe('');
+    expect(screen.queryByTestId('import-file-name')).toBeNull();
+    expect(screen.queryByTestId('import-result')).toBeNull();
+  });
+
+  it('路由切换到其他计划后不应用原计划中开始的文件读取', async () => {
+    const slow = deferred<string>();
+    const readSlow = vi.fn(() => slow.promise);
+    mockFilePicker().mockResolvedValueOnce([pickedFile('plan-1.json', readSlow)]);
+    const services = makeServices();
+    renderImport(services, true);
+
+    pickJsonFile();
+    await waitFor(() => expect(readSlow).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole('link', { name: '切到计划二' }));
+    await waitFor(() => expect(services.itinerary.getItineraryBundle).toHaveBeenCalledWith('plan-2'));
+
+    await act(async () => slow.resolve(tripJson('计划一行程')));
+
+    expect(screen.getByTestId<HTMLTextAreaElement>('import-input').value).toBe('');
+    expect(screen.queryByTestId('import-file-name')).toBeNull();
+    expect(screen.queryByTestId('import-result')).toBeNull();
+  });
+
+  it('旧文件读取的迟到错误不会覆盖当前文件的读取错误', async () => {
+    const slow = deferred<string>();
+    const readSlow = vi.fn(() => slow.promise);
+    mockFilePicker()
+      .mockResolvedValueOnce([pickedFile('slow.json', readSlow)])
+      .mockResolvedValueOnce([pickedFile('current.json', async () => { throw new Error('当前文件读取失败'); })]);
+    renderImport(makeServices());
+
+    pickJsonFile();
+    await waitFor(() => expect(readSlow).toHaveBeenCalledOnce());
+    pickJsonFile();
+    await screen.findByText('当前文件读取失败');
+
+    await act(async () => slow.reject(new Error('旧文件读取失败')));
+
+    expect(screen.getByText('当前文件读取失败')).toBeTruthy();
+    expect(screen.queryByText('旧文件读取失败')).toBeNull();
   });
 });

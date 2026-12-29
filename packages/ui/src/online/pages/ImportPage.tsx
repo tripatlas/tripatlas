@@ -7,7 +7,7 @@
  * - 草稿与版本只保存行程作者态，展示使用编译器产出的只读视图。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -72,6 +72,8 @@ export function ImportPage(): JSX.Element {
   const narrowViewport = useIsNarrowViewport();
   const [text, setText] = useState('');
   const [fileName, setFileName] = useState('');
+  const fileReadSequence = useRef(0);
+  const [reading, setReading] = useState(false);
   const [planContext, setPlanContext] = useState<unknown | null>(null);
   const [activeVersionId, setActiveVersionId] = useState<string | null>(null);
   const [activeStatus, setActiveStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -81,7 +83,20 @@ export function ImportPage(): JSX.Element {
   const [error, setError] = useState('');
   const [previewDay, setPreviewDay] = useState<number | null>(null);
   const mutationRef = useRef<{ key: string; id: string }>({ key: '', id: '' });
-  const [pendingAdoption, setPendingAdoption] = useState<{ key: string; draftId: string } | null>(null);
+  const [pendingAdoption, setPendingAdoption] = useState<{
+    key: string; draftId: string; state: 'unknown' | 'pending' | 'review';
+  } | null>(null);
+  const submission = useRef(0);
+  useLayoutEffect(() => {
+    setBusy(false);
+    setReading(false);
+    setError('');
+    setPendingAdoption(null);
+    return () => {
+      submission.current += 1;
+      fileReadSequence.current += 1;
+    };
+  }, [planId]);
 
   useEffect(() => {
     if (!planId) {
@@ -151,16 +166,22 @@ export function ImportPage(): JSX.Element {
   }, [text, planContext]);
 
   const handlePickFile = useCallback(async (): Promise<void> => {
+    const sequence = ++fileReadSequence.current;
+    setReading(true);
     setError('');
     try {
       const files = await pickHostFiles({ accept: '.json,application/json', multiple: false });
       const file = files[0];
-      if (!file) return;
+      if (!file || sequence !== fileReadSequence.current) return;
       const content = await file.text();
+      if (sequence !== fileReadSequence.current) return;
       setFileName(file.name);
       setText(content);
     } catch (cause) {
+      if (sequence !== fileReadSequence.current) return;
       setError(cause instanceof Error ? cause.message : '读取文件失败');
+    } finally {
+      if (sequence === fileReadSequence.current) setReading(false);
     }
   }, []);
 
@@ -171,14 +192,17 @@ export function ImportPage(): JSX.Element {
       source_channel: 'manual' as const,
       base_version_id: activeVersionId,
     };
-    return { input, key: JSON.stringify([planId, input]) };
+    return { input, key: JSON.stringify([planId, input]), content: JSON.stringify([planId, input.trip]) };
   }, [activeStatus, activeVersionId, parsed, planId]);
 
+  const saved = pendingAdoption?.key === draftRequest?.content ? pendingAdoption : null;
   const submit = useCallback(
-    async (mode: 'adopt' | 'draft'): Promise<void> => {
+    async (mode: 'adopt' | 'draft' | 'check'): Promise<void> => {
       // 未确认当前计划是否有生效版本前，不提交任何导入或草稿写入。
-      if (!planId || !canWrite || !draftRequest) return;
-      if (mode === 'adopt' && activeVersionId !== null) return;
+      if (!planId || !canWrite || !draftRequest || busy || reading) return;
+      if (mode === 'adopt' && (activeVersionId !== null || (saved && saved.state !== 'pending'))) return;
+      if (mode === 'check' && !saved) return;
+      const request = ++submission.current;
       const { key, input } = draftRequest;
       if (mutationRef.current.key !== key) {
         mutationRef.current = { key, id: makeMutationId() };
@@ -186,34 +210,58 @@ export function ImportPage(): JSX.Element {
       setBusy(true);
       setError('');
       try {
-        const draftId = pendingAdoption?.key === key
-          ? pendingAdoption.draftId
+        const draftId = saved
+          ? saved.draftId
           : (await services.drafts.createDraft(planId, {
               ...input,
               client_mutation_id: mutationRef.current.id,
             })).id;
-        if (mode === 'adopt' && !activeVersionId) {
-          try {
-            await services.drafts.adoptDraft(draftId);
-          } catch (cause) {
-            setPendingAdoption({ key, draftId });
-            throw cause;
-          }
-          setPendingAdoption(null);
-          completeTo(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`);
+        if (request !== submission.current) return;
+        if (mode === 'draft') {
+          navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${draftId}`);
           return;
         }
-        navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${draftId}`);
+        const finish = (): void => {
+          setPendingAdoption(null);
+          completeTo(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`);
+        };
+        // 采用回包丢失或用户稍后重试时，不能把其他设备生成的版本当成本次成功。
+        const reconcile = async (): Promise<boolean> => {
+          const record = { key: draftRequest.content, draftId };
+          setPendingAdoption({ ...record, state: 'unknown' });
+          const [bundle, draft] = await Promise.all([
+            services.itinerary.getItineraryBundle(planId), services.drafts.getDraft(draftId),
+          ]);
+          if (request !== submission.current) return false;
+          if (draft.id !== draftId || draft.plan_id !== planId) throw new Error('草稿与当前计划不匹配');
+          const active = bundle.active?.id ?? null;
+          setActiveVersionId(active);
+          if (active && draft.status === 'adopted' && draft.adopted_version_id === active) {
+            finish();
+            return false;
+          }
+          const pending = !active && draft.status === 'pending' && !draft.expired && !draft.adopted_version_id;
+          setPendingAdoption({ ...record, state: pending ? 'pending' : 'review' });
+          return pending;
+        };
+        if (saved && (!(await reconcile()) || mode === 'check')) return;
+        try {
+          await services.drafts.adoptDraft(draftId);
+        } catch (cause) {
+          if (request === submission.current && await reconcile()) throw cause;
+          return;
+        }
+        if (request === submission.current) finish();
       } catch (cause) {
+        if (request !== submission.current) return;
         setError(cause instanceof Error ? cause.message : '导入失败，请稍后重试');
       } finally {
-        setBusy(false);
+        if (request === submission.current) setBusy(false);
       }
     },
-    [activeVersionId, canWrite, draftRequest, location, navigate, pendingAdoption, planId, services],
+    [activeVersionId, busy, canWrite, draftRequest, location, navigate, reading, saved, planId, services],
   );
 
-  const pendingAdoptionMatches = pendingAdoption && pendingAdoption.key === draftRequest?.key;
 
   return (
     <div className="ta-import-page" data-testid="import-page">
@@ -235,7 +283,7 @@ export function ImportPage(): JSX.Element {
               ? '检查当前行程状态'
               : activeStatus === 'error'
                 ? '重新检查当前行程后导入'
-                : activeVersionId
+                : saved ? '核对草稿状态' : activeVersionId
                   ? '生成草稿并去确认'
                   : '确认导入或先存草稿',
           ]}
@@ -278,7 +326,7 @@ export function ImportPage(): JSX.Element {
                   ? ' 正在检查当前计划是否已有行程，确认前请稍候。'
                   : activeStatus === 'error'
                     ? ' 暂时无法确认当前计划是否已有行程，请重试后再导入。'
-                    : activeVersionId
+                    : saved ? ' 已保存草稿，请核对采用结果。' : activeVersionId
                       ? ' 当前计划已有行程：导入会先生成草稿，确认后再生效。'
                       : ' 当前计划尚无行程：可直接确认导入。'}
               </p>
@@ -294,7 +342,7 @@ export function ImportPage(): JSX.Element {
             >
               选择 JSON 文件
             </Button>
-            {fileName ? (
+            {reading ? <span role="status">正在读取文件…</span> : fileName ? (
               <span className="ta-meta-chip" data-testid="import-file-name">
                 已选择：{fileName}
               </span>
@@ -306,6 +354,8 @@ export function ImportPage(): JSX.Element {
                 disabled={busy}
                 data-testid="import-clear"
                 onClick={() => {
+                  fileReadSequence.current += 1;
+                  setReading(false);
                   setText('');
                   setFileName('');
                   setError('');
@@ -317,12 +367,16 @@ export function ImportPage(): JSX.Element {
             ) : null}
           </Box>
           <TextField
+            disabled={busy}
             multiline
             minRows={10}
             maxRows={narrowViewport ? undefined : 18}
             fullWidth
             value={text}
             onChange={(event) => {
+              fileReadSequence.current += 1;
+              setReading(false);
+              setFileName('');
               setError('');
               setText(event.target.value);
             }}
@@ -408,24 +462,26 @@ export function ImportPage(): JSX.Element {
           </Alert>
         ) : null}
 
-        {pendingAdoptionMatches ? (
+        {saved ? (
           <Alert
             severity="warning"
             role="alert"
             data-testid="import-pending-adoption"
-            action={
+            action={saved.state !== 'review' && (
               <Button
                 color="inherit"
                 size="small"
-                disabled={!canWrite || busy}
-                onClick={() => void submit('adopt')}
+                disabled={!canWrite || busy || reading}
+                onClick={() => void submit(saved.state === 'unknown' ? 'check' : 'adopt')}
                 data-testid="import-adopt-retry"
               >
-                继续采用
+                {saved.state === 'unknown' ? '重新核对' : '继续采用'}
               </Button>
-            }
+            )}
           >
-            草稿已保存，但尚未生效。可以继续采用这份草稿。
+            {saved.state === 'unknown' ? '草稿已保存，暂时无法确认是否生效。请重新核对。'
+              : saved.state === 'review' ? '行程或草稿状态已变化，请查看草稿核对。'
+                : '草稿已保存，但尚未生效。可以继续采用这份草稿。'}
           </Alert>
         ) : null}
 
@@ -438,10 +494,10 @@ export function ImportPage(): JSX.Element {
       </div>
 
       <div className="ta-import-actionbar">
-        {activeStatus !== 'ready' || activeVersionId === null ? (
+        {!saved && (activeStatus !== 'ready' || activeVersionId === null) ? (
           <Button
             variant="contained"
-            disabled={!canWrite || busy || !parsed?.ok || activeStatus !== 'ready'}
+            disabled={!canWrite || busy || reading || !parsed?.ok || activeStatus !== 'ready'}
             onClick={() => void submit('adopt')}
             data-testid="import-adopt"
           >
@@ -450,13 +506,13 @@ export function ImportPage(): JSX.Element {
         ) : null}
         <Button
           variant={activeVersionId ? 'contained' : 'outlined'}
-          disabled={!canWrite || busy || !parsed?.ok || activeStatus !== 'ready'}
+          disabled={!canWrite || busy || reading || !parsed?.ok || activeStatus !== 'ready'}
           onClick={() => void submit('draft')}
           data-testid="import-save-draft"
         >
           {busy
             ? '正在保存…'
-            : pendingAdoptionMatches
+            : saved
               ? '查看草稿'
               : activeVersionId
                 ? '生成草稿并去确认'

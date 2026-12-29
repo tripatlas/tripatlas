@@ -158,6 +158,52 @@ async function pasteTrip(): Promise<void> {
   await screen.findByTestId('import-result');
 }
 
+describe('采用回包丢失', () => {
+  async function start(active: string | null, adopted: string | null, readFails = false) {
+    const bundle = vi.fn().mockResolvedValueOnce({ active: null })
+      .mockResolvedValue({ active: active ? { id: active } : null });
+    if (readFails) bundle.mockRejectedValueOnce(new Error('网络中断'));
+    const services = makeServices(bundle);
+    vi.mocked(services.drafts.adoptDraft).mockRejectedValue(new Error('未收到回包'));
+    services.drafts.getDraft = vi.fn(async () => ({
+      id: 'draft-1', plan_id: 'plan-1', status: adopted ? 'adopted' : 'pending', adopted_version_id: adopted,
+    }) as never);
+    renderImport(services);
+    await pasteTrip();
+    await waitFor(() => expect((screen.getByTestId('import-adopt') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('import-adopt'));
+    return services;
+  }
+
+  it('当前生效版本来自本次草稿时完成导入，不重放写入', async () => {
+    const services = await start('v1', 'v1');
+    expect(await screen.findByText('行程页落点')).toBeTruthy();
+    expect(services.drafts.getDraft).toHaveBeenCalledWith('draft-1');
+    expect(services.drafts.adoptDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('核对失败时只允许读重试，不将未知结果称为尚未生效', async () => {
+    const services = await start('v1', 'v1', true);
+    const retry = await screen.findByRole('button', { name: '重新核对' });
+    expect(screen.queryByTestId('import-adopt')).toBeNull();
+    expect(screen.queryByText(/尚未生效/)).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByText('行程页落点')).toBeTruthy();
+    expect(services.drafts.createDraft).toHaveBeenCalledTimes(1);
+    expect(services.drafts.adoptDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('其他版本已生效时只查看原草稿，不误报成功或覆盖行程', async () => {
+    const services = await start('v2', 'v1');
+    await screen.findByText(/请查看草稿核对/);
+    expect(screen.queryByTestId('import-adopt-retry')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '查看草稿' }));
+    expect(await screen.findByText('草稿工作台落点')).toBeTruthy();
+    expect(services.drafts.createDraft).toHaveBeenCalledTimes(1);
+    expect(services.drafts.adoptDraft).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('导入页生效版本加载状态', () => {
   it('加载中禁用确认导入并提示正在检查；返回无生效版本后才允许确认导入', async () => {
     const pending = deferred<never>();
