@@ -412,7 +412,7 @@ export interface SharedExpenseServices {
   ): Promise<Array<{ member_id: string; due: number; paid: number; net: number }>>;
   /** 结算视图的可信状态与角色可见数据。 */
   getSettlementSnapshot(planId: string): Promise<ExpenseSettlementSnapshot>;
-  createExpense(planId: string, expense: Expense): Promise<Expense>;
+  createExpense(planId: string, expense: Expense, mutationId?: string): Promise<Expense>;
   updateExpense(planId: string, expenseId: string, patch: Partial<Expense>): Promise<Expense>;
   deleteExpense(planId: string, expenseId: string): Promise<void>;
   restoreExpense(planId: string, expenseId: string): Promise<Expense>;

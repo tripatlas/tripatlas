@@ -2,13 +2,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createWorkspaceApp,
   type AiTransport,
   type Trip,
   type WorkspaceStore,
 } from '@tripatlas/core';
+import type { Expense } from '@tripatlas/core/types';
 import {
   LOCAL_MIGRATIONS,
   createMemoryAttachmentFileStore,
@@ -152,7 +153,7 @@ async function setupSynced(accountId?: string) {
       return { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: 'ok' } }] }) };
     },
   };
-  const app = createWorkspaceApp({
+  const makeApp = () => createWorkspaceApp({
     store,
     clock,
     ids,
@@ -162,8 +163,9 @@ async function setupSynced(accountId?: string) {
     files,
     operatorBinding,
   });
+  const app = makeApp();
   const services = createLocalUiServices({ app, store });
-  return { app, services, store, driver };
+  return { app, services, store, driver, makeApp };
 }
 
 describe('Android 本地共享 UI 服务适配器', () => {
@@ -444,6 +446,61 @@ describe('Android 本地共享 UI 服务适配器', () => {
       balanced: true,
     });
     await expect(services.expenses.getSettlementBalances(planId)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('本地账单已提交但响应丢失时，重启后并发重试不会重复落账或入发件箱', async () => {
+    const { services, store, driver, makeApp } = await setupSynced('acct-expense-retry');
+    const plan = {
+      title: '离线记账', origin: '', destinations: [], travelers: 1, preferences: [],
+      accommodation_standard: '', member_roles: [], notes: '',
+    };
+    const { id: planId } = await services.plans.createPlan(plan);
+    const [owner] = await services.members.listMembers(planId);
+    const input: Expense = {
+      id: '', occurred_on: '2026-05-01', phase_auto: true, category: '餐饮', payment_method: '微信',
+      payer_id: owner!.id, amount: 12000, currency: 'CNY', unit_basis: 'per_group',
+      split_mode: 'equal', participants: [owner!.id], shares: {},
+    };
+    const mutationId = 'expense-save-attempt';
+    const readOutbox = () => driver.query('SELECT op_id FROM sync_outbox WHERE plan_id = ? ORDER BY op_id', [planId]);
+    const before = await readOutbox();
+    const transaction = driver.transaction.bind(driver);
+    vi.spyOn(driver, 'transaction').mockImplementationOnce(async (work) => {
+      await transaction(work);
+      throw new Error('本地提交响应丢失');
+    });
+    await expect(services.expenses.createExpense(planId, input, mutationId)).rejects.toThrow('本地提交响应丢失');
+    const [saved] = await services.expenses.listExpensesAll(planId);
+    expect(saved).toMatchObject({ amount: 12000, shares: { [owner!.id]: 12000 } });
+    const revision = (await store.plans.findById(planId))?.revision;
+    const outbox = await readOutbox();
+    expect(outbox).toHaveLength(before.length + 1);
+
+    await driver.close();
+    await driver.open();
+    const reopened = createLocalUiServices({ app: makeApp(), store });
+    const retried = await Promise.all([
+      reopened.expenses.createExpense(planId, input, mutationId),
+      reopened.expenses.createExpense(planId, input, mutationId),
+    ]);
+    expect(retried).toEqual([saved, saved]);
+    expect(await reopened.expenses.listExpensesAll(planId)).toEqual([saved]);
+    expect((await store.plans.findById(planId))?.revision).toBe(revision);
+    expect(await readOutbox()).toEqual(outbox);
+
+    const [another, concurrent] = await Promise.all([
+      reopened.expenses.createExpense(planId, input, 'another-expense-save-attempt'),
+      reopened.expenses.createExpense(planId, input, 'another-expense-save-attempt'),
+    ]);
+    expect(concurrent).toEqual(another);
+    expect(another.id).not.toBe(saved!.id);
+    expect(await reopened.expenses.listExpensesAll(planId)).toHaveLength(2);
+    const { id: anotherPlanId } = await reopened.plans.createPlan({ ...plan, title: '另一计划' });
+    const [anotherOwner] = await reopened.members.listMembers(anotherPlanId);
+    const otherPlanExpense = await reopened.expenses.createExpense(anotherPlanId, {
+      ...input, payer_id: anotherOwner!.id, participants: [anotherOwner!.id],
+    }, mutationId);
+    expect(otherPlanExpense.id).not.toBe(saved!.id);
   });
 
   it('草稿：导入草稿创建、查看差异、采纳与放弃', async () => {

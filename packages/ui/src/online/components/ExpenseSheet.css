@@ -1,29 +1,39 @@
-.ta-expense-drawer > .ta-sheet-handle {
+.ta-expense-sheet__handle {
+  display: grid;
+  place-items: center;
   flex: none;
-  position: absolute;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1;
-  touch-action: none;
+  align-self: center;
+  width: 80px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xl);
+  background: transparent;
+  color: var(--line-strong);
   cursor: grab;
+  touch-action: none;
 }
 
-.ta-expense-drawer > .ta-sheet-handle::after {
+.ta-expense-sheet__handle::before {
   content: '';
-  position: absolute;
-  inset: -8px -28px -16px;
+  width: 36px;
+  height: 5px;
+  background: currentColor;
+  border-radius: 99px;
 }
 
-.ta-expense-sheet__header {
-  flex: none;
-  padding: 2px 6px;
+.ta-expense-sheet__handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
 }
 
-.ta-expense-sheet__header .ta-sheet-head__close::after {
-  content: '';
-  position: absolute;
-  inset: -2px;
+.ta-expense-sheet__handle:active {
+  color: var(--accent);
+  cursor: grabbing;
+}
+
+.ta-expense-drawer .ta-rec__field .ta-rec__input {
+  font-variant-numeric: tabular-nums;
 }
 
 .ta-expense-drawer .ta-expense-form__body {
@@ -50,14 +60,6 @@
 .ta-expense-drawer .ta-rec__label,
 .ta-expense-drawer .ta-rec__hint {
   font-size: 12px;
-}
-
-.ta-expense-drawer .ta-rec__extra {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.ta-expense-drawer .ta-rec__note {
-  grid-column: 1 / -1;
 }
 
 .ta-expense-drawer .ta-rec__input {

@@ -709,8 +709,8 @@ export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUi
     async getSettlementSnapshot(planId) {
       return app.expenses.settlementSnapshot(planId);
     },
-    async createExpense(planId, expense) {
-      const created = await app.expenses.create(planId, toExpenseInput(expense));
+    async createExpense(planId, expense, mutationId?: string) {
+      const created = await app.expenses.create(planId, toExpenseInput(expense), mutationId);
       return mapExpense(planId, created);
     },
     async updateExpense(planId, expenseId, patch) {

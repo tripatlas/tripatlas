@@ -181,6 +181,18 @@ afterEach(() => {
 });
 
 describe('Web 账单同步命令写路径', () => {
+  it.each([true, false])('reuses the supplied create key on retry (bound=%s)', async (bound) => {
+    const calls = installFetch({ bound });
+    await createExpense('p1', expense, 'mut-retry');
+    await createExpense('p1', expense, 'mut-retry');
+    const bodies = calls.filter((call) => call.method === 'POST').map((call) => call.body);
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) {
+      expect(body).toMatchObject(bound
+        ? { idempotency_key: 'mut-retry' }
+        : { client_mutation_id: 'mut-retry' });
+    }
+  });
   it('已绑定创建走 expense.create，字段白名单不含旧 ID/receipts/revision', async () => {
     const calls = installFetch();
     const created = await createExpense('p1', expense);

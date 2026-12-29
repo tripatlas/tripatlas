@@ -134,6 +134,14 @@ function Harness({
         trip={trip}
         nodes={live.nodes}
         canRecord={canRecord}
+        expenseMembers={live.expenseMembers}
+        expenseSelfMemberId={live.expenseSelfMemberId}
+        expenseRecordBlockedReason={live.expenseRecordBlockedReason}
+        expensePayerId={live.expensePayerId}
+        setExpensePayerId={live.setExpensePayerId}
+        expenseParticipantIds={live.expenseParticipantIds}
+        setExpenseParticipantIds={live.setExpenseParticipantIds}
+        resetExpenseDraft={live.resetExpenseDraft}
         currentKey={live.currentNode?.key ?? null}
         spendOfNode={live.spendOfNode}
         spendOfDay={live.spendOfDay}

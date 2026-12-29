@@ -25,6 +25,7 @@ import type {
   SplitMode,
 } from '@tripatlas/core/types';
 
+import { sha256Hex } from '../contract/sha256.js';
 import { AppError } from '../errors.js';
 import type {
   ExpenseInput,
@@ -89,7 +90,7 @@ export interface ExpenseSummaryView {
 export interface ExpenseService {
   list(planId: string, query?: ExpenseQuery): Promise<ExpenseWithPhase[]>;
   get(planId: string, expenseId: string): Promise<ExpenseWithPhase>;
-  create(planId: string, input: ExpenseInput): Promise<ExpenseWithPhase>;
+  create(planId: string, input: ExpenseInput, mutationId?: string): Promise<ExpenseWithPhase>;
   update(planId: string, expenseId: string, patch: ExpensePatch): Promise<ExpenseWithPhase>;
   delete(planId: string, expenseId: string): Promise<void>;
   restore(planId: string, expenseId: string): Promise<ExpenseWithPhase>;
@@ -254,19 +255,21 @@ export function createExpenseService(deps: {
     }
   }
 
-  async function loadContext(planId: string): Promise<{ members: MemberView[]; activeIds: Set<string>; order: string[]; activeTrip: { data: TripData; phases: Phase[] } | null }> {
-    const plan = await store.plans.findById(planId);
-    if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
-    const members = (await store.members.listByPlan(planId))
+  async function loadContext(planId: string, planMembers: MemberView[], source: WorkspaceStore) {
+    const members = planMembers
       .filter((member) => member.status === 'active')
       .sort((a, b) => a.seq - b.seq);
-    const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
+    const activeTrip = await loadActiveTrip(planId, source);
     return {
-      members,
       activeIds: new Set(members.map((member) => member.id)),
       order: members.map((member) => member.id),
-      activeTrip: activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null,
+      activeTrip,
     };
+  }
+
+  async function loadActiveTrip(planId: string, source: WorkspaceStore): Promise<{ data: TripData; phases: Phase[] } | null> {
+    const active = await source.itinerary.findActive(planId);
+    return active ? { data: active.data, phases: active.phases } : null;
   }
 
   function decorate(record: ExpenseRecord, activeTrip: { data: TripData; phases: Phase[] } | null): ExpenseWithPhase {
@@ -361,97 +364,104 @@ export function createExpenseService(deps: {
       return decorate(record, activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null);
     },
 
-    async create(planId: string, input: ExpenseInput): Promise<ExpenseWithPhase> {
-      const { plan } = await requireAccess(planId, 'expense:create');
-      if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能记账，请先恢复');
-      const ctx = await loadContext(planId);
-      const currency = (input.currency ?? 'CNY').toUpperCase();
-      const fxRate = currency === 'CNY' ? null : (input.fx_rate ?? null);
-      if (fxRate !== null && (typeof fxRate !== 'number' || !Number.isFinite(fxRate) || fxRate <= 0)) {
-        throw new AppError('VALIDATION', '汇率必须为正数');
-      }
-      const category = input.category;
-      validateExpenseBaseFields({
-        occurred_on: input.occurred_on,
-        amount: input.amount,
-        category,
-        payment_method: input.payment_method,
-        unit_basis: input.unit_basis,
-        split_mode: input.split_mode,
-        currency,
-      });
-      if (!ctx.activeIds.has(input.payer_id)) throw new AppError('VALIDATION', '付款人必须是该计划的有效成员');
-      const amountCny = computeAmountCny(input.amount, fxRate);
-      const { participants, shares } = normalizeShares(
-        input.split_mode,
-        input.amount,
-        amountCny,
-        input.participants ?? [],
-        input.shares,
-        input.ratios,
-        ctx.activeIds,
-        ctx.order,
-      );
-      const now = clock.nowIso();
-      const id = ids.newId();
-      const base: Expense = {
-        id,
-        occurred_on: input.occurred_on,
-        phase_auto: input.phase_auto ?? true,
-        category,
-        payment_method: input.payment_method,
-        payer_id: input.payer_id,
-        amount: input.amount,
-        amount_cny: amountCny,
-        currency,
-        ...(fxRate !== null ? { fx_rate: fxRate } : {}),
-        unit_basis: input.unit_basis,
-        ...(typeof input.unit_price === 'number' ? { unit_price: input.unit_price } : {}),
-        ...(typeof input.quantity === 'number' ? { quantity: input.quantity } : {}),
-        split_mode: input.split_mode,
-        participants,
-        shares,
-        ...(input.note?.trim() ? { note: input.note.trim() } : {}),
-        receipts: [],
-        ...(input.related_expense_id ? { related_expense_id: input.related_expense_id } : {}),
-        ...(input.budget_item_id ? { budget_item_id: input.budget_item_id } : {}),
-        ...(input.node_key ? { node_key: input.node_key } : {}),
-      };
-      const phase = calculatePhase(
-        ctx.activeTrip,
-        input.occurred_on,
-        input.phase_id,
-        input.phase_auto ?? true,
-        base,
-      );
-      const phaseProjection = projectExpensePhase(
-        { phase_auto: input.phase_auto ?? true, phase_id: input.phase_id ?? undefined },
-        phase,
-      );
-      const record: ExpenseRecord = {
-        ...base,
-        ...(phaseProjection.phase_id ? { phase_id: phaseProjection.phase_id } : {}),
-        phase_auto: phaseProjection.phase_auto,
-        planId,
-        createdAt: now,
-        updatedAt: now,
-        revision: 0,
-      };
-      await store.transaction(async (tx) => {
+    async create(planId: string, input: ExpenseInput, mutationId?: string): Promise<ExpenseWithPhase> {
+      const key = mutationId?.trim();
+      // 账单主键随本地写入一同提交；重试不依赖进程内的缓存。
+      const retryId = key ? `exp-mutation-${sha256Hex(JSON.stringify([planId, key]))}` : undefined;
+      return store.transaction(async (tx) => {
+        const { plan, access, members } = await requireAccess(planId, 'expense:create', tx);
+        if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能记账，请先恢复');
+        const existing = retryId ? await tx.expenses.findById(planId, retryId) : undefined;
+        if (existing) {
+          if (!planOperatorCanSeeExpense(access, existing)) throw new AppError('FORBIDDEN', '不可读取该账单');
+          if (existing.deletedAt) throw new AppError('CONFLICT', '已删除的账单不能重新记账，请先恢复');
+          return decorate(existing, await loadActiveTrip(planId, tx));
+        }
+        const ctx = await loadContext(planId, members, tx);
+        const currency = (input.currency ?? 'CNY').toUpperCase();
+        const fxRate = currency === 'CNY' ? null : (input.fx_rate ?? null);
+        if (fxRate !== null && (typeof fxRate !== 'number' || !Number.isFinite(fxRate) || fxRate <= 0)) {
+          throw new AppError('VALIDATION', '汇率必须为正数');
+        }
+        const category = input.category;
+        validateExpenseBaseFields({
+          occurred_on: input.occurred_on,
+          amount: input.amount,
+          category,
+          payment_method: input.payment_method,
+          unit_basis: input.unit_basis,
+          split_mode: input.split_mode,
+          currency,
+        });
+        if (!ctx.activeIds.has(input.payer_id)) throw new AppError('VALIDATION', '付款人必须是该计划的有效成员');
+        const amountCny = computeAmountCny(input.amount, fxRate);
+        const { participants, shares } = normalizeShares(
+          input.split_mode,
+          input.amount,
+          amountCny,
+          input.participants ?? [],
+          input.shares,
+          input.ratios,
+          ctx.activeIds,
+          ctx.order,
+        );
+        const now = clock.nowIso();
+        const base: Expense = {
+          id: retryId ?? ids.newId(),
+          occurred_on: input.occurred_on,
+          phase_auto: input.phase_auto ?? true,
+          category,
+          payment_method: input.payment_method,
+          payer_id: input.payer_id,
+          amount: input.amount,
+          amount_cny: amountCny,
+          currency,
+          ...(fxRate !== null ? { fx_rate: fxRate } : {}),
+          unit_basis: input.unit_basis,
+          ...(typeof input.unit_price === 'number' ? { unit_price: input.unit_price } : {}),
+          ...(typeof input.quantity === 'number' ? { quantity: input.quantity } : {}),
+          split_mode: input.split_mode,
+          participants,
+          shares,
+          ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+          receipts: [],
+          ...(input.related_expense_id ? { related_expense_id: input.related_expense_id } : {}),
+          ...(input.budget_item_id ? { budget_item_id: input.budget_item_id } : {}),
+          ...(input.node_key ? { node_key: input.node_key } : {}),
+        };
+        const phase = calculatePhase(
+          ctx.activeTrip,
+          input.occurred_on,
+          input.phase_id,
+          input.phase_auto ?? true,
+          base,
+        );
+        const phaseProjection = projectExpensePhase(
+          { phase_auto: input.phase_auto ?? true, phase_id: input.phase_id ?? undefined },
+          phase,
+        );
+        const record: ExpenseRecord = {
+          ...base,
+          ...(phaseProjection.phase_id ? { phase_id: phaseProjection.phase_id } : {}),
+          phase_auto: phaseProjection.phase_auto,
+          planId,
+          createdAt: now,
+          updatedAt: now,
+          revision: 0,
+        };
         await tx.expenses.insert(record);
-        const current = await tx.plans.findById(planId);
-        if (current) await tx.plans.update({ ...current, updated_at: now, revision: current.revision + 1 });
+        await tx.plans.update({ ...plan, updated_at: now, revision: plan.revision + 1 });
+        return toRecordView(record, phase);
       });
-      return toRecordView(record, phase);
     },
 
     async update(planId: string, expenseId: string, patch: ExpensePatch): Promise<ExpenseWithPhase> {
-      const { plan, access } = await requireAccess(planId, 'expense:update');
+      const { plan, access, members } = await requireAccess(planId, 'expense:update');
       if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能编辑账单，请先恢复');
       const existing = await requireRecord(planId, expenseId);
       requireExpenseOwnership(access, 'expense:update', existing, '只能编辑自己付款的账单');
       if (existing.deletedAt) throw new AppError('CONFLICT', '已删除的账单不能编辑，请先恢复');
-      const ctx = await loadContext(planId);
+      const ctx = await loadContext(planId, members, store);
       const currency = (patch.currency ?? existing.currency ?? 'CNY').toUpperCase();
       const occurredOn = patch.occurred_on ?? existing.occurred_on;
       const amount = patch.amount ?? existing.amount;

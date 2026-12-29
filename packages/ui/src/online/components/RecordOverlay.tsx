@@ -22,6 +22,8 @@ import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import TextField from '@mui/material/TextField';
+import { todayIso } from '@tripatlas/core/format';
+import { resolveExpenseAttribution, type LiveNode, type LiveSlot } from '@tripatlas/core/live';
 import { billMoney, money } from '../lib/format.js';
 import { ADD_PLACE_TESTID } from '../lib/inlineEdit.js';
 import { trimRowActions } from '../lib/rowActions.js';
@@ -29,14 +31,15 @@ import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { ExpenseSheet } from './ExpenseSheet.js';
 import { useBackOverlay } from './BackOverlays.js';
 import { FloatingNotice, FloatingNotices } from './FloatingNotice.js';
-import type { LiveNode, LiveSlot } from '@tripatlas/core/live';
+import { RecordPaymentDetails, RecordPaymentSummary } from './RecordPaymentDetails.js';
 import {
   EXPENSE_CATEGORIES,
+  liveRecordAmountCents,
   type LiveRecordInput,
   type LiveRecordResult,
   type Spend,
 } from '../hooks/useLiveRecord.js';
-import type { Expense, ExpenseCategory, TripData } from '@tripatlas/core/types';
+import type { Expense, ExpenseCategory, Member, TripData } from '@tripatlas/core/types';
 
 /** 注入节点标记属性（inlineEdit / 运行时据此跳过，cleanup 时整体扫掉）。 */
 const INJECTED_ATTRIBUTE = 'data-ti-edit';
@@ -66,6 +69,14 @@ export interface RecordOverlayProps {
   nodes: LiveNode[];
   /** 是否授权「记一笔」（expense:create）；无权限时不注入按钮，只显示小计。 */
   canRecord: boolean;
+  expenseMembers: readonly Member[];
+  expenseSelfMemberId: string;
+  expenseRecordBlockedReason: string | null;
+  expensePayerId: string;
+  setExpensePayerId: (id: string) => void;
+  expenseParticipantIds: readonly string[];
+  setExpenseParticipantIds: (ids: string[]) => void;
+  resetExpenseDraft: () => void;
   /** 当前节点 key（高亮「当前在哪一步」）。 */
   currentKey?: string | null;
   /** 节点小计（按备注前缀归集，分）。 */
@@ -169,6 +180,14 @@ export function RecordOverlay({
   trip,
   nodes,
   canRecord,
+  expenseMembers,
+  expenseSelfMemberId,
+  expenseRecordBlockedReason,
+  expensePayerId,
+  setExpensePayerId,
+  expenseParticipantIds,
+  setExpenseParticipantIds,
+  resetExpenseDraft,
   currentKey = null,
   spendOfNode,
   spendOfDay,
@@ -196,27 +215,52 @@ export function RecordOverlay({
   /** 当前表单对应的 openKey：切换节点时在渲染期同步重置，避免先画出上一个节点的内容再跳变。 */
   const [formForKey, setFormForKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<(LiveRecordResult & { retry?: boolean }) | null>(null);
+  const [message, setMessage] = useState<LiveRecordResult | null>(null);
   const [viewing, setViewing] = useState<Expense | null>(null);
+  const [details, setDetails] = useState(false);
+  const [recordDate, setRecordDate] = useState(todayIso);
+  const submitLock = useRef(false);
   const amountRef = useRef<HTMLInputElement>(null);
   const returnRef = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
-  const session = useRef(0);
-  useEffect(() => {
-    session.current += 1;
-  }, [openKey]);
+  const modifyRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef<'amount' | 'modify' | null>(null);
+  const activeKey = useRef(openKey);
+  activeKey.current = openKey;
+  useEffect(() => resetExpenseDraft(), [openKey, resetExpenseDraft]);
   useEffect(() => {
     if (viewing) returnRef.current?.focus();
-    else if (restoreFocus.current) {
-      restoreFocus.current = false;
-      amountRef.current?.focus();
+    else if (restoreFocus.current && !details) {
+      const target = restoreFocus.current === 'modify' ? modifyRef : amountRef;
+      restoreFocus.current = null;
+      target.current?.focus();
     }
-  }, [viewing]);
+  }, [viewing, details]);
+  const specialPricing = form.unitPrice.trim() !== '';
+  const returnToQuick = (): void => {
+    if (busy || specialPricing) return;
+    restoreFocus.current = 'modify';
+    setDetails(false);
+  };
+  const close = (): void => {
+    if (busy || submitLock.current) return;
+    if (!narrow && openKey) {
+      const trigger = openKey.startsWith('day:')
+        ? `[data-day-record="${cssEscape(openKey.slice('day:'.length))}"]`
+        : `[data-live-record="${cssEscape(openKey)}"]`;
+      host?.querySelector<HTMLButtonElement>(trigger)?.focus();
+    }
+    onOpenChange('');
+  };
   const back = (): void => {
-    if (busy) return;
-    if (!viewing) return onOpenChange('');
-    setViewing(null);
-    restoreFocus.current = true;
+    if (busy || submitLock.current) return;
+    if (viewing) {
+      restoreFocus.current = 'amount';
+      setViewing(null);
+    } else if (details) {
+      returnToQuick();
+    } else {
+      close();
+    }
   };
   const [dayPanelHost, setDayPanelHost] = useState<HTMLElement | null>(null);
 
@@ -233,6 +277,7 @@ export function RecordOverlay({
     spendOfDay,
     spendOfGroup,
     onOpenChange,
+    busy,
     nodes,
     openKey,
     currentKey,
@@ -245,6 +290,7 @@ export function RecordOverlay({
     spendOfDay,
     spendOfGroup,
     onOpenChange,
+    busy,
     nodes,
     openKey,
     currentKey,
@@ -262,6 +308,8 @@ export function RecordOverlay({
     const dayNo = openNode ? openNode.day_no : dayOpen ?? 0;
     setFormForKey(openKey);
     setViewing(null);
+    setDetails(false);
+    setRecordDate(trip.days.find((day) => day.day_no === dayNo)?.date ?? todayIso());
     setForm({
       ...EMPTY_FORM,
       category,
@@ -339,11 +387,13 @@ export function RecordOverlay({
           button.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
+            if (submitLock.current || latest.current.busy) return;
             const next = key === latest.current.openKey ? '' : key;
             latest.current.onOpenChange(next);
           });
         }
         if (button.parentElement !== slot) slot.appendChild(button);
+        button.disabled = api.busy;
         const isOpen = key === latest.current.openKey;
         const label = isOpen ? '收起' : '记一笔';
         if (button.textContent !== label) button.textContent = label;
@@ -400,6 +450,7 @@ export function RecordOverlay({
         dayButton.addEventListener('click', (event) => {
           event.preventDefault();
           event.stopPropagation();
+          if (submitLock.current || latest.current.busy) return;
           const tag = `day:${dayNo}`;
           latest.current.onOpenChange(latest.current.openKey === tag ? '' : tag);
         });
@@ -409,6 +460,7 @@ export function RecordOverlay({
         else foot.appendChild(dayButton);
       }
       const dayOpen = latest.current.openKey === `day:${dayNo}`;
+      dayButton.disabled = api.busy;
       const dayLabel = dayOpen ? '收起当天' : '记一笔（当天）';
       if (dayButton.textContent !== '＋ 当天') dayButton.textContent = '＋ 当天';
       if (dayButton.getAttribute('aria-label') !== dayLabel) dayButton.setAttribute('aria-label', dayLabel);
@@ -426,7 +478,7 @@ export function RecordOverlay({
       setDayPanelHost((prev) => (prev === null ? prev : null));
       return;
     }
-    const openKey = api.openKey;
+    const openKey = api.canRecord ? api.openKey : '';
     const dayOpen = openKey.startsWith('day:') ? Number(openKey.slice('day:'.length)) : null;
     const nodeHost = openKey === '' || openKey.startsWith('day:')
       ? null
@@ -511,17 +563,26 @@ export function RecordOverlay({
   decorateRef.current = decorate;
   useEffect(() => {
     decorateRef.current();
-  }, [canRecord, spendOfNode, spendOfDay, spendOfGroup, currentKey, skipped, modes, others, nodes, openKey, narrow]);
+  }, [canRecord, spendOfNode, spendOfDay, spendOfGroup, currentKey, skipped, modes, others, nodes, openKey, narrow, busy]);
+
+  const payer = expenseMembers.find((member) => member.id === expensePayerId);
+  const participantIds = expenseParticipantIds.filter((id) => expenseMembers.some((member) => member.id === id));
+  const paymentError = expenseRecordBlockedReason;
 
   const submit = async (node: LiveNode | null, dayNo: number): Promise<void> => {
-    const current = session.current;
+    if (!canRecord || busy || submitLock.current || paymentError) return;
+    const current = openKey;
+    submitLock.current = true;
     setBusy(true);
     setMessage(null);
     try {
-      const result = node ? await onRecord(node, form) : await onRecordDay?.(dayNo, form);
-      if (!result || current !== session.current) return;
-      setMessage({ ...result, retry: !result.ok });
+      const input = { ...form, date: recordDate };
+      const result = node ? await onRecord(node, input) : await onRecordDay?.(dayNo, input);
+      if (!result || current !== activeKey.current) return;
+      setMessage(result);
       if (result.ok) {
+        resetExpenseDraft();
+        setDetails(false);
         // 保留本次选的分类与预算项，只清空金额 / 数量 / 备注，方便继续记同类下一笔。
         setForm((prev) => prev !== form ? prev : ({
           ...EMPTY_FORM,
@@ -530,10 +591,11 @@ export function RecordOverlay({
         }));
       }
     } catch (cause) {
-      if (current === session.current) {
+      if (current === activeKey.current) {
         setMessage({ ok: false, retry: true, message: cause instanceof Error ? cause.message : '记账失败' });
       }
     } finally {
+      submitLock.current = false;
       setBusy(false);
     }
   };
@@ -548,6 +610,28 @@ export function RecordOverlay({
     );
     /** 当前分类下的预算项（切换分类后联动换到对应类别）。 */
     const categoryItems = dayBudgetItems.filter((item) => item.category === form.category);
+    const attribution = resolveExpenseAttribution(dayBudgetItems, {
+      category: form.category,
+      budget_item_id: form.budgetItemId ?? null,
+      node_key: node?.key ?? null,
+    });
+    const attributedNode = attribution.nodeKey ? nodes.find((item) => item.key === attribution.nodeKey) : null;
+    const locationLabel = attributedNode
+      ? `第 ${attributedNode.day_no} 天 · ${attributedNode.text}`
+      : attribution.nodeKey ?? '不关联具体行程节点';
+    const missingBudgetItem = Boolean(form.budgetItemId && !categoryItems.some((item) => item.id === form.budgetItemId));
+    const changeDraft = (patch: Partial<LiveRecordInput>): void => {
+      setForm((prev) => ({ ...prev, ...patch }));
+      if (message && !message.ok) setMessage(null);
+    };
+    const changePayer = (id: string): void => {
+      setExpensePayerId(id);
+      if (message && !message.ok) setMessage(null);
+    };
+    const changeParticipants = (ids: string[]): void => {
+      setExpenseParticipantIds(ids);
+      if (message && !message.ok) setMessage(null);
+    };
     const bills = node ? (billsOfNode?.(node.key) ?? []) : (billsOfDay?.(dayNo) ?? []);
     const dayBills = viewing ? [bills.find((bill) => bill.id === viewing.id) ?? viewing] : bills;
     const saved = message?.saved;
@@ -598,17 +682,16 @@ export function RecordOverlay({
         setBusy(false);
       }
     };
-    const participants = <span className="ta-rec__hint">付款人：自己 · 参与者：全体</span>;
     const actions = (
         <div className={narrow ? 'ta-expense-form__actions' : 'ta-rec__actions'}>
-          {narrow ? (
-            <Button variant="outlined" disabled={busy} onClick={back}>取消</Button>
-          ) : participants}
+          {details || narrow ? (
+            <Button variant="outlined" disabled={busy} onClick={close}>取消</Button>
+          ) : null}
           <Button
             size="small"
             variant="contained"
             data-testid="record-submit"
-            disabled={busy || (!node && !onRecordDay)}
+            disabled={busy || Boolean(paymentError) || missingBudgetItem || (!node && !onRecordDay)}
             onClick={() => void submit(node, dayNo)}
           >
             {busy ? '记录中…' : message?.retry ? '重试' : narrow ? '保存' : '记一笔'}
@@ -627,6 +710,7 @@ export function RecordOverlay({
                 type="button"
                 className={isSkipped ? 'ta-rec__chip on' : 'ta-rec__chip'}
                 data-testid="record-skip"
+                disabled={busy}
                 onClick={() => onToggleSkip?.(skipNode.key)}
               >
                 {isSkipped ? '取消跳过' : '跳过景点'}
@@ -637,14 +721,25 @@ export function RecordOverlay({
               className="ta-rec__close"
               data-testid="record-close"
               ref={returnRef}
-              disabled={busy}
+              disabled={busy || (details && specialPricing)}
               onClick={back}
             >
-              {viewing ? (node ? '返回原地点' : '返回当天') : '收起'}
+              {viewing ? (node ? '返回原地点' : '返回当天') : details ? '返回快记' : '收起'}
             </button>}
           </div>
         </div>
         {!viewing && <>
+        <span className="ta-rec__hint" data-testid="record-context">
+          入账日期：{recordDate} · 关联位置：{locationLabel} · 人民币（CNY）
+        </span>
+        {details ? <RecordPaymentDetails
+          members={expenseMembers}
+          payerId={payer?.id ?? ''}
+          participantIds={participantIds}
+          onPayerChange={changePayer}
+          onParticipantsChange={changeParticipants}
+          disabled={busy || !expenseSelfMemberId}
+        /> : null}
         {node?.modes && node.modes.length > 0 ? (
           <div className="ta-rec__modes" data-testid="record-modes">
             <div className="ta-rec__chips">
@@ -654,7 +749,11 @@ export function RecordOverlay({
                   type="button"
                   className={selectedMode === item ? 'ta-rec__chip on' : 'ta-rec__chip'}
                   data-testid={`record-mode-${item}`}
-                  onClick={() => onMode?.(node.key, item)}
+                  disabled={busy}
+                  onClick={() => {
+                    onMode?.(node.key, item);
+                    if (message && !message.ok) setMessage(null);
+                  }}
                 >
                   {item}
                 </button>
@@ -665,8 +764,12 @@ export function RecordOverlay({
                 className="ta-rec__input ta-rec__other"
                 data-testid="record-other"
                 placeholder="补充交通方式"
+                disabled={busy}
                 value={others[node.key] ?? ''}
-                onChange={(event) => onOther?.(node.key, event.target.value)}
+                onChange={(event) => {
+                  onOther?.(node.key, event.target.value);
+                  if (message && !message.ok) setMessage(null);
+                }}
               />
             ) : null}
           </div>
@@ -677,14 +780,14 @@ export function RecordOverlay({
             fullWidth
             size="small"
             label="分类"
+            disabled={busy}
             value={form.category}
             onChange={(event) => {
               const next = event.target.value as ExpenseCategory;
-              setForm((prev) => ({
-                ...prev,
+              changeDraft({
                 category: next,
                 budgetItemId: suggestBudgetItemId(trip, dayNo, next, node?.key),
-              }));
+              });
             }}
             SelectProps={{ inputProps: { 'data-testid': 'record-category' } }}
           >
@@ -702,31 +805,35 @@ export function RecordOverlay({
               ref={amountRef}
               inputMode="decimal"
               placeholder="0.00"
+              disabled={busy || specialPricing}
               value={form.amount}
-              onChange={(event) => setForm((prev) => ({ ...prev, amount: event.target.value }))}
+              onChange={(event) => changeDraft({ amount: event.target.value })}
             />
           </label>
         </div>
-        {categoryItems.length > 0 ? (
+        {categoryItems.length > 0 || missingBudgetItem ? (
           <TextField
             select
             fullWidth
             size="small"
             label="关联预算项"
+            disabled={busy}
+            error={missingBudgetItem}
+            helperText={missingBudgetItem ? '原预算项已不可用，请重新选择或取消关联。' : undefined}
             value={form.budgetItemId ?? ''}
             onChange={(event) => {
               const nextId = event.target.value;
               const nextItem = dayBudgetItems.find((item) => item.id === nextId);
-              setForm((prev) => ({
-                ...prev,
+              changeDraft({
                 budgetItemId: nextId,
-                category: nextItem ? (nextItem.category as ExpenseCategory) : prev.category,
-              }));
+                category: nextItem ? (nextItem.category as ExpenseCategory) : form.category,
+              });
             }}
             SelectProps={{
               displayEmpty: true,
               renderValue: (selected) => {
                 if (selected === '') return '不关联';
+                if (missingBudgetItem) return '原预算项不可用';
                 const item = categoryItems.find((candidate) => candidate.id === selected);
                 return item
                   ? `${item.item} · ${budgetRangeLabel(item.low, item.high)}${
@@ -741,6 +848,7 @@ export function RecordOverlay({
             sx={{ mb: 1 }}
           >
             <MenuItem value="">不关联</MenuItem>
+            {missingBudgetItem ? <MenuItem value={form.budgetItemId} disabled>原预算项不可用</MenuItem> : null}
             {categoryItems.map((item) => (
               <MenuItem key={item.id} value={item.id}>
                 {item.item} · {budgetRangeLabel(item.low, item.high)}
@@ -749,15 +857,26 @@ export function RecordOverlay({
             ))}
           </TextField>
         ) : null}
-        <div className="ta-rec__extra">
+        {!details && <RecordPaymentSummary
+          payer={payer}
+          myMemberId={expenseSelfMemberId}
+          memberCount={expenseMembers.length}
+          participantIds={participantIds}
+          totalCents={liveRecordAmountCents(form.amount)}
+          disabled={busy || !expenseSelfMemberId || expenseMembers.length === 0}
+          modifyRef={modifyRef}
+          onModify={() => setDetails(true)}
+        />}
+        {details && <div className="ta-rec__extra">
           <input
             className="ta-rec__input"
             data-testid="record-qty"
             aria-label="数量"
             inputMode="numeric"
             placeholder="数量"
+            disabled={busy}
             value={form.qty}
-            onChange={(event) => setForm((prev) => ({ ...prev, qty: event.target.value }))}
+            onChange={(event) => changeDraft({ qty: event.target.value })}
           />
           <input
             className="ta-rec__input"
@@ -765,19 +884,25 @@ export function RecordOverlay({
             aria-label="单价（可选）"
             inputMode="decimal"
             placeholder="单价"
+            disabled={busy}
             value={form.unitPrice}
-            onChange={(event) => setForm((prev) => ({ ...prev, unitPrice: event.target.value }))}
+            onChange={(event) => changeDraft({ unitPrice: event.target.value })}
           />
+        </div>}
           <input
             className="ta-rec__input ta-rec__note"
             data-testid="record-note"
             aria-label="备注（可选）"
             placeholder="备注（可选）"
+            disabled={busy}
             value={form.note}
-            onChange={(event) => setForm((prev) => ({ ...prev, note: event.target.value }))}
+            onChange={(event) => changeDraft({ note: event.target.value })}
           />
-        </div>
-        {narrow ? participants : actions}
+        {details && specialPricing ? (
+          <span className="ta-rec__hint" role="note">按单价 × 数量计价，请在此保存。清空单价后可返回快记。</span>
+        ) : null}
+        {paymentError ? <span className="ta-rec__hint" role="status">{paymentError}</span> : null}
+        {!narrow && actions}
         {notice && <FloatingNotices>{notice}</FloatingNotices>}
         {message && !message.ok ? (
           <p
@@ -790,7 +915,7 @@ export function RecordOverlay({
           </p>
         ) : null}
         </>}
-        {dayBills.length > 0 ? (
+        {dayBills.length > 0 && !details ? (
           <div className="ta-rec__bills" data-testid="record-bills">
             <span className="ta-rec__label">
               {viewing ? '刚记的账单' : `${node ? '该节点已记' : '当天已记'} ${dayBills.length} 笔`}
@@ -859,11 +984,12 @@ export function RecordOverlay({
     return (
       <ExpenseSheet
         open
-        title={viewing ? '账单详情' : '记一笔'}
+        title={viewing ? '账单详情' : details ? '付款与分摊' : '记一笔'}
         context={node ? node.text : `第 ${dayNo} 天`}
         panelId={node ? RECORD_PANEL_TESTID : 'record-day-panel'}
         backRef={returnRef}
-        backLabel={viewing ? (node ? '返回原地点' : '返回当天') : '返回'}
+        backLabel={viewing ? (node ? '返回原地点' : '返回当天') : details ? '返回快记' : '返回'}
+        backDisabled={details && specialPricing}
         busy={busy}
         onBack={back}
       >
@@ -876,9 +1002,9 @@ export function RecordOverlay({
   };
 
   /* 当天视角的面板（窄屏 Portal 到 body 做底部抽屉；桌面挂在当天小计下方） */
-  const panelOpen = narrow
+  const panelOpen = canRecord && (narrow
     ? Boolean(openNode || dayOpen !== null)
-    : Boolean((panelHost && openNode) || (dayPanelHost && dayOpen !== null));
+    : Boolean((panelHost && openNode) || (dayPanelHost && dayOpen !== null)));
   // 窄屏面板是 fixed 底部抽屉：不再滚页面（会被 fixed 面板挡住且打断浏览），并锁住底层滚动。
   useEffect(() => {
     if (narrow) return;
@@ -890,7 +1016,7 @@ export function RecordOverlay({
   }, [dayPanelHost, narrow]);
   useBackOverlay(panelOpen && !narrow, back, 'record-overlay-inline');
 
-  if (!host) return null;
+  if (!host || !canRecord) return null;
 
   return (
     <>

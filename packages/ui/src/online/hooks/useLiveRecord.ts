@@ -15,9 +15,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppError } from '@tripatlas/core';
 import { getHostPort } from '../host.js';
 import { computeShares, sharesToRecord } from '../lib/expenseShares.js';
 import {
+  OnlineApiError,
   useContextAppServices,
   type OnlineKeyValueStorage,
   type OnlineServices,
@@ -36,6 +38,8 @@ import {
 } from '@tripatlas/core/live';
 import { useAsyncData } from './useAsyncData.js';
 import type { Expense, ExpenseCategory, Member, TripData } from '@tripatlas/core/types';
+
+const EMPTY_MEMBERS: Member[] = [];
 
 /** 一笔（或一组）账单的小计（分）。 */
 export interface Spend {
@@ -221,6 +225,12 @@ export interface LiveRecordInput {
   date?: string;
 }
 
+/** 快记的金额原文可以保留小数点，预览和提交使用同一份解析。 */
+export function liveRecordAmountCents(input: string): number | null {
+  const text = input.trim();
+  return parseYuanToCents(text.endsWith('.') ? `${text}0` : text);
+}
+
 /** 记账结果（给 UI 显示的一句话）。 */
 export interface LiveRecordResult {
   /** 创建成功时用于就地查看，不依赖列表刷新顺序。 */
@@ -229,6 +239,49 @@ export interface LiveRecordResult {
   ok: boolean;
   /** 给用户的一句话。 */
   message: string;
+  /** 是否宜原样重试；本地校验失败应先改字段。 */
+  retry?: boolean;
+  /** 写入可能已发生，重试必须重用原操作编号。 */
+  pending?: boolean;
+}
+
+interface ExpenseAttempt {
+  key: string;
+  expense: Expense;
+}
+
+interface ExpenseSession {
+  attempt: ExpenseAttempt | null;
+  active: { attempt: ExpenseAttempt; promise: Promise<LiveRecordResult> } | null;
+}
+
+interface ExpenseChoices {
+  session: ExpenseSession;
+  payerId?: string;
+  participants?: string[];
+}
+
+function invalidExpense(message: string): LiveRecordResult {
+  return { ok: false, retry: false, message };
+}
+
+function failedExpense(cause: unknown): LiveRecordResult {
+  const message = cause instanceof Error ? cause.message : '记账失败';
+  if (cause instanceof OnlineApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408) {
+    const details = cause.details;
+    const awaitingReceipt = typeof details === 'object' && details !== null && 'reason' in details &&
+      details.reason === 'idempotency_in_progress';
+    if (!awaitingReceipt) return { ok: false, retry: cause.status === 429 || cause.status === 409, message };
+  }
+  if (cause instanceof AppError && ['VALIDATION', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT'].includes(cause.code)) {
+    return invalidExpense(message);
+  }
+  return {
+    ok: false,
+    retry: true,
+    pending: true,
+    message: '暂未确认是否已记账。请原样重试以确认同一笔账单。',
+  };
 }
 
 /** hook 入参。 */
@@ -237,7 +290,7 @@ export interface UseLiveRecordOptions {
   planId: string;
   /** 行程数据（当前版本）。 */
   trip: TripData;
-  /** 当前用户 id（保留给调用方；本地键按 plan 隔离）。 */
+  /** 当前用户 ID，用于核实付款人默认值和隔离未完成操作。 */
   userId: string;
   /** 是否授权「记一笔」（expense:create）。 */
   canRecord: boolean;
@@ -288,6 +341,18 @@ export interface LiveRecord {
   members: Member[];
   /** 权限 / 成员还在加载。 */
   loading: boolean;
+  /** 当前计划仍有效的成员，供快记表单选择。 */
+  expenseMembers: Member[];
+  /** 已核实的本人在该计划的成员 ID；未核实为空串。 */
+  expenseSelfMemberId: string;
+  expensePayerId: string;
+  setExpensePayerId: (id: string) => void;
+  expenseParticipantIds: string[];
+  setExpenseParticipantIds: (ids: string[]) => void;
+  /** 不满足记账前置条件时的原因，null 表示可以提交。 */
+  expenseRecordBlockedReason: string | null;
+  /** 真实离开当前表单时调用，切换简洁/详细步骤时保留草稿。 */
+  resetExpenseDraft: () => void;
   /** 本地 UI 态：出行方式 / 跳过 / 其他说明。 */
   modes: Record<string, string>;
   skipped: Record<string, boolean>;
@@ -309,7 +374,7 @@ export function useLiveRecord(
   {
     planId,
     trip,
-    userId: _userId,
+    userId,
     canRecord,
     myMemberId,
   }: UseLiveRecordOptions,
@@ -320,14 +385,19 @@ export function useLiveRecord(
   if (!services) throw new Error('在线页面缺少应用服务，请先挂载 <OnlineServicesProvider>');
   const localStore = services.storage.local;
   const nodes = useMemo(() => buildLiveNodes(trip), [trip]);
-  const { data: members } = useAsyncData(
-    () => services.members.listMembers(planId),
-    [planId, services],
+  const session = useMemo<ExpenseSession>(() => ({ attempt: null, active: null }), [planId, services, userId]);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const { data: memberResponse, error: membersError, loading: membersLoading } = useAsyncData(
+    async () => ({ session, items: await services.members.listMembers(planId) }),
+    [session],
   );
-  const { data: expenses, reload } = useAsyncData<Expense[]>(
-    () => services.expenses.listExpensesAll(planId),
-    [planId, services],
+  const members = memberResponse?.session === session ? memberResponse.items : null;
+  const { data: expenseResponse, reload } = useAsyncData(
+    async () => ({ session, items: await services.expenses.listExpensesAll(planId) }),
+    [session],
   );
+  const expenses = expenseResponse?.session === session ? expenseResponse.items : null;
 
   // 多端同步：页面可见时回到前台 / 网络恢复 / 定时轻量拉取账单（其他设备记的账及时反映到小计与账单列表）。
   const lastBillRefreshAtRef = useRef(0);
@@ -483,24 +553,65 @@ export function useLiveRecord(
     [nodes, spend],
   );
 
-  const payerId = myMemberId ?? (members ?? [])[0]?.id;
-  const teamMembers = members ?? [];
+  const teamMembers = members ?? EMPTY_MEMBERS;
+  const expenseMembers = useMemo(() => teamMembers.filter((member) => member.status === 'active'), [teamMembers]);
+  const activeMemberIds = useMemo(() => expenseMembers.map((member) => member.id), [expenseMembers]);
+  const expenseSelfMemberId = userId && myMemberId && expenseMembers.some(
+    (member) => member.id === myMemberId && member.user_id === userId,
+  ) ? myMemberId : '';
+  const defaultChoices = useMemo<ExpenseChoices>(() => ({ session }), [session]);
+  const [choices, setChoices] = useState(defaultChoices);
+  const effectiveChoices = choices.session === session ? choices : defaultChoices;
+  const expensePayerId = expenseSelfMemberId ? effectiveChoices.payerId ?? expenseSelfMemberId : '';
+  const expenseParticipantIds = effectiveChoices.participants ?? activeMemberIds;
+  const setExpensePayerId = useCallback((payerId: string): void => {
+    setChoices((prev) => ({ ...(prev.session === session ? prev : defaultChoices), payerId }));
+  }, [session, defaultChoices]);
+  const setExpenseParticipantIds = useCallback((ids: string[]): void => {
+    setChoices((prev) => ({ ...(prev.session === session ? prev : defaultChoices), participants: [...new Set(ids)] }));
+  }, [session, defaultChoices]);
+  const resetExpenseDraft = useCallback((): void => {
+    if (sessionRef.current !== session) return;
+    session.attempt = null;
+    setChoices(defaultChoices);
+  }, [session, defaultChoices]);
+
+  const loading = canRecord && !members && (membersLoading || !membersError);
+  let expenseRecordBlockedReason: string | null = null;
+  if (!canRecord) expenseRecordBlockedReason = '没有记账权限';
+  else if (loading) expenseRecordBlockedReason = '正在核对成员，请稍候';
+  else if (!members) expenseRecordBlockedReason = '未能读取成员，暂不能记账';
+  else if (activeMemberIds.length === 0) expenseRecordBlockedReason = '还没有有效成员，暂不能记账';
+  else if (!expenseSelfMemberId) expenseRecordBlockedReason = '无法确认你的成员身份，暂不能记账';
+  else if (!activeMemberIds.includes(expensePayerId)) expenseRecordBlockedReason = '请选择有效的付款人';
+  else if (!expenseParticipantIds.length) expenseRecordBlockedReason = '至少选择一位参与者';
+  else if (expenseParticipantIds.some((id) => !activeMemberIds.includes(id))) {
+    expenseRecordBlockedReason = '参与成员已变化，请重新选择参与者';
+  }
+  const latestBlockedReason = useRef(expenseRecordBlockedReason);
+  latestBlockedReason.current = expenseRecordBlockedReason;
 
   const createBill = useCallback(
-    async (
+    (
       dayNo: number,
       input: LiveRecordInput,
       node: LiveNode | null,
     ): Promise<LiveRecordResult> => {
-      const priceCents = parseYuanToCents(input.unitPrice);
-      const count = Math.max(1, Number.parseInt(input.qty, 10) || 1);
-      const cents = priceCents && priceCents > 0 ? priceCents * count : parseYuanToCents(input.amount);
-      if (!cents || cents <= 0) return { ok: false, message: '先输入金额（或单价 × 数量）' };
-      const participants = teamMembers.map((member) => member.id);
-      if (participants.length === 0 || !payerId) {
-        return { ok: false, message: '还没有成员，无法分摊' };
+      const invalid = (message: string): Promise<LiveRecordResult> => Promise.resolve(invalidExpense(message));
+      if (sessionRef.current !== session) return invalid('计划或账号已切换，请重新打开记账');
+      if (latestBlockedReason.current) return invalid(latestBlockedReason.current);
+      const priceCents = liveRecordAmountCents(input.unitPrice);
+      const byItem = input.unitPrice.trim() !== '';
+      const count = Number(input.qty.trim() || 1);
+      if (byItem && (!priceCents || !Number.isSafeInteger(count) || count < 1)) {
+        return invalid('请输入有效的单价与数量');
       }
+      const cents = byItem && priceCents ? priceCents * count : liveRecordAmountCents(input.amount);
+      if (!cents || cents <= 0 || !Number.isSafeInteger(cents)) return invalid('先输入有效金额（或单价 × 数量）');
+      // 使用成员列表的稳定顺序分配尾差，不依赖选择控件的点击顺序。
+      const participants = activeMemberIds.filter((id) => expenseParticipantIds.includes(id));
       const day = trip.days.find((item) => item.day_no === dayNo);
+      const date = input.date ?? day?.date;
       const parts: string[] = [];
       if (node) {
         parts.push(`D${node.day_no} ${node.label}`, node.text);
@@ -511,37 +622,60 @@ export function useLiveRecord(
       } else {
         parts.push(`D${dayNo} 当天`);
       }
-      if (priceCents) parts.push(`· 单价 ¥${(priceCents / 100).toFixed(2)} × ${count}`);
+      if (byItem && priceCents) parts.push(`· 单价 ¥${(priceCents / 100).toFixed(2)} × ${count}`);
       if (input.note.trim()) parts.push(`· 备注：${input.note.trim()}`);
-      const budgetItemId = (input.budgetItemId ?? '').trim();
-      try {
-        const shares = sharesToRecord(computeShares(cents, 'equal', participants));
-        const expense: Expense = {
-          id: newId('exp'),
-          occurred_on: input.date ?? day?.date ?? todayIso(),
-          phase_auto: true,
-          category: input.category,
-          payment_method: '未指定',
-          payer_id: payerId,
-          amount: cents,
-          currency: 'CNY',
-          unit_basis: priceCents ? 'per_item' : 'per_group',
-          ...(priceCents ? { unit_price: priceCents, quantity: count } : {}),
-          split_mode: 'equal',
-          participants,
-          shares,
-          note: parts.join(' ').slice(0, 200),
-          budget_item_id: budgetItemId === '' ? null : budgetItemId,
-          node_key: node ? node.key : null,
-        };
-        const saved = await services.expenses.createExpense(planId, expense);
-        reload();
-        return { ok: true, saved, message: recordedMessage(saved) };
-      } catch (cause) {
-        return { ok: false, message: cause instanceof Error ? cause.message : '记账失败' };
+      const fields = {
+        phase_auto: true,
+        category: input.category,
+        payment_method: '未指定',
+        payer_id: expensePayerId,
+        amount: cents,
+        currency: 'CNY',
+        unit_basis: byItem ? 'per_item' : 'per_group',
+        ...(byItem && priceCents ? { unit_price: priceCents, quantity: count } : {}),
+        split_mode: 'equal',
+        participants,
+        note: parts.join(' '),
+        budget_item_id: input.budgetItemId?.trim() || null,
+        node_key: node?.key ?? null,
+      } as const;
+      // 包含原文和实际落库字段；日期缺省时保留首次提交当天，跨午夜重试不改变发生日期。
+      const key = JSON.stringify([dayNo, date ?? null, input.amount, input.qty, input.unitPrice, input.note, fields]);
+      if (session.active) {
+        return session.active.attempt.key === key
+          ? session.active.promise
+          : invalid('正在确认上一笔记账，请稍候再提交');
       }
+      const attempt = session.attempt?.key === key ? session.attempt : {
+        key,
+        expense: {
+          id: newId('exp'),
+          occurred_on: date ?? todayIso(),
+          created_at: new Date().toISOString(),
+          ...fields,
+          shares: sharesToRecord(computeShares(cents, 'equal', participants)),
+        },
+      };
+      session.attempt = attempt;
+      const promise = Promise.resolve().then(async (): Promise<LiveRecordResult> => {
+        try {
+          if (sessionRef.current !== session) return invalidExpense('计划或账号已切换，请重新打开记账');
+          if (latestBlockedReason.current) return invalidExpense(latestBlockedReason.current);
+          const saved = await services.expenses.createExpense(planId, attempt.expense, attempt.expense.id);
+          if (session.attempt === attempt) session.attempt = null;
+          if (sessionRef.current !== session) return invalidExpense('计划或账号已切换，请在原计划核对账单');
+          void reload();
+          return { ok: true, saved, message: recordedMessage(saved) };
+        } catch (cause) {
+          return failedExpense(cause);
+        } finally {
+          session.active = null;
+        }
+      });
+      session.active = { attempt, promise };
+      return promise;
     },
-    [board.modes, board.others, payerId, planId, reload, teamMembers, trip.days, services],
+    [activeMemberIds, board.modes, board.others, expenseParticipantIds, expensePayerId, planId, reload, session, trip.days, services],
   );
 
   const record = useCallback(
@@ -604,7 +738,15 @@ export function useLiveRecord(
     deleteBill,
     memberCount: teamMembers.length,
     members: teamMembers,
-    loading: canRecord && members === undefined,
+    loading,
+    expenseMembers,
+    expenseSelfMemberId,
+    expensePayerId,
+    setExpensePayerId,
+    expenseParticipantIds,
+    setExpenseParticipantIds,
+    expenseRecordBlockedReason,
+    resetExpenseDraft,
     modes: board.modes,
     skipped: board.skipped,
     others: board.others,

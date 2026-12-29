@@ -905,26 +905,31 @@ async function createExpenseWithBaseline(
   planId: string,
   expense: Expense,
   baseline: SyncBaseline,
+  mutationId: string,
 ): Promise<Expense> {
   const result = await executeSyncCommand(
     planId,
     'expense.create',
     toCreateExpenseCommandPayload(expense),
     String(baseline.revision),
-    newId('mut'),
+    mutationId,
   );
   return expenseFromCommandResult(planId, result);
 }
 
 /** 新增账单（已绑定计划走 `expense.create`，未绑定走旧路由）。 */
-export async function createExpense(planId: string, expense: Expense): Promise<Expense> {
+export async function createExpense(
+  planId: string,
+  expense: Expense,
+  mutationId = newId('mut'),
+): Promise<Expense> {
   const baseline = await readOptionalSyncBaseline(planId);
-  if (baseline) return createExpenseWithBaseline(planId, expense, baseline);
+  if (baseline) return createExpenseWithBaseline(planId, expense, baseline, mutationId);
   try {
-    return await expenseApi.create(planId, expense, newId('mut'));
+    return await expenseApi.create(planId, expense, mutationId);
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
-    return createExpenseWithBaseline(planId, expense, await getSyncBaseline(planId));
+    return createExpenseWithBaseline(planId, expense, await getSyncBaseline(planId), mutationId);
   }
 }
 

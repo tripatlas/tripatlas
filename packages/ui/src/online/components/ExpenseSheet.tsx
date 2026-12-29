@@ -1,9 +1,7 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
-import IconButton from '@mui/material/IconButton';
 import DialogContent from '@mui/material/DialogContent';
 import { BackDrawer } from './BackOverlays.js';
 import { getFloatingLayer } from './FloatingNotice.js';
-import Icon from './Icon.js';
 import { isTextEntry, isViewportShrunkByKeyboard } from '../lib/keyboard.js';
 import './ExpenseSheet.css';
 
@@ -17,15 +15,17 @@ interface ExpenseSheetProps {
   panelId?: string;
   backRef?: Ref<HTMLButtonElement>;
   backLabel?: string;
+  backDisabled?: boolean;
 }
 
 /** 记账与行程共用手机抽屉。表单的 body 是唯一滚动区，操作栏与其平级。 */
 export function ExpenseSheet({
-  open, title, busy, onBack, children, context, panelId, backRef, backLabel,
+  open, title, busy, onBack, children, context, panelId, backRef, backLabel, backDisabled = false,
 }: ExpenseSheetProps): JSX.Element {
   const heading = useId();
   const [sheet, setSheet] = useState<HTMLDivElement | null>(null);
   const dragStart = useRef<number | null>(null);
+  const suppressClick = useRef(false);
   useLayoutEffect(() => {
     if (!sheet) return;
     const layer = getFloatingLayer();
@@ -65,7 +65,7 @@ export function ExpenseSheet({
       active.blur();
       return;
     }
-    onBack();
+    if (!backDisabled) onBack();
   }
 
   return (
@@ -85,27 +85,32 @@ export function ExpenseSheet({
         ...(panelId && { 'data-testid': panelId, 'data-ti-edit': 'rec', 'data-ta-overlay': 'panel' }),
       }}
     >
-      <div className="ta-sheet-handle" aria-hidden="true"
+      <button type="button" className="ta-expense-sheet__handle" ref={backRef}
+        disabled={busy || backDisabled} aria-label={backLabel ?? '返回'}
+        data-testid={panelId ? 'record-close' : 'expense-dialog-close'}
+        onMouseDown={(event) => event.preventDefault()}
         onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          suppressClick.current = false;
           dragStart.current = event.clientY;
           event.currentTarget.setPointerCapture?.(event.pointerId);
         }}
         onPointerCancel={() => { dragStart.current = null; }}
         onPointerUp={(event) => {
+          if (!event.isPrimary) return;
           const start = dragStart.current;
           dragStart.current = null;
-          if (start !== null && event.clientY - start >= 60) back();
+          if (start === null) return;
+          const distance = event.clientY - start;
+          suppressClick.current = Math.abs(distance) > 10;
+          if (distance >= 60) back();
+        }}
+        onClick={(event) => {
+          if (event.detail === 0 || !suppressClick.current) back();
+          suppressClick.current = false;
         }}
       />
-      <header className="ta-sheet-head ta-expense-sheet__header">
-        <IconButton className="ta-sheet-head__close" ref={backRef} disabled={busy}
-          aria-label={backLabel ?? '返回'} data-testid={panelId ? 'record-close' : 'expense-dialog-close'}
-          onMouseDown={(event) => event.preventDefault()} onClick={back}>
-          <Icon name="arrow-left" size={20} />
-          {backLabel && <span className="ta-sr-only">{backLabel}</span>}
-        </IconButton>
-        <h2 className="ta-sr-only" id={heading}>{title}{context && `：${context}`}</h2>
-      </header>
+      <h2 className="ta-sr-only" id={heading}>{title}{context && `：${context}`}</h2>
       <DialogContent className="ta-expense-dialog__content">{children}</DialogContent>
     </BackDrawer>
   );
