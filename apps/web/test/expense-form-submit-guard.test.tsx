@@ -183,7 +183,7 @@ function submitButton(): HTMLButtonElement {
 
 describe('账单提交防重入', () => {
   it('新增账单双击与连续回车只调用一次创建，提交期间禁用保存', async () => {
-    const { services, createExpense } = makeServices();
+    const { services, createExpense, listExpensesAll } = makeServices();
     const pending = deferred<Expense>();
     createExpense.mockImplementationOnce(() => pending.promise);
     renderExpenseTab(services);
@@ -201,11 +201,34 @@ describe('账单提交防重入', () => {
     expect(createExpense.mock.calls[0]?.[0]).toBe('plan-x');
     expect(submitButton().disabled).toBe(true);
 
+    const saved = makeExpense({ id: 'e-new', amount: 1200, shares: { m1: 600, m2: 600 } });
+    listExpensesAll.mockResolvedValue([saved, makeExpense()]);
     await act(async () => {
-      pending.resolve(makeExpense({ id: 'e-new', amount: 1200, shares: { m1: 600, m2: 600 } }));
+      pending.resolve(saved);
     });
     await waitFor(() => expect(screen.queryByTestId('expense-form')).toBeNull());
     expect(createExpense).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('已记 ¥12.00 · 餐饮')).toBeTruthy();
+    fireEvent.click(screen.getByText('查看这笔'));
+    const detail = await screen.findByTestId('expense-detail');
+    expect(detail.textContent).toContain('整笔金额¥12.00');
+    expect(detail.textContent).toContain('本笔净垫付¥6.00');
+    fireEvent.click(screen.getByLabelText('返回账单'));
+    expect(screen.queryByTestId('expense-detail')).toBeNull();
+  });
+
+  it('保存后刷新未返回该记录时，不从写入响应绕过可见范围打开明细', async () => {
+    const { services, createExpense } = makeServices();
+    createExpense.mockResolvedValueOnce(makeExpense({ id: 'hidden', note: '不可见明细' }));
+    renderExpenseTab(services);
+    await waitForExpenseData();
+    fireEvent.click(screen.getByTestId('add-expense'));
+    await screen.findByTestId('expense-form');
+    fillAmount('10');
+    fireEvent.click(submitButton());
+    expect(await screen.findByText('已记 ¥10.00 · 餐饮')).toBeTruthy();
+    expect(screen.queryByText('查看这笔')).toBeNull();
+    expect(screen.queryByText('不可见明细')).toBeNull();
   });
 
   it('新增保存失败后恢复可再次提交', async () => {
@@ -222,6 +245,9 @@ describe('账单提交防重入', () => {
     fireEvent.click(submitButton());
 
     await waitFor(() => expect(screen.getByText('网络异常')).toBeTruthy());
+    expect(screen.getByTestId('expense-form').querySelector('[role="alert"]')?.textContent).toContain('网络异常');
+    expect((screen.getByTestId('expense-unit-price') as HTMLInputElement).value).toBe('12');
+    expect(submitButton().textContent).toContain('重试保存');
     await waitFor(() => expect(submitButton().disabled).toBe(false));
     expect(screen.getByTestId('expense-form')).toBeTruthy();
     expect(createExpense).toHaveBeenCalledTimes(1);

@@ -22,12 +22,13 @@ import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import TextField from '@mui/material/TextField';
-import { money } from '../lib/format.js';
+import { billMoney, money } from '../lib/format.js';
 import { ADD_PLACE_TESTID } from '../lib/inlineEdit.js';
 import { trimRowActions } from '../lib/rowActions.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { useCustomModal } from '../hooks/useCustomModal.js';
 import { useBackOverlay } from './BackOverlays.js';
+import { FloatingNotice, FloatingNotices } from './FloatingNotice.js';
 import type { LiveNode, LiveSlot } from '@tripatlas/core/live';
 import {
   EXPENSE_CATEGORIES,
@@ -195,7 +196,28 @@ export function RecordOverlay({
   /** 当前表单对应的 openKey：切换节点时在渲染期同步重置，避免先画出上一个节点的内容再跳变。 */
   const [formForKey, setFormForKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [message, setMessage] = useState<(LiveRecordResult & { retry?: boolean }) | null>(null);
+  const [viewing, setViewing] = useState<Expense | null>(null);
+  const amountRef = useRef<HTMLInputElement>(null);
+  const returnRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const session = useRef(0);
+  useEffect(() => {
+    session.current += 1;
+  }, [openKey]);
+  useEffect(() => {
+    if (viewing) returnRef.current?.focus();
+    else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      amountRef.current?.focus();
+    }
+  }, [viewing]);
+  const back = (): void => {
+    if (busy) return;
+    if (!viewing) return onOpenChange('');
+    setViewing(null);
+    restoreFocus.current = true;
+  };
   const [dayPanelHost, setDayPanelHost] = useState<HTMLElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
@@ -240,6 +262,7 @@ export function RecordOverlay({
     const category = openNode?.category ?? '其他';
     const dayNo = openNode ? openNode.day_no : dayOpen ?? 0;
     setFormForKey(openKey);
+    setViewing(null);
     setForm({
       ...EMPTY_FORM,
       category,
@@ -491,40 +514,25 @@ export function RecordOverlay({
     decorateRef.current();
   }, [canRecord, spendOfNode, spendOfDay, spendOfGroup, currentKey, skipped, modes, others, nodes, openKey, narrow]);
 
-  /** 提交（节点视角）。 */
-  const submit = async (node: LiveNode): Promise<void> => {
+  const submit = async (node: LiveNode | null, dayNo: number): Promise<void> => {
+    const current = session.current;
     setBusy(true);
     setMessage(null);
     try {
-      const result = await onRecord(node, form);
-      setMessage({ ok: result.ok, text: result.message });
+      const result = node ? await onRecord(node, form) : await onRecordDay?.(dayNo, form);
+      if (!result || current !== session.current) return;
+      setMessage({ ...result, retry: !result.ok });
       if (result.ok) {
         // 保留本次选的分类与预算项，只清空金额 / 数量 / 备注，方便继续记同类下一笔。
-        setForm((prev) => ({
+        setForm((prev) => prev !== form ? prev : ({
           ...EMPTY_FORM,
           category: prev.category,
           budgetItemId: prev.budgetItemId ?? '',
         }));
       }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  /** 提交（当天视角）。 */
-  const submitDay = async (dayNo: number): Promise<void> => {
-    if (!onRecordDay) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const result = await onRecordDay(dayNo, form);
-      setMessage({ ok: result.ok, text: result.message });
-      if (result.ok) {
-        setForm((prev) => ({
-          ...EMPTY_FORM,
-          category: prev.category,
-          budgetItemId: prev.budgetItemId ?? '',
-        }));
+    } catch (cause) {
+      if (current === session.current) {
+        setMessage({ ok: false, retry: true, message: cause instanceof Error ? cause.message : '记账失败' });
       }
     } finally {
       setBusy(false);
@@ -541,7 +549,24 @@ export function RecordOverlay({
     );
     /** 当前分类下的预算项（切换分类后联动换到对应类别）。 */
     const categoryItems = dayBudgetItems.filter((item) => item.category === form.category);
-    const dayBills = node ? (billsOfNode?.(node.key) ?? []) : (billsOfDay?.(dayNo) ?? []);
+    const bills = node ? (billsOfNode?.(node.key) ?? []) : (billsOfDay?.(dayNo) ?? []);
+    const dayBills = viewing ? [bills.find((bill) => bill.id === viewing.id) ?? viewing] : bills;
+    const saved = message?.saved;
+    const notice = message?.ok ? (
+      <FloatingNotice
+        open
+        tone="success"
+        testId="record-message"
+        onClose={() => setMessage(null)}
+        action={saved && (
+          <Button size="small" onClick={() => { setViewing(saved); setMessage(null); }}>
+            查看这笔
+          </Button>
+        )}
+      >
+        {message.message}
+      </FloatingNotice>
+    ) : null;
     const changeBillCategory = async (bill: Expense, nextCategory: ExpenseCategory): Promise<void> => {
       if (!onUpdateBill) return;
       const bound = dayBudgetItems.find(
@@ -558,7 +583,7 @@ export function RecordOverlay({
           category: nextCategory,
           budget_item_id: bound?.id ?? null,
         });
-        setMessage({ ok: result.ok, text: result.message });
+        setMessage(result);
       } finally {
         setBusy(false);
       }
@@ -569,7 +594,7 @@ export function RecordOverlay({
       setMessage(null);
       try {
         const result = await onDeleteBill(bill.id);
-        setMessage({ ok: result.ok, text: result.message });
+        setMessage(result);
       } finally {
         setBusy(false);
       }
@@ -581,7 +606,7 @@ export function RecordOverlay({
             {node ? node.text : `第 ${dayNo} 天`}
           </span>
           <div className="ta-rec__head-actions">
-            {skipNode ? (
+            {skipNode && !viewing ? (
               <button
                 type="button"
                 className={isSkipped ? 'ta-rec__chip on' : 'ta-rec__chip'}
@@ -595,12 +620,15 @@ export function RecordOverlay({
               type="button"
               className="ta-rec__close"
               data-testid="record-close"
-              onClick={() => onOpenChange('')}
+              ref={returnRef}
+              disabled={busy}
+              onClick={back}
             >
-              收起
+              {viewing ? (node ? '返回原地点' : '返回当天') : '收起'}
             </button>
           </div>
         </div>
+        {!viewing && <>
         {node?.modes && node.modes.length > 0 ? (
           <div className="ta-rec__modes" data-testid="record-modes">
             <div className="ta-rec__chips">
@@ -655,6 +683,7 @@ export function RecordOverlay({
             <input
               className="ta-rec__input"
               data-testid="record-amount"
+              ref={amountRef}
               inputMode="decimal"
               placeholder="0.00"
               value={form.amount}
@@ -738,28 +767,32 @@ export function RecordOverlay({
             size="small"
             variant="contained"
             data-testid="record-submit"
-            disabled={busy}
-            onClick={() => {
-              if (node) void submit(node);
-              else void submitDay(dayNo);
-            }}
+            disabled={busy || (!node && !onRecordDay)}
+            onClick={() => void submit(node, dayNo)}
           >
-            {busy ? '记录中…' : '记一笔'}
+            {busy ? '记录中…' : message?.retry ? '重试' : '记一笔'}
           </Button>
         </div>
-        {message ? (
+        {notice && (narrow ? (
+          <div style={{ position: 'fixed', top: 'calc(12px + env(safe-area-inset-top))', insetInline: 8 }}>
+            {notice}
+          </div>
+        ) : <FloatingNotices>{notice}</FloatingNotices>)}
+        {message && !message.ok ? (
           <p
+            role="alert"
             className="ta-small"
             data-testid="record-message"
-            style={{ margin: 0, color: message.ok ? 'var(--accent)' : 'var(--warn-ink)' }}
+            style={{ margin: 0, color: 'var(--warn-ink)' }}
           >
-            {message.text}
+            {message.message}
           </p>
         ) : null}
+        </>}
         {dayBills.length > 0 ? (
           <div className="ta-rec__bills" data-testid="record-bills">
             <span className="ta-rec__label">
-              {node ? '该节点已记' : '当天已记'} {dayBills.length} 笔
+              {viewing ? '刚记的账单' : `${node ? '该节点已记' : '当天已记'} ${dayBills.length} 笔`}
             </span>
             <ul className="ta-rec__billlist">
               {dayBills.map((bill) => (
@@ -774,7 +807,7 @@ export function RecordOverlay({
                     variant="standard"
                     className="ta-rec__billcat"
                     value={bill.category}
-                    disabled={busy || !onUpdateBill}
+                    disabled={busy || !!viewing || !onUpdateBill}
                     onChange={(event) =>
                       void changeBillCategory(bill, event.target.value as ExpenseCategory)
                     }
@@ -797,13 +830,13 @@ export function RecordOverlay({
                       </MenuItem>
                     ))}
                   </Select>
-                  <span className="ta-rec__billnote">
+                  <span className="ta-rec__billnote" style={viewing ? { whiteSpace: 'normal', overflowWrap: 'anywhere' } : undefined}>
                     {bill.note?.trim() || '未填写备注'}
                   </span>
                   <span className="ta-rec__billamt">
-                    {money(typeof bill.amount === 'number' ? bill.amount : 0)}
+                    {billMoney(bill.amount_cny ?? bill.amount)}
                   </span>
-                  <button
+                  {viewing ? null : <button
                     type="button"
                     className="ta-rec__billdel"
                     data-testid="record-bill-delete"
@@ -813,7 +846,7 @@ export function RecordOverlay({
                     onClick={() => void removeBill(bill)}
                   >
                     删
-                  </button>
+                  </button>}
                 </li>
               ))}
             </ul>
@@ -853,10 +886,10 @@ export function RecordOverlay({
     };
   }, [panelOpen, narrow, host]);
 
-  useCustomModal(panelOpen && narrow, panelRef, () => onOpenChange(''), {
+  useCustomModal(panelOpen && narrow, panelRef, back, {
     id: openNode ? `record-overlay-${openNode.key}` : dayOpen !== null ? `record-overlay-day-${dayOpen}` : 'record-overlay',
   });
-  useBackOverlay(panelOpen && !narrow, () => onOpenChange(''), 'record-overlay-inline');
+  useBackOverlay(panelOpen && !narrow, back, 'record-overlay-inline');
 
   if (!host) return null;
 
@@ -872,7 +905,7 @@ export function RecordOverlay({
               // 属于模态自身的一部分：useCustomModal 的兄弟 inert 处理会跳过它，点遮罩才能关闭抽屉。
               data-ta-modal-root="true"
               aria-hidden="true"
-              onClick={() => onOpenChange('')}
+              onClick={back}
             />,
             document.body,
           )

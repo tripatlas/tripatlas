@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
@@ -57,6 +58,8 @@ export interface ExpenseFormProps {
   onCancel?: () => void;
   /** 提交中。 */
   busy?: boolean;
+  /** 写入失败时保留表单，在操作区旁持续显示原因。 */
+  saveError?: string | null;
 }
 
 /** 口径说明文案。 */
@@ -147,6 +150,7 @@ export function ExpenseForm({
   defaultDate,
   dayDates = [],
   onSubmit,
+  saveError,
   onCancel,
   busy = false,
 }: ExpenseFormProps): JSX.Element {
@@ -647,6 +651,7 @@ export function ExpenseForm({
         </section>
       </div>
 
+      {saveError ? <Alert severity="error" sx={{ overflowWrap: 'anywhere' }}>{saveError}</Alert> : null}
       <div className="ta-expense-form__actions">
         {onCancel ? (
           <Button type="button" variant="outlined" onClick={onCancel} data-testid="expense-cancel">
@@ -654,7 +659,7 @@ export function ExpenseForm({
           </Button>
         ) : null}
         <Button type="submit" variant="contained" disabled={busy} data-testid="expense-submit">
-          保存
+          {saveError ? '重试保存' : '保存'}
         </Button>
       </div>
     </form>

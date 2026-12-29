@@ -15,6 +15,17 @@ export function money(cents: number): string {
   return formatCents(cents);
 }
 
+/** 账单使用固定两位小数，整数金额也显示角分。 */
+export function billMoney(cents: number): string {
+  const text = money(cents);
+  return text.includes('.') ? text : `${text}.00`;
+}
+
+/** 快记与详细表单均以写入结果确认金额和类别。 */
+export function recordedMessage(expense: { amount: number; amount_cny?: number | null; category: string }): string {
+  return `已记 ${billMoney(expense.amount_cny ?? expense.amount)} · ${expense.category}`;
+}
+
 /** 元 → 展示文本（¥1,234）。 */
 export function yuan(value: number): string {
   return formatYuan(value);

@@ -2,7 +2,8 @@
  * 「记一笔」叠加层：筛选重画后仍可用、面板输入不丢、与 inlineEdit 点击不冲突。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor, within } from '@testing-library/react';
+import { createExpense } from '../src/services/http/onlineApi';
 import { useEffect, useRef, useState } from 'react';
 import { buildLiveNodes } from '@tripatlas/core/live';
 import type { Expense, Member, TripData } from '@tripatlas/core/types';
@@ -64,6 +65,8 @@ function Harness({ trip }: { trip: TripData }): JSX.Element {
         spendOfNode={live.spendOfNode}
         spendOfDay={live.spendOfDay}
         spendOfGroup={live.spendOfGroup}
+        billsOfNode={live.billsOfNode}
+        billsOfDay={live.billsOfDay}
         openKey={openKey}
         onOpenChange={setOpenKey}
         onRecord={live.record}
@@ -102,6 +105,33 @@ function stubNarrowViewport(): void {
 }
 
 describe('RecordOverlay · 筛选重画与面板', () => {
+  it('当天记账失败保留输入，重试按单价和数量保存，查看后继续同类录入', async () => {
+    const view = render(<Harness trip={buildReferenceTrip()} />);
+    const buttons = await view.findAllByTestId('record-day-button');
+    fireEvent.click(buttons[0]!);
+    const panel = within(await view.findByTestId('record-day-panel'));
+    const fill = (field: string, value: string): void => {
+      fireEvent.change(panel.getByTestId(`record-${field}`), { target: { value } });
+    };
+    fill('category', '餐饮');
+    fill('qty', '2');
+    fill('unit-price', '134');
+    fill('note', '午饭');
+    vi.mocked(createExpense).mockRejectedValueOnce(new Error('保存未完成'));
+    fireEvent.click(panel.getByTestId('record-submit'));
+    expect((await panel.findByRole('alert')).textContent).toContain('保存未完成');
+    expect((panel.getByTestId('record-note') as HTMLInputElement).value).toBe('午饭');
+    fireEvent.click(panel.getByText('重试'));
+    await view.findByText('已记 ¥268.00 · 餐饮');
+    expect(store.expenses).toHaveLength(1);
+    fireEvent.click(view.getByText('查看这笔'));
+    expect(panel.getByTestId('record-bill').textContent).toContain('午饭');
+    fireEvent.click(panel.getByText('返回当天'));
+    expect((panel.getByTestId('record-category') as HTMLInputElement).value).toBe('餐饮');
+    expect((panel.getByTestId('record-unit-price') as HTMLInputElement).value).toBe('');
+    expect(panel.queryByRole('alert')).toBeNull();
+  });
+
   it('打开面板输入备注后点日期筛选：面板不丢输入；筛掉再筛回仍保留', async () => {
     const trip = buildReferenceTrip();
     const nodes = buildLiveNodes(trip);
@@ -327,6 +357,15 @@ describe('RecordOverlay · 筛选重画与面板', () => {
       expect(store.expenses.length).toBe(1);
     });
     expect(store.expenses[0]?.note).toContain('手机记一笔');
+    const sheet = within(panel);
+    const inspect = await sheet.findByText('查看这笔');
+    expect(amount.value).toBe('');
+    fireEvent.change(amount, { target: { value: '25' } });
+    fireEvent.click(inspect);
+    expect(sheet.getByTestId('record-bill').getAttribute('data-expense-id')).toBe(store.expenses[0]?.id);
+    fireEvent.click(sheet.getByText('返回原地点'));
+    expect((sheet.getByTestId('record-amount') as HTMLInputElement).value).toBe('25');
+    expect(document.activeElement).toBe(sheet.getByTestId('record-amount'));
 
     fireEvent.click(panel.querySelector<HTMLButtonElement>('[data-testid="record-close"]')!);
     await waitFor(() => {

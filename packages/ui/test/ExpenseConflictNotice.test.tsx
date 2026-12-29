@@ -138,6 +138,7 @@ describe('账单范围与筛选', () => {
     expect(screen.queryByTestId(prefix + 'even')).toBeNull();
     expect(screen.getByTestId(prefix + 'meal').textContent).toContain('¥60');
     expect(screen.getByTestId(prefix + 'paid')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
     fireEvent.click(screen.getByRole('checkbox', { name: '仅我付款' }));
     expect(screen.queryByTestId(prefix + 'meal')).toBeNull();
     expect(screen.getByTestId(prefix + 'paid')).toBeTruthy();
@@ -158,7 +159,9 @@ describe('账单范围与筛选', () => {
     expect(row.textContent).toContain('住宿');
     expect(within(row).queryByRole('button')).toBeNull();
     expect(document.body.textContent).not.toMatch(/私人备注|private.jpg|小周|¥300|团队总支出/);
+    if (width === 390) fireEvent.click(screen.getByRole('button', { name: '查看结算' }));
     expect(document.body.textContent).toContain('应付 ¥100');
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
     fireEvent.click(screen.getByRole('checkbox', { name: '仅我付款' }));
     expect(screen.getByText('当前筛选没有结果')).toBeTruthy();
     expect(screen.queryByText('还没有账单')).toBeNull();
@@ -167,11 +170,44 @@ describe('账单范围与筛选', () => {
     expect(harness.listExpensesAll).toHaveBeenCalledTimes(1);
   });
 
+  it.each([1280, 390])('在 %ipx 按发生日和创建时间倒序，查看保存份额与尾差，返回原筛选', async (width) => {
+    vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: width <= 768 && media.includes('max-width:768px'),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }));
+    const prefix = width === 390 ? 'expense-card-' : 'expense-row-';
+    const latest = { ...paidByOwner, amount: 26800, note: '青川老街午餐', occurred_on: '2026-01-03',
+      created_at: '2026-01-03T15:00:00Z', shares: { m0: 8933, m1: 8934, m2: 8933 } };
+    makeHarness({ rows: [meal, { ...latest, id: 'early', note: '早餐', created_at: '2026-01-03T08:00:00Z' }, latest] }).mount();
+    await screen.findByTestId(prefix + 'paid');
+    expect(screen.getAllByTestId(new RegExp(`^${prefix}`)).map((row) => row.dataset.testid)).toEqual(
+      ['paid', 'early', 'meal'].map((id) => prefix + id));
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    fireEvent.mouseDown(screen.getAllByRole('combobox')[1]!);
+    fireEvent.click(await screen.findByRole('option', { name: '住宿' }));
+    fireEvent.click(screen.getByRole('button', { name: '收起筛选' }));
+    expect(screen.getByText('全部阶段 · 住宿 · 2 笔')).toBeTruthy();
+    expect(screen.getByText('筛选小计').textContent).toContain('¥536.00');
+    const row = screen.getByTestId(prefix + 'paid');
+    fireEvent.click(within(row).getByText('我承担 ¥89.34'));
+    const detail = await screen.findByTestId('expense-detail');
+    expect(detail.textContent).toContain('青川老街午餐');
+    expect(detail.textContent).toContain('付款人本笔净垫付¥178.66');
+    expect(detail.textContent).toContain('小周（我） · 含尾差 1 分¥89.34');
+    expect(within(detail).getAllByText('¥89.33')).toHaveLength(2);
+    expect(detail.textContent).not.toContain('结算建议');
+    fireEvent.click(screen.getByRole('button', { name: '返回账单' }));
+    expect(screen.getByTestId(prefix + 'paid')).toBe(row);
+    expect(screen.getByText('全部阶段 · 住宿 · 2 笔')).toBeTruthy();
+    expect(screen.queryByTestId(prefix + 'meal')).toBeNull();
+  });
+
   it('按阶段和类型组合筛空后可清除，行程外记录可单独查看', async () => {
     const harness = makeHarness({ rows: [meal, { ...paidByOwner, phase_auto: false, phase_id: 'day1' }] });
     harness.getActiveItinerary.mockResolvedValue({ data: { days: [] }, phases: [{ id: 'day1', name: '第一站' }] } as never);
     harness.mount();
     await screen.findByTestId('expense-row-meal');
+    expect(await screen.findAllByText('行程外')).toHaveLength(1);
+    expect(screen.getByText('行程外').parentElement?.textContent).toContain('实 ¥120');
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
     fireEvent.mouseDown(screen.getAllByRole('combobox')[0]!);
     fireEvent.click(await screen.findByRole('option', { name: '行程外' }));
     expect(screen.queryByTestId('expense-row-paid')).toBeNull();
@@ -261,6 +297,10 @@ describe('ExpenseTab · role-filtered settlement snapshot', () => {
     await act(async () => { fireEvent.click(screen.getByTestId('expense-load-retry')); });
     expectNoConclusion();
     await act(async () => retryConflicts.resolve([]));
+    if (width === 390) {
+      expect(screen.queryByTestId('settlement-panel')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '查看结算' }));
+    }
     expect(screen.getByTestId('settlement-panel').textContent).toContain('小周 → 小林 ¥60');
     expect(document.body.textContent).toContain('团队总支出（全部记录金额）¥120');
     const refreshing = pending<ExpenseSettlementSnapshot>();
@@ -429,6 +469,7 @@ describe('ExpenseTab · role-filtered settlement snapshot', () => {
     ] });
     harness.mount();
     expectNoConclusion();
+    if (width === 390) fireEvent.click(await screen.findByRole('button', { name: '查看结算' }));
     await screen.findByText('我的账务');
     expect(screen.getAllByText('应收 ¥10')).toHaveLength(2);
     expect(document.body.textContent).not.toMatch(/团队总支出|小周|→|¥60/);

@@ -22,7 +22,7 @@ import {
   type OnlineKeyValueStorage,
   type OnlineServices,
 } from '../services.js';
-import { newId } from '../lib/format.js';
+import { newId, recordedMessage } from '../lib/format.js';
 import { parseYuanToCents, todayIso } from '@tripatlas/core/format';
 import { EXPENSE_CATEGORIES as COST_EXPENSE_CATEGORIES } from '@tripatlas/core/constants';
 import {
@@ -223,6 +223,8 @@ export interface LiveRecordInput {
 
 /** 记账结果（给 UI 显示的一句话）。 */
 export interface LiveRecordResult {
+  /** 创建成功时用于就地查看，不依赖列表刷新顺序。 */
+  saved?: Expense;
   /** 是否成功。 */
   ok: boolean;
   /** 给用户的一句话。 */
@@ -532,9 +534,9 @@ export function useLiveRecord(
           budget_item_id: budgetItemId === '' ? null : budgetItemId,
           node_key: node ? node.key : null,
         };
-        await services.expenses.createExpense(planId, expense);
+        const saved = await services.expenses.createExpense(planId, expense);
         reload();
-        return { ok: true, message: `已记 ${input.category} ¥${(cents / 100).toFixed(2)}` };
+        return { ok: true, saved, message: recordedMessage(saved) };
       } catch (cause) {
         return { ok: false, message: cause instanceof Error ? cause.message : '记账失败' };
       }

@@ -111,10 +111,12 @@ const PAGES = [
     name: 'expenses',
     path: '/plans/p1/expenses',
     ready: '[data-testid="plan-workspace-header"]',
-    readyAfter: '[data-testid="edit-expense-e1"]',
+    readyAfter: '[data-testid="expense-card-e1"], [data-testid="expense-row-e1"]',
     targets: KEY_TARGETS,
     checks: [
       workspaceChromeCheck(),
+      { type: 'visible-within-viewport', selector: '[data-testid="add-expense"]' },
+      { type: 'visible-within-viewport', selector: '[data-testid^="expense-card-"], [data-testid^="expense-row-"]' },
       mobileHeaderCheck({
         header: '.ta-plan-topbar',
         back: '.ta-plan-back--mobile',
