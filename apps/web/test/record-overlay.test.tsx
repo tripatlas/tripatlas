@@ -317,8 +317,10 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     expect(saved.others?.[segment.key]).toBe('朋友来接');
   });
 
-  it('手机窄屏：记一笔面板直接挂到 body 底部抽屉，不受宿主 DOM 重画影响且可正常提交', async () => {
+  it('手机窄屏：共享抽屉挂到 body，返回先收键盘，保留行程上下文并可提交', async () => {
     stubNarrowViewport();
+    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight, scale: 1, offsetTop: 0 });
+    vi.stubGlobal('visualViewport', viewport);
     const trip = buildReferenceTrip();
     const nodes = buildLiveNodes(trip);
     const target = nodes.find((node) => node.day_no === 2 && node.kind === 'slot')!;
@@ -343,13 +345,26 @@ describe('RecordOverlay · 筛选重画与面板', () => {
       expect(hit).not.toBeNull();
       return hit!;
     });
-    expect(panel.parentElement).toBe(document.body);
-    expect(panel.classList.contains('ta-rec__panel--sheet')).toBe(true);
+    expect(panel.closest('.MuiDrawer-root')?.parentElement).toBe(document.body);
+    expect(panel.classList.contains('ta-expense-drawer')).toBe(true);
+    expect(within(panel).getByRole('heading').textContent).toContain(target.text);
+    expect(within(panel).getByRole('button', { name: '保存' })).toBe(within(panel).getByTestId('record-submit'));
     expect(host.querySelector('[data-testid="record-panel"]')).toBeNull();
     expect(document.querySelector('[data-testid="record-backdrop"]')).not.toBeNull();
 
     const note = panel.querySelector<HTMLInputElement>('[data-testid="record-note"]')!;
     fireEvent.change(note, { target: { value: '手机记一笔' } });
+    note.focus();
+    viewport.height -= 280;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(panel.style.bottom).toBe('280px');
+    fireEvent.click(within(panel).getByRole('button', { name: '返回' }));
+    expect(document.activeElement).not.toBe(note);
+    expect(note.isConnected).toBe(true);
+    expect(note.value).toBe('手机记一笔');
+    viewport.height = window.innerHeight;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(panel.style.bottom).toBe('');
     const amount = panel.querySelector<HTMLInputElement>('[data-testid="record-amount"]')!;
     fireEvent.change(amount, { target: { value: '12' } });
     fireEvent.click(panel.querySelector<HTMLButtonElement>('[data-testid="record-submit"]')!);
@@ -359,6 +374,8 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     expect(store.expenses[0]?.note).toContain('手机记一笔');
     const sheet = within(panel);
     const inspect = await sheet.findByText('查看这笔');
+    expect(inspect.closest('[role="dialog"]')).toBe(panel);
+    expect(inspect.closest('.ta-expense-form__body, header')).toBeNull();
     expect(amount.value).toBe('');
     fireEvent.change(amount, { target: { value: '25' } });
     fireEvent.click(inspect);

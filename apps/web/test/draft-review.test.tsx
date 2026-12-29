@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   DraftWorkspacePage as SharedDraftWorkspacePage,
@@ -381,6 +381,39 @@ describe('草稿工作台 · 头部与编辑行程', () => {
     expect((screen.getByTestId('draft-edit-save') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it.each([399, 400])('草稿保存于 %i ms 落定：仅慢请求显示进度，成功提示持续 1800 ms', async (duration) => {
+    const { container } = renderWorkspace();
+    await screen.findByTestId('draft-workspace');
+    const host = await waitEditable(container);
+    await screen.findByTestId('draft-apply-open');
+    editSlot(host, '检验草稿保存反馈');
+
+    let finishSave: (() => void) | undefined;
+    vi.mocked(draftsApi.update).mockImplementationOnce((_draftId, trip) =>
+      new Promise((resolve) => {
+        finishSave = () => resolve({ ...makeDraft(), trip, payload: compileView(trip) });
+      }),
+    );
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('draft-edit-save'));
+    });
+    expect(draftsApi.update).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(399));
+    expect(screen.queryByTestId('draft-save-status')).toBeNull();
+    if (duration === 400) {
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.getByTestId('draft-save-status').textContent).toContain('草稿保存中…');
+    }
+
+    await act(async () => finishSave?.());
+    expect(screen.getByTestId('draft-save-status').textContent).toContain('草稿已保存');
+    act(() => vi.advanceTimersByTime(1_799));
+    expect(screen.getByTestId('draft-save-status').textContent).toContain('草稿已保存');
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByTestId('draft-save-status')).toBeNull();
+  });
+
   it('保存失败显示错误与重试，重试成功后恢复已保存', async () => {
     vi.mocked(draftsApi.update)
       .mockRejectedValueOnce(new Error('网络中断'))
@@ -395,18 +428,20 @@ describe('草稿工作台 · 头部与编辑行程', () => {
     await screen.findByTestId('draft-apply-open');
 
     editSlot(host, '保存失败后重试');
-    fireEvent.click(screen.getByTestId('draft-edit-save'));
-    await waitFor(() =>
-      expect(screen.getByTestId('draft-save-status').textContent).toContain('保存失败'),
-    );
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('draft-edit-save'));
+    });
+    expect(screen.getByTestId('draft-save-status').textContent).toContain('保存失败');
+    act(() => vi.advanceTimersByTime(60_000));
     expect(screen.getByTestId('draft-save-error').textContent).toContain('网络中断');
     // 失败后未保存内容仍在编辑会话里，保存按钮可再次点击。
     expect((screen.getByTestId('draft-edit-save') as HTMLButtonElement).disabled).toBe(false);
 
-    fireEvent.click(screen.getByTestId('draft-save-retry'));
-    await waitFor(() =>
-      expect(screen.getByTestId('draft-save-status').textContent).toContain('已保存'),
-    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('draft-save-retry'));
+    });
+    expect(screen.getByTestId('draft-save-status').textContent).toContain('已保存');
     expect(draftsApi.update).toHaveBeenCalledTimes(2);
     const retriedTrip = vi.mocked(draftsApi.update).mock.calls[1]![1];
     expect(retriedTrip.days[0]?.slot_overviews?.morning).toBe('保存失败后重试');

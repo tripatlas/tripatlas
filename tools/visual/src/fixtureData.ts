@@ -337,7 +337,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
     },
   ] as unknown as Member[];
 
-  const expenses = [
+  let expenses = [
     {
       id: 'e1',
       occurred_on: '2031-05-01',
@@ -377,13 +377,16 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
       note: '云岭景区接驳',
     },
   ] as unknown as Expense[];
-  const settlement = settleExpenses(expenses);
-  const balances = members.map(({ id }) => ({
-    member_id: id,
-    due: settlement.due[id] ?? 0,
-    paid: settlement.paid[id] ?? 0,
-    net: settlement.net[id] ?? 0,
-  }));
+  const getSettlement = () => {
+    const settlement = settleExpenses(expenses);
+    const balances = members.map(({ id }) => ({
+      member_id: id,
+      due: settlement.due[id] ?? 0,
+      paid: settlement.paid[id] ?? 0,
+      net: settlement.net[id] ?? 0,
+    }));
+    return { complete: true, balances, transfers: settlement.transfers, balanced: settlement.balanced };
+  };
 
   const conflicts: OnlineSyncConflict[] = [
     {
@@ -506,16 +509,13 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
     expenses: {
       listExpenses: async () => ({ items: expenses, total: expenses.length }),
       listExpensesAll: async () => expenses,
-      getSettlementBalances: async () => balances,
-      getSettlementSnapshot: async () => ({
-        complete: true,
-        balances,
-        transfers: settlement.transfers,
-        balanced: settlement.balanced,
-      }),
+      getSettlementBalances: async () => getSettlement().balances,
+      getSettlementSnapshot: async () => getSettlement(),
       createExpense: unsupported,
       updateExpense: unsupported,
-      deleteExpense: unsupported,
+      deleteExpense: async (_planId, expenseId) => {
+        expenses = expenses.filter((expense) => expense.id !== expenseId);
+      },
       restoreExpense: unsupported,
       uploadReceipt: unsupported,
       deleteReceipt: unsupported,

@@ -348,6 +348,20 @@ const PAGES = [
     targets: STANDARD_TARGETS,
   },
   {
+    name: 'expenses-undo',
+    path: '/plans/p1/expenses',
+    ready: '[data-testid="plan-workspace-header"]',
+    steps: [
+      { waitFor: '[data-testid="expense-card-e1"], [data-testid="expense-row-e1"] .ta-ledger__open',
+        click: '[data-testid="expense-card-e1"], [data-testid="expense-row-e1"] .ta-ledger__open' },
+      { waitFor: '[data-testid="delete-expense-e1"]', click: '[data-testid="delete-expense-e1"]' },
+    ],
+    readyAfter: '[data-testid="expense-undo"]',
+    settle: { ms: 500 },
+    targets: KEY_TARGETS,
+    checks: [workspaceChromeCheck(), { type: 'visible-within-viewport', selector: '[data-testid="expense-undo"]' }],
+  },
+  {
     name: 'expenses-create',
     path: '/plans/p1/expenses',
     ready: '[data-testid="plan-workspace-header"]',

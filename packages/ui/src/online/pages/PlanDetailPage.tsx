@@ -361,7 +361,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const pendingLeaveResolveRef = useRef<((allow: boolean) => void) | null>(null);
   const lastShareUrlRef = useRef<string | null>(null);
   const appliedIntentKeyRef = useRef<string | null>(null);
-  const draftsRedirectedRef = useRef<string | null>(null);
+  const draftsRedirectedRef = useRef<{ key: string; planId: string } | null>(null);
 
   const openArchives = useCallback((showAuto = false) => {
     setArchivesShowAuto(showAuto);
@@ -401,17 +401,25 @@ export function PlanWorkspaceLayout(): JSX.Element {
     // 草稿工作台覆盖层（/drafts/:draftId）由草稿页自身处理权限，不在这里重定向。
     if (!planId || overlayKind !== null || !readyMember || tab !== 'drafts' || canWriteItinerary) return;
     const key = `${planId}:${location.key}`;
-    if (draftsRedirectedRef.current === key) return;
-    draftsRedirectedRef.current = key;
+    if (draftsRedirectedRef.current?.key === key) return;
+    draftsRedirectedRef.current = { key, planId };
     bypassNextNavigationOnce();
     navigate(`/plans/${encodeURIComponent(planId)}/itinerary`, { replace: true, state: location.state ?? null });
+  }, [planId, overlayKind, readyMember, tab, canWriteItinerary]);
+
+  // 提示属于重定向后的行程页，等路由落定再显示，避免被离页清理消费。
+  useEffect(() => {
+    const pending = draftsRedirectedRef.current;
+    if (!pending || pending.key === `${planId}:${location.key}`) return;
+    draftsRedirectedRef.current = null;
+    if (pending.planId !== planId || rawTab !== 'itinerary') return;
     pushNotice({
       id: 'drafts-readonly-redirect',
       tone: 'info',
       text: '当前角色为行程只读成员，草稿仅对可编辑成员开放，已返回行程。',
-      autoHideMs: 4200,
+      autoHideMs: 5000,
     });
-  }, [planId, overlayKind, readyMember, tab, canWriteItinerary]);
+  }, [planId, location.key, rawTab, pushNotice]);
 
   /* ── 离开保护 ─────────────────────────────────────────── */
   const leaveGuardRef = useRef<WorkspaceLeaveGuard | null>(null);
@@ -518,7 +526,6 @@ export function PlanWorkspaceLayout(): JSX.Element {
           id: 'share-copy-success',
           tone: 'success',
           text: '已复制分享链接',
-          autoHideMs: 3200,
           testId: 'share-copy-notice',
           closeTestId: 'share-copy-close',
         });
@@ -569,7 +576,6 @@ export function PlanWorkspaceLayout(): JSX.Element {
           id: 'share-copy-success',
           tone: 'success',
           text: '已复制分享链接',
-          autoHideMs: 3200,
           testId: 'share-copy-notice',
           closeTestId: 'share-copy-close',
         });
@@ -636,7 +642,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
         id: 'undo-apply-success',
         tone: 'success',
         text: '已撤销应用，当前行程已恢复到应用前内容',
-        autoHideMs: 4000,
+        autoHideMs: 3000,
       });
       await shell.reload();
       reloadPlan();

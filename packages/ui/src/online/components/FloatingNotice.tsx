@@ -1,18 +1,32 @@
 /**
  * 页面级悬浮提示。
- * ---------------------------------------------------------------
- * - 非阻断状态/成功提示自动消失（缺省 4000ms，悬停或聚焦时暂停计时），不占文档流、不跨页常驻；
- * - 警告、错误、冲突、带撤销等重要提示默认保留到手动关闭或处理（调用方可显式传 `autoHideMs` 覆盖）；
- * - 所有页面与全局同步提示通过 Portal 挂到同一个固定层（`.ta-floating-layer`），纵向堆叠，互不重叠；
- * - 样式全部在 global.css 的 `.ta-floating-layer` / `.ta-floating-notice` 中，使用共享 token。
+ * 自动提示只显示最新一条，悬停或聚焦时暂停，不随路由迁移；常驻提示可与它并存。
+ * 自动提示在倒数 120ms 退出，结束时通知调用方；手动关闭仍同步通知。
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Children, isValidElement, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useOptionalLocation } from '../hooks/useOptionalLocation.js';
+import { getCurrentRouteEntry, subscribePlanUiStore } from '../lib/planUiStore.js';
 import { Icon, type IconName } from './Icon.js';
 
 export type FloatingTone = 'info' | 'success' | 'warn' | 'danger';
 
 const LAYER_ID = 'ta-floating-layer';
+const EXIT_MS = 120;
+
+// 替换只针对自动提示，不保留候选队列；同一页面的多个分组也遵循此规则。
+let latestAutomatic: (() => void) | undefined;
+
+function pathnameOutsideRouter(): string | undefined {
+  return getCurrentRouteEntry()?.path.split(/[?#]/, 1)[0];
+}
+
+function noticeText(content: ReactNode): string {
+  return Children.toArray(content).map((node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    return isValidElement<{ children?: ReactNode }>(node) ? noticeText(node.props.children) : '';
+  }).join('');
+}
 
 const TONE_ICONS: Record<FloatingTone, IconName> = {
   info: 'info',
@@ -60,7 +74,7 @@ export function FloatingNotices({ children, testId }: FloatingNoticesProps): JSX
 export interface FloatingNoticeProps {
   open: boolean;
   tone?: FloatingTone;
-  /** 自动消失毫秒数；不传时 info/success 4000ms、warn/danger 保留到手动关闭；0 表示保留到手动关闭。 */
+  /** 默认普通 success 1800ms，info 或含普通动作的 success 3000ms；warn/danger 或显式 0 常驻。 */
   autoHideMs?: number;
   onClose?: () => void;
   action?: ReactNode;
@@ -82,45 +96,142 @@ export function FloatingNotice({
   testId,
   children,
 }: FloatingNoticeProps): JSX.Element | null {
+  const pathname = useOptionalLocation()?.pathname;
+  const outsideRouter = pathname === undefined;
   const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  const [paused, setPaused] = useState(false);
+  const hasAction = Boolean(action);
+  const duration = tone === 'warn' || tone === 'danger'
+    ? 0
+    : autoHideMs ?? (tone === 'success' && !hasAction ? 1800 : 3000);
 
-  const effectiveAutoHideMs = autoHideMs ?? (tone === 'info' || tone === 'success' ? 4000 : 0);
+  // children 可以是每次 render 都重建的 React 节点，不能拿引用重置计时。
+  // 同一组件若发布同文案的新事件，调用方仍可用 key 区分（如记账/同步）。
+  const message = noticeText(children);
+  const lifetime = useMemo(() => ({ remaining: duration, consumed: false }), [
+    open, tone, duration, hasAction, message,
+  ]);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [phase, setPhase] = useState<'open' | 'exiting' | 'closed'>('open');
+  const stopTimer = useRef<(() => void) | undefined>(undefined);
+  const consume = useRef<(() => void) | undefined>(undefined);
+  const priorRoute = useRef({ pathname, open, hideAfterMs: duration, lifetime, onClose });
 
-  useEffect(() => {
-    if (!open) setPaused(false);
-  }, [open]);
+  useLayoutEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
 
-  useEffect(() => {
-    if (!open || effectiveAutoHideMs <= 0 || !onClose || paused) return undefined;
-    const timer = setTimeout(() => closeRef.current?.(), effectiveAutoHideMs);
-    return () => clearTimeout(timer);
-  }, [open, effectiveAutoHideMs, paused]);
+  useLayoutEffect(() => {
+    const before = priorRoute.current;
+    priorRoute.current = { pathname, open, hideAfterMs: duration, lifetime, onClose };
+    if (before.pathname === undefined || pathname === before.pathname ||
+        !before.open || !(before.hideAfterMs > 0) || before.lifetime.consumed) return;
+    if (before.lifetime === lifetime) consume.current?.();
+    // 保活分区在同一帧把 open 设为 false 时，仍消费离开的自动提示。
+    else if (!open) before.onClose?.();
+  }, [pathname, open, duration, lifetime, onClose]);
 
-  if (!open) return null;
+  useLayoutEffect(() => {
+    setPhase(lifetime.consumed ? 'closed' : 'open');
+    if (!open) {
+      setHovered(false);
+      setFocused(false);
+      return;
+    }
+    if (!(duration > 0) || lifetime.consumed) return;
+
+    const dismiss = (): void => {
+      // 已替换、导航或手动关闭的实例不会留下计时器或再次消费。
+      if (consume.current !== dismiss) return;
+      consume.current = undefined;
+      lifetime.consumed = true;
+      stopTimer.current?.();
+      setHovered(false);
+      setFocused(false);
+      setPhase('closed');
+      closeRef.current?.();
+    };
+    consume.current = dismiss;
+    const replace = latestAutomatic;
+    latestAutomatic = dismiss;
+    replace?.();
+
+    // 根部全局提示在 Router 外，复用现有会话路由栈的当前条目。
+    let previous = outsideRouter ? pathnameOutsideRouter() : undefined;
+    const unsubscribe = outsideRouter ? subscribePlanUiStore(() => {
+      const outside = pathnameOutsideRouter();
+      const before = previous;
+      previous = outside;
+      if (before !== undefined && outside !== before) dismiss();
+    }) : undefined;
+
+    return () => {
+      if (consume.current === dismiss) consume.current = undefined;
+      if (latestAutomatic === dismiss) latestAutomatic = undefined;
+      unsubscribe?.();
+    };
+  }, [open, duration, lifetime, outsideRouter]);
+
+  const paused = hovered || focused;
+  const closed = phase === 'closed';
+  useLayoutEffect(() => {
+    const dismiss = consume.current;
+    if (!open || !dismiss || closed || paused) return;
+
+    const reduceMotion = typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const started = Date.now();
+    const exitTimer = reduceMotion ? undefined : setTimeout(
+      () => setPhase('exiting'), Math.max(0, lifetime.remaining - EXIT_MS),
+    );
+    const closeTimer = setTimeout(dismiss, lifetime.remaining);
+    const stop = (): void => {
+      clearTimeout(exitTimer);
+      clearTimeout(closeTimer);
+    };
+    stopTimer.current = stop;
+    return () => {
+      stop();
+      lifetime.remaining = Math.max(0, lifetime.remaining - (Date.now() - started));
+      if (stopTimer.current === stop) stopTimer.current = undefined;
+    };
+  }, [open, lifetime, closed, paused]);
+
+  if (!open || closed) return null;
   return (
     <div
       className="ta-floating-notice"
       data-tone={tone}
+      data-exiting={phase === 'exiting' && !paused ? 'true' : undefined}
       role={tone === 'danger' ? 'alert' : 'status'}
       data-testid={testId}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
+      onMouseEnter={() => {
+        setHovered(true);
+        setPhase('open');
+      }}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => {
+        setFocused(true);
+        setPhase('open');
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
     >
       <span className="ta-floating-notice__icon" aria-hidden="true">
         <Icon name={TONE_ICONS[tone]} size={14} />
       </span>
       <div className="ta-floating-notice__body">{children}</div>
-      {action ? <div className="ta-floating-notice__action">{action}</div> : null}
+      {hasAction ? <div className="ta-floating-notice__action">{action}</div> : null}
       {onClose ? (
         <button
           type="button"
           className="ta-floating-notice__close"
           aria-label={closeLabel}
-          onClick={onClose}
+          onClick={() => {
+            if (duration > 0) consume.current?.();
+            else closeRef.current?.();
+          }}
           data-testid={closeTestId}
         >
           <Icon name="close" size={14} />

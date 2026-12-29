@@ -51,7 +51,7 @@ export interface WorkspaceNotice {
   tone: 'success' | 'info' | 'warn' | 'danger';
   text: string;
   /** 0 表示常驻直到手动关闭。 */
-  autoHideMs: number;
+  autoHideMs?: number;
   /** 可选中展示的 URL（复制失败等场景）。 */
   selectableUrl?: string;
   /** 重试动作标识。 */

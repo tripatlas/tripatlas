@@ -702,10 +702,6 @@ h1, h2, h3, p{
 
 /* ══════════ 「记一笔」叠加层（宿主注入，不进入分享产物） ══════════ */
 /* 窄屏底部抽屉的遮罩；宽屏面板在文档流里原地展开，不需要遮罩。 */
-.ta-rec__backdrop{
-  display: none;
-}
-
 /* 节点级「记一笔」：作为节点行最后一个弹性列，固定在正文 / 卡片右侧（不叠压、不改变正文宽度） */
 .trip-render-host .noderow{
   position: relative;
@@ -1576,14 +1572,6 @@ article.daycard > .ta-rec__panel{
     background: var(--soft);
   }
 
-  .ta-rec__backdrop{
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 49;
-    background: color-mix(in srgb, var(--ink) 35%, transparent);
-  }
-
   .ta-rec__close{
     min-height: 34px;
     padding: 5px 12px;
@@ -1669,23 +1657,6 @@ article.daycard > .ta-rec__panel{
 
   .ta-user span.ta-user__name{
     display: none;
-  }
-
-  .ta-rec__panel, article.daycard > .ta-rec__panel, .ta-rec__panel--sheet{
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: calc(var(--ta-tabbar-h) + env(safe-area-inset-bottom));
-    z-index: 50;
-    margin: 0;
-    width: auto;
-    max-height: min(76dvh, 620px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    border-radius: 14px 14px 0 0;
-    padding: 12px 14px calc(14px + env(safe-area-inset-bottom));
-    background: var(--card);
-    box-shadow: var(--shadow-lg);
   }
 
   .ta-only-mobile{
@@ -4959,14 +4930,7 @@ article.daycard > .ta-rec__panel{
   transform: translateX(-50%);
   z-index: 20;
   max-width: calc(100% - 32px);
-  padding: 9px 16px;
-  border-radius: 999px;
-  background: var(--ink);
-  color: var(--card);
-  font-size: 12.5px;
-  line-height: 1.5;
-  text-align: center;
-  box-shadow: var(--shadow-md);
+  width: max-content;
   pointer-events: none;
 }
 .ta-meta-chips{
@@ -8198,13 +8162,13 @@ body.ti-edit-drag-active{
 .ta-floating-layer{
   position: fixed;
   left: 50%;
-  bottom: calc(20px + env(safe-area-inset-bottom));
+  bottom: calc(var(--notice-offset, 20px) + env(safe-area-inset-bottom));
   z-index: 1500;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: min(560px, calc(100vw - 24px));
+  width: min(600px, calc(100% - 24px - 2 * max(env(safe-area-inset-left), env(safe-area-inset-right))));
   transform: translateX(-50%);
   pointer-events: none;
 }
@@ -8214,28 +8178,37 @@ body.ti-edit-drag-active{
 }
 
 .ta-floating-notice{
+  --notice-fg: var(--ink);
   pointer-events: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  max-width: 100%;
-  padding: 10px 8px 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--ink) 14%, var(--line));
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--ink) 92%, transparent);
-  color: var(--bg);
-  box-shadow: 0 14px 36px color-mix(in srgb, var(--ink) 28%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
-  backdrop-filter: blur(16px) saturate(150%);
+  gap: 8px;
+  width: fit-content;
+  max-width: min(520px, 100%);
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: var(--card);
+  color: var(--notice-fg);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--ink) 12%, transparent);
   box-sizing: border-box;
-  animation: ta-notice-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: ta-notice-in 160ms var(--ta-ease);
+}
+
+.ta-floating-notice:has(.ta-floating-notice__action){
+  max-width: 100%;
+  border-radius: 16px;
+}
+
+.ta-floating-notice[data-exiting="true"]{
+  animation: ta-notice-out 120ms ease-in forwards;
+  pointer-events: none;
 }
 
 @keyframes ta-notice-in{
   from{
     opacity: 0;
-    transform: translateY(10px) scale(0.98);
+    transform: translateY(6px);
   }
   to{
     opacity: 1;
@@ -8243,18 +8216,24 @@ body.ti-edit-drag-active{
   }
 }
 
-.ta-floating-notice[data-tone="success"]{
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+@keyframes ta-notice-out{
+  to{
+    opacity: 0;
+    transform: translateY(4px);
+  }
 }
 
 .ta-floating-notice[data-tone="warn"]{
-  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
-  background: color-mix(in srgb, var(--warn-ink) 86%, var(--ink));
+  --notice-fg: var(--warn-ink);
+  border-color: color-mix(in srgb, var(--warn-ink) 30%, var(--warn));
+  background: var(--warn);
 }
 
 .ta-floating-notice[data-tone="danger"]{
-  border-color: color-mix(in srgb, var(--warn-ink) 70%, transparent);
-  background: color-mix(in srgb, var(--warn-ink) 92%, var(--ink));
+  --notice-fg: var(--card);
+  --notice-action: var(--card);
+  border-color: var(--warn-ink);
+  background: var(--warn-ink);
 }
 
 .ta-floating-notice__icon{
@@ -8265,8 +8244,8 @@ body.ti-edit-drag-active{
   width: 22px;
   height: 22px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--bg) 16%, transparent);
-  color: var(--bg);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+  color: var(--accent);
 }
 
 .ta-floating-notice[data-tone="success"] .ta-floating-notice__icon{
@@ -8275,8 +8254,8 @@ body.ti-edit-drag-active{
 }
 
 .ta-floating-notice[data-tone="warn"] .ta-floating-notice__icon{
-  background: var(--warn);
-  color: var(--warn-ink);
+  background: var(--warn-ink);
+  color: var(--warn);
 }
 
 .ta-floating-notice[data-tone="danger"] .ta-floating-notice__icon{
@@ -8294,27 +8273,33 @@ body.ti-edit-drag-active{
 
 .ta-floating-notice__action{
   flex: none;
+  max-width: 45%;
+  color: var(--notice-action, var(--accent));
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 14px 4px;
   flex-wrap: wrap;
   justify-content: flex-end;
 }
 
 .ta-floating-notice__action .MuiButton-root{
+  min-width: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   min-height: 30px;
   padding: 0 8px;
   font-size: 12px;
-  color: var(--bg);
-  border-color: color-mix(in srgb, var(--bg) 40%, transparent);
+  border-color: color-mix(in srgb, var(--notice-fg) 40%, transparent);
 }
 
-.ta-floating-notice__action .MuiButton-root.MuiButton-text,
-.ta-floating-notice__action .MuiButton-root.MuiButton-outlined{
-  color: var(--bg);
+.ta-floating-notice__action .MuiButton-root:is(.MuiButton-text, .MuiButton-outlined):not(.Mui-disabled){
+  color: inherit;
+  font-weight: 600;
 }
 
 .ta-floating-notice__close{
+  position: relative;
+  margin-right: -5px;
   flex: none;
   align-self: center;
   display: inline-flex;
@@ -8326,49 +8311,52 @@ body.ti-edit-drag-active{
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: color-mix(in srgb, var(--bg) 72%, transparent);
+  color: color-mix(in srgb, var(--notice-fg) 72%, transparent);
   cursor: pointer;
 }
 
 .ta-floating-notice__close:hover{
-  background: color-mix(in srgb, var(--bg) 16%, transparent);
-  color: var(--bg);
+  background: color-mix(in srgb, var(--notice-fg) 10%, transparent);
+  color: var(--notice-fg);
 }
 
 .ta-floating-notice__close:focus-visible{
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--notice-fg);
   outline-offset: 2px;
 }
 
 @media (max-width: 768px){
   .ta-floating-layer{
-    bottom: calc(var(--ta-tabbar-h) + 12px + env(safe-area-inset-bottom));
-    width: calc(100vw - 16px);
+    --notice-offset: calc(var(--ta-tabbar-h) + 12px);
   }
 
   /* 草稿工作台底部有悬浮决策胶囊：提示上移让位，避免遮挡操作按钮。 */
   body:has(.ta-workspace__dock) .ta-floating-layer{
-    bottom: calc(var(--ta-tabbar-h) + 128px + env(safe-area-inset-bottom));
-  }
-
-  .ta-floating-notice{
-    gap: 8px;
-    padding: 10px 6px 10px 10px;
-  }
-
-  .ta-floating-notice__close{
-    width: 36px;
-    height: 36px;
-  }
-
-  .ta-floating-notice__action .MuiButton-root{
-    min-height: 36px;
+    --notice-offset: calc(var(--ta-tabbar-h) + 128px);
   }
 }
 
-@media (prefers-reduced-motion: reduce){
-  .ta-floating-notice{
-    animation: none;
+/* 键盘可能只压缩可视视口；弹层底部通常有固定操作区。 */
+body[data-keyboard-open="true"] .ta-floating-layer,
+body:has(.MuiModal-root:not([aria-hidden="true"]), [role="dialog"][aria-modal="true"]:not([aria-hidden="true"])) .ta-floating-layer{
+  top: calc(var(--ta-header-h) + 12px + env(safe-area-inset-top));
+  bottom: auto;
+}
+
+@media (max-width: 768px), (pointer: coarse){
+  .ta-floating-notice__action .MuiButton-root{
+    overflow: visible;
+  }
+
+  .ta-floating-notice__close::after,
+  .ta-floating-notice__action .MuiButton-root::after{
+    content: "";
+    position: absolute;
+    inset: -7px 0;
+  }
+
+  .ta-floating-notice__close::after{
+    inset-inline: -7px;
   }
 }
 
@@ -9283,7 +9271,7 @@ body[data-plan-shell="focus"]{
   align-items: center;
   min-height: 30px;
   padding: 0 8px;
-  color: var(--bg);
+  color: inherit;
   font-size: 12px;
   font-weight: 600;
   text-decoration: underline;
@@ -9293,7 +9281,7 @@ body[data-plan-shell="focus"]{
   display: block;
   margin-top: 6px;
   padding: 4px 6px;
-  border: 1px solid color-mix(in srgb, var(--bg) 30%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
   border-radius: 6px;
   font-size: 11.5px;
   line-height: 1.45;
@@ -9374,28 +9362,15 @@ body[data-plan-shell="focus"]{
 
 @media (max-width: 768px){
   body[data-plan-shell="workspace"] .ta-floating-layer{
-    bottom: calc(var(--ta-plan-bottom-nav-h) + 12px);
+    --notice-offset: calc(var(--ta-plan-bottom-nav-h) + 12px);
   }
 
   body[data-plan-shell="focus"] .ta-floating-layer{
-    bottom: calc(12px + env(safe-area-inset-bottom));
+    --notice-offset: 12px;
   }
 
   body[data-plan-shell="focus"]:has(.ta-workspace__dock) .ta-floating-layer{
-    bottom: calc(76px + env(safe-area-inset-bottom));
-  }
-
-  body[data-plan-shell="workspace"] .ta-rec__backdrop,
-  body[data-plan-shell="focus"] .ta-rec__backdrop{
-    z-index: 49;
-  }
-
-  body[data-plan-shell="workspace"] .ta-rec__panel,
-  body[data-plan-shell="focus"] .ta-rec__panel,
-  body[data-plan-shell="workspace"] .ta-rec__panel--sheet,
-  body[data-plan-shell="focus"] .ta-rec__panel--sheet{
-    bottom: 0;
-    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+    --notice-offset: 76px;
   }
 
   .ta-plan-shell .ta-plan-body{
@@ -10467,37 +10442,6 @@ body[data-plan-shell="focus"]{
   }
 }
 
-/* ══════════ 移动端弹层统一：节点「记一笔」底部抽屉与编辑地点 / 添加地点同一规范 ══════════ */
-@media (max-width: 768px){
-  body[data-plan-shell] .ta-rec__backdrop,
-  .ta-rec__backdrop{
-    z-index: 55;
-  }
-
-  body[data-plan-shell] .ta-rec__panel.ta-rec__panel--sheet,
-  .ta-rec__panel.ta-rec__panel--sheet{
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 56;
-    max-height: 88dvh;
-    padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
-    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    background: var(--card);
-    box-shadow: var(--shadow-lg);
-  }
-
-  .ta-rec__panel.ta-rec__panel--sheet::before{
-    content: '';
-    display: block;
-    width: 40px;
-    height: 4px;
-    margin: 0 auto 10px;
-    border-radius: 999px;
-    background: var(--line-strong);
-  }
-}
-
 /* ══════════ 手机端记账「记一笔」：底部抽屉（拖动条 + 单一滚动内容 + 固定操作条） ══════════ */
 .ta-expense-drawer.MuiDrawer-paper{
   display: flex;
@@ -10728,37 +10672,6 @@ body[data-plan-shell="focus"]{
   /* 首帧即不透明，不做整层淡入/横移，避免任何过渡帧透出底层行程。 */
   opacity: 1;
   animation: none;
-}
-
-/* 移动端记一笔抽屉：首帧不透明，只做位移入场；遮罩淡入 */
-@keyframes ta-sheet-slide-in{
-  from{
-    transform: translateY(28px);
-  }
-  to{
-    transform: translateY(0);
-  }
-}
-
-@keyframes ta-backdrop-fade-in{
-  from{ opacity: 0; }
-  to{ opacity: 1; }
-}
-
-.ta-rec__panel--sheet{
-  background: var(--bg);
-  animation: ta-sheet-slide-in 220ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-
-.ta-rec__backdrop{
-  animation: ta-backdrop-fade-in 200ms ease-out both;
-}
-
-@media (prefers-reduced-motion: reduce){
-  .ta-rec__panel--sheet,
-  .ta-rec__backdrop{
-    animation: none;
-  }
 }
 
 /* 桌面/平板：操作条移出 .ta-generate-ext 后补回原 flex gap(14) + 原 margin-top(4) 的间距。 */

@@ -117,6 +117,14 @@ button.ta-ledger__bill:hover { background: color-mix(in srgb, var(--accent) 8%, 
     font-size: 13px;
   }
   .ta-ledger__compact b { font-size: 16px; color: var(--accent); }
+  .ta-ledger__amount-placeholder {
+    display: inline-block;
+    vertical-align: middle;
+    width: 5em;
+    height: 1em;
+    border-radius: 4px;
+    background: var(--line);
+  }
   .ta-ledger .ta-bill-pair .MuiButton-root { min-height: 44px; padding-inline: 4px; }
   .ta-ledger .ta-expense-page__tabsrow .MuiTab-root { min-width: 0; padding-inline: 8px; }
   .ta-ledger__date {

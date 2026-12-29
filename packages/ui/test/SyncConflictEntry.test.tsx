@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { SyncPassResultView, SyncPort } from '@tripatlas/core';
 import {
@@ -70,7 +70,10 @@ function renderEntry(services: OnlineServices, syncBound = true) {
   );
 }
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe('计划内快速同步入口', () => {
   it('已绑定且无冲突时仍显示立即同步，点击后同步并反馈已是最新', async () => {
@@ -84,11 +87,14 @@ describe('计划内快速同步入口', () => {
 
     fireEvent.click(button);
     await waitFor(() => expect(syncNow).toHaveBeenCalledWith({ reason: 'manual' }));
-    expect(await screen.findByText('已是最新，没有需要同步的更改。')).toBeTruthy();
+    const notice = (await screen.findByText('已是最新，没有需要同步的更改。')).closest<HTMLElement>('[role="status"]')!;
+    expect(document.getElementById('ta-floating-layer')?.contains(notice)).toBe(true);
+    fireEvent.click(within(notice).getByRole('button', { name: '关闭手动同步提示' }));
+    expect(screen.queryByText('已是最新，没有需要同步的更改。')).toBeNull();
   });
 
   it('有冲突时同时显示冲突入口与立即同步，同步失败返回结果时给出原因', async () => {
-    const syncNow = vi.fn(async () =>
+    const syncNow = vi.fn(async () => makeResult()).mockResolvedValueOnce(
       makeResult({
         outcome: 'backoff',
         failure: { code: 'RATE_LIMITED', message: '请求过于频繁，请稍后再试', retryAfterAt: null },
@@ -98,9 +104,20 @@ describe('计划内快速同步入口', () => {
     renderEntry(services);
 
     expect(await screen.findByTestId('sync-conflict-link')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('sync-conflict-sync'));
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('sync-conflict-sync'));
+    });
+    const notice = screen.getByRole('alert');
+    expect(notice.textContent).toContain('同步失败：请求过于频繁，请稍后再试');
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.getByRole('alert')).toBe(notice);
 
-    expect(await screen.findByText('同步失败：请求过于频繁，请稍后再试')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('sync-conflict-sync'));
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('已是最新，没有需要同步的更改。')).toBeTruthy();
   });
 
   it('无同步端口且无冲突时不渲染入口', async () => {

@@ -39,7 +39,7 @@ import type { TripData } from '@tripatlas/core/types';
 import { TripSurface, type TripNodeDetail, type TripSurfaceProps } from './TripSurface.js';
 import { AddPlaceSheet, type AddPlaceInput, type AddPlacePeriod } from './AddPlaceSheet.js';
 import { AddSegmentPanel } from './AddSegmentPanel.js';
-import { FloatingNotice } from './FloatingNotice.js';
+import { FloatingNotice, FloatingNotices } from './FloatingNotice.js';
 import { PlaceDetailPanel } from './PlaceDetailPanel.js';
 import { SegmentDetailPanel } from './SegmentDetailPanel.js';
 import { MapToggleButton } from './MapToggleButton.js';
@@ -587,10 +587,11 @@ export function ItineraryCanvas({
               setAddSegment(null);
             }}
           />
+          <FloatingNotices>
           <FloatingNotice
             open={addedNotice !== null}
             tone="success"
-            autoHideMs={6000}
+            autoHideMs={3000}
             onClose={() => setAddedNotice(null)}
             testId="itinerary-added-place-notice"
             action={
@@ -614,6 +615,7 @@ export function ItineraryCanvas({
           >
             {addedNotice ? `已添加「${addedNotice.placeName}」到第 ${addedNotice.dayNo} 天` : ''}
           </FloatingNotice>
+          </FloatingNotices>
           <PlaceDetailPanel
             key={`place:${selected?.placeKey ?? 'none'}`}
             open={selected !== null && selectedPlace !== null}

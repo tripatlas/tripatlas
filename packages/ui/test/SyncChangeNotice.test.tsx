@@ -5,7 +5,6 @@ import type { SyncPort } from '@tripatlas/core';
 import {
   OnlineServicesProvider,
   SyncChangeNotice,
-  SYNC_CHANGE_NOTICE_AUTO_HIDE_MS,
   type OnlineServices,
 } from '../src/online/index.js';
 import { createStubServices } from './support/serviceStubs.js';
@@ -67,7 +66,7 @@ describe('同步变更全局提示', () => {
     expect(notice.textContent).toContain('已收到最新同步内容，页面已更新');
 
     act(() => {
-      vi.advanceTimersByTime(SYNC_CHANGE_NOTICE_AUTO_HIDE_MS - 1);
+      vi.advanceTimersByTime(4_999);
     });
     expect(screen.queryByTestId('sync-change-notice')).not.toBeNull();
     act(() => {
@@ -135,12 +134,13 @@ describe('同步变更全局提示', () => {
     renderNotice(stub.sync);
     stub.emit({ type: 'data-changed', planIds: ['plan-1'], reason: 'pull' });
     act(() => {
-      vi.advanceTimersByTime(5_000);
+      vi.advanceTimersByTime(4_000);
     });
+    expect(screen.getByTestId('sync-change-notice').textContent).toContain('已收到最新同步内容');
     stub.emit({ type: 'data-changed', planIds: ['plan-1', 'plan-2'], reason: 'pull' });
     expect(screen.getByTestId('sync-change-notice').textContent).toContain('2 个计划');
     act(() => {
-      vi.advanceTimersByTime(SYNC_CHANGE_NOTICE_AUTO_HIDE_MS - 1);
+      vi.advanceTimersByTime(4_999);
     });
     expect(screen.queryByTestId('sync-change-notice')).not.toBeNull();
     act(() => {

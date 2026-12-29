@@ -15,13 +15,13 @@ import { Link, useLocation } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
-import { BackDialog as Dialog, BackDrawer as Drawer } from '../components/BackOverlays.js';
+import { BackDialog as Dialog } from '../components/BackOverlays.js';
+import { ExpenseSheet } from '../components/ExpenseSheet.js';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
-import Snackbar from '@mui/material/Snackbar';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
@@ -97,10 +97,10 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     setFormOpen(false);
   };
   const [receiptExpense, setReceiptExpense] = useState<Expense | null>(null);
-  const [undoExpenseId, setUndoExpenseId] = useState<string | null>(null);
-  /** 写操作失败提示（Snackbar）。 */
+  const [deletedIds, setDeletedIds] = useState<string[]>([]);
+  const undoExpenseId = deletedIds.at(-1);
+  const [changingDeletion, setChangingDeletion] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  /** 手机端「记一笔」用全屏弹窗，底部保存/取消固定可见。 */
   const isMobile = useMediaQuery('(max-width:768px)');
 
   const { data: expenses, reload, error: expensesError, loading: expensesLoading } = useAsyncData<Expense[]>(
@@ -333,27 +333,37 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     }
   };
 
-  /** 删除账单（软删除，可在提示条消失前撤销）。 */
+  /** 连续删除只显示一条提示，逐笔撤销最近的删除。 */
   const handleDelete = async (expenseId: string): Promise<void> => {
+    if (changingDeletion) return;
+    setChangingDeletion(true);
+    setActionError(null);
     try {
       await services.expenses.deleteExpense(planId, expenseId);
       setDetailId(null);
-      setUndoExpenseId(expenseId);
+      setSaved(null);
+      setDeletedIds((ids) => [...ids, expenseId]);
       await refreshExpensesAndConflicts();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : '删除账单失败');
+    } finally {
+      setChangingDeletion(false);
     }
   };
 
   /** 撤销删除。 */
   const handleUndoDelete = async (): Promise<void> => {
-    if (!undoExpenseId) return;
+    if (!undoExpenseId || changingDeletion) return;
+    setChangingDeletion(true);
+    setActionError(null);
     try {
       await services.expenses.restoreExpense(planId, undoExpenseId);
-      setUndoExpenseId(null);
+      setDeletedIds((ids) => ids.filter((id) => id !== undoExpenseId));
       await refreshExpensesAndConflicts();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : '撤销删除失败');
+    } finally {
+      setChangingDeletion(false);
     }
   };
 
@@ -383,6 +393,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
         <Button
           size="small"
           color="error"
+          disabled={changingDeletion}
           onClick={() => void handleDelete(expense.id)}
           data-testid={`delete-expense-${expense.id}`}
         >
@@ -650,17 +661,22 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
           ) : null}
         </div>
 
-        {isMobile && confirmed && (
+        {isMobile && (
           <div className="ta-bill-pair ta-ledger__compact">
-            <span>{personal ? '全程我承担' : '全程共同支出'} <b>{personal
+            <span>{personal ? '全程我承担' : '全程共同支出'} {confirmed ? <b>{personal
               ? myNet === null ? '—' : billMoney(settlement.due[myId ?? ''] ?? 0)
-              : billMoney(stats.share_total)}</b></span>
-            <Button size="small" aria-expanded={settlementOpen} onClick={() => setSettlementOpen(!settlementOpen)}>
+              : billMoney(stats.share_total)}</b> : settlementStatus === 'loading' ? (
+              <span role="status" className="ta-ledger__amount-placeholder"><span className="ta-sr-only">正在核对账单</span></span>
+            ) : (
+              <span role="status" className="ta-muted">{settlementStatus === 'ready' ? '金额未对平' : '暂时无法确认结算结果'}</span>
+            )}</span>
+            <Button size="small" disabled={!settlementOpen && settlementStatus === 'loading'}
+              aria-expanded={settlementOpen} onClick={() => setSettlementOpen(!settlementOpen)}>
               {settlementOpen ? '收起结算' : '查看结算'}<Icon name="chevron-right" size={16} />
             </Button>
           </div>
         )}
-        {isMobile && (!confirmed || settlementOpen) && <div className="ta-ledger__summary">{overview}</div>}
+        {isMobile && settlementOpen && <div className="ta-ledger__summary">{overview}</div>}
         {!isMobile && detail && !confirmed && (
           <div role="status" className="ta-notice ta-notice--warning">
             {settlementStatus === 'loading' ? '正在核对账单。' : !settlement.balanced && settlementStatus === 'ready'
@@ -817,35 +833,17 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
         </FloatingNotices>
       )}
 
-      <Snackbar
-        open={undoExpenseId !== null}
-        autoHideDuration={null}
-        onClose={() => setUndoExpenseId(null)}
-        message="账单已删除"
-        action={
-          <>
-            <Button color="inherit" size="small" onClick={() => void handleUndoDelete()}>
-              撤销
-            </Button>
-            <Button color="inherit" size="small" onClick={() => setUndoExpenseId(null)}>
-              关闭
-            </Button>
-          </>
-        }
-      />
-
-      <Snackbar
-        open={actionError !== null}
-        autoHideDuration={null}
-        onClose={() => setActionError(null)}
-        message={actionError ?? ''}
-        data-testid="expense-action-error"
-        action={
-          <Button color="inherit" size="small" onClick={() => setActionError(null)}>
-            关闭
-          </Button>
-        }
-      />
+      <FloatingNotices>
+        <FloatingNotice open={active && !!undoExpenseId} testId="expense-undo" tone="success" autoHideMs={0}
+          closeLabel="关闭撤销提示" onClose={() => setDeletedIds([])}
+          action={<Button size="small" disabled={changingDeletion} onClick={() => void handleUndoDelete()}>
+            {deletedIds.length > 1 ? '撤销上一笔' : '撤销'}
+          </Button>}>
+          {deletedIds.length > 1 ? `已删除 ${deletedIds.length} 笔账单` : '账单已删除'}
+        </FloatingNotice>
+        <FloatingNotice open={active && actionError !== null} tone="danger" testId="expense-action-error"
+          onClose={() => setActionError(null)}>{actionError}</FloatingNotice>
+      </FloatingNotices>
 
       <ReceiptDialog
         open={receiptExpense !== null}
@@ -857,41 +855,25 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
       />
 
       {isMobile ? (
-        /* 手机端「记一笔」：底部抽屉顶部只保留拖动条，内容区单一滚动，底部操作条固定常驻；
-           关闭走遮罩/下滑/系统返回，标题只留给读屏（不再重复左上返回+标题整栏）。 */
-        <Drawer
-          anchor="bottom"
+        <ExpenseSheet
           open={formOpen}
-          onClose={closeExpenseForm}
-          PaperProps={{
-            className: 'ta-expense-drawer',
-            role: 'dialog',
-            'aria-modal': true,
-            'aria-labelledby': 'expense-dialog-heading',
-          }}
+          title={editing ? '编辑账单' : '记一笔'}
+          busy={saving}
+          onBack={closeExpenseForm}
         >
-          <div className="ta-sheet-handle" aria-hidden="true" />
-          <h2 className="ta-sr-only" id="expense-dialog-heading">
-            {editing ? '编辑账单' : '记一笔'}
-          </h2>
-          <DialogContent
-            className="ta-expense-dialog__content"
-            sx={{ '&.MuiDialogContent-root.MuiDialogContent-root': { pt: 0, px: 0, pb: 0 } }}
-          >
-            <ExpenseForm
-              members={teamMembers}
-              initial={editing}
-              defaultPayerId={permissions.myMemberId}
-              budgetItems={version?.data.budget_items ?? []}
-              defaultDate={defaultOccurredOn}
-              dayDates={dayDates}
-              busy={saving}
-              saveError={saveError}
-              onSubmit={handleCreate}
-              onCancel={closeExpenseForm}
-            />
-          </DialogContent>
-        </Drawer>
+          <ExpenseForm
+            members={teamMembers}
+            initial={editing}
+            defaultPayerId={permissions.myMemberId}
+            budgetItems={version?.data.budget_items ?? []}
+            defaultDate={defaultOccurredOn}
+            dayDates={dayDates}
+            busy={saving}
+            saveError={saveError}
+            onSubmit={handleCreate}
+            onCancel={closeExpenseForm}
+          />
+        </ExpenseSheet>
       ) : (
         <Dialog
           open={formOpen}

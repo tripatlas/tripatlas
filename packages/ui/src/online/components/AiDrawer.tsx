@@ -19,6 +19,7 @@ import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Icon } from './Icon.js';
+import { FloatingNotice } from './FloatingNotice.js';
 
 import {
   addDaysToIsoDate,
@@ -198,7 +199,7 @@ export function AiDrawer({
   const [platformBusy, setPlatformBusy] = useState(false);
   const [cancellingJob, setCancellingJob] = useState(false);
   const [platformError, setPlatformError] = useState<string | null>(null);
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedPatchPrompt, setCopiedPatchPrompt] = useState<string | null>(null);
   const [copiedFullPrompt, setCopiedFullPrompt] = useState<string | null>(null);
   const [externalPatchText, setExternalPatchText] = useState('');
@@ -342,15 +343,13 @@ export function AiDrawer({
 
   const handleCopy = useCallback(async (text: string, message: string): Promise<boolean> => {
     const ok = await copyText(text);
-    setToast(ok ? message : '复制失败，请手动复制');
+    setToast({ ok, text: ok ? message : '复制失败，请手动复制' });
     return ok;
   }, []);
 
   useEffect(() => {
-    if (!toast) return undefined;
-    const timer = setTimeout(() => setToast(''), 4000);
-    return () => clearTimeout(timer);
-  }, [toast]);
+    if (!open) setToast(null);
+  }, [open]);
 
   const handlePlatformSubmit = useCallback(async (): Promise<void> => {
     if (!source || platformBusy || activeAiJob) return;
@@ -1353,9 +1352,11 @@ export function AiDrawer({
           </div>
         ) : null}
 
-        {toast !== '' ? (
-          <div role="status" className="ta-flow-toast" data-testid="ai-toast">
-            {toast}
+        {open && toast ? (
+          <div className="ta-flow-toast">
+            <FloatingNotice open tone={toast.ok ? 'success' : 'danger'} testId="ai-toast" onClose={() => setToast(null)}>
+              {toast.text}
+            </FloatingNotice>
           </div>
         ) : null}
       </div>

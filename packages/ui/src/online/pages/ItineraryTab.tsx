@@ -40,6 +40,7 @@ import { useTripShell, type TripShell } from '../hooks/useTripShell.js';
 import { useItineraryEditing } from '../hooks/useItineraryEditing.js';
 import { useLiveRecord } from '../hooks/useLiveRecord.js';
 import { useActiveRefresh } from '../hooks/useActiveRefresh.js';
+import { useDelayedSaving } from '../hooks/useDelayedSaving.js';
 import { buildCostActualsForTrip } from '@tripatlas/core/renderer';
 import { buildEmptyTrip } from '../lib/emptyTrip.js';
 import type { Permissions } from '../hooks/usePermissions.js';
@@ -102,7 +103,6 @@ export function ItineraryTab({
   const [editMode, setEditMode] = useState(false);
   /** 取消编辑时若有未保存修改，先确认是否放弃。 */
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
-  const [dismissedSaveStatus, setDismissedSaveStatus] = useState<string | null>(null);
   const editingActive = canEdit && editMode;
   useEffect(() => {
     if (!canEdit) setEditMode(false);
@@ -261,13 +261,13 @@ export function ItineraryTab({
     settleLeavePrompt(true);
   }, [settleLeavePrompt]);
 
+  const inConflict = editing.conflict !== null;
+  const { showSaving, dismissSaving } = useDelayedSaving(active && canEdit && !inConflict && editing.status === 'saving');
+  const [dismissedSave, setDismissedSave] = useState<typeof editing.lastSaved>(null);
   useEffect(() => {
-    setDismissedSaveStatus(null);
-  }, [editing.status]);
-
-  useEffect(() => {
-    if (editing.conflict) setDismissedSaveStatus(null);
-  }, [editing.conflict]);
+    // 分区会保活，但已离开的分区不能继续显示或带回一次性成功提示。
+    if (!active) setDismissedSave(editing.lastSaved);
+  }, [active, editing.lastSaved]);
 
   /**
    * 「记一笔」状态。
@@ -401,22 +401,23 @@ export function ItineraryTab({
   const entryDay = requestedDay ?? (placeDay ? placeDay.day_no : null);
 
   /** 保存状态以悬浮提示呈现：成功自动消失、失败保留到重试或关闭；冲突态必须由用户显式选择，不可关闭。 */
-  const inConflict = editing.conflict !== null;
   const showSaveNotice =
+    active &&
     canEdit &&
     (inConflict ||
-      ((editing.status === 'saving' || editing.status === 'saved' || editing.status === 'error') &&
-        dismissedSaveStatus !== editing.status));
+      editing.status === 'error' ||
+      showSaving ||
+      (editing.status === 'saved' && editing.lastSaved !== dismissedSave));
   const saveNotice = showSaveNotice ? (
     <FloatingNotices testId="itinerary-save-bar">
       <FloatingNotice
         open
-        tone={editing.status === 'error' ? 'danger' : editing.status === 'saved' ? 'success' : 'info'}
-        autoHideMs={editing.status === 'saved' ? 3200 : 0}
-        onClose={() => {
-          if (inConflict) return;
-          setDismissedSaveStatus(editing.status);
+        tone={inConflict || editing.status === 'error' ? 'danger' : editing.status === 'saved' ? 'success' : 'info'}
+        autoHideMs={editing.status === 'saving' ? 0 : undefined}
+        onClose={inConflict ? undefined : () => {
           if (editing.status === 'error') editing.clearError();
+          else if (editing.status === 'saving') dismissSaving();
+          else setDismissedSave(editing.lastSaved);
         }}
         closeTestId="itinerary-save-dismiss"
         action={
@@ -458,9 +459,9 @@ export function ItineraryTab({
           ) : undefined
         }
       >
-        {editing.status === 'error' ? (
+        {inConflict || editing.status === 'error' ? (
           <span data-testid="itinerary-edit-error">
-            {editing.error !== '' ? editing.error : '保存失败'}
+            {editing.conflict?.message ?? (editing.error || '保存失败')}
           </span>
         ) : editing.status === 'saving' ? (
           <span data-testid="itinerary-edit-saving">保存中…</span>

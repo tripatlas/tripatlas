@@ -94,8 +94,7 @@ describe('响应式结构约定', () => {
     expect(css).not.toContain('ta-plan-overlay-fade-in');
     expect(css).not.toContain('ta-plan-tab-panel--switch');
     expect(css).not.toContain('ta-sheet-rise-in');
-    const slideIn = css.match(/@keyframes\s+ta-sheet-slide-in\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
-    expect(slideIn).not.toContain('opacity');
+    expect(rule('.ta-expense-drawer.MuiDrawer-paper')).not.toContain('opacity');
 
     // 移动记账抽屉：内容容器不滚，由表单 body 单层滚动，底栏固定。
     expect(rule('.ta-expense-drawer .ta-expense-dialog__content.MuiDialogContent-root')).toContain(
@@ -107,14 +106,7 @@ describe('响应式结构约定', () => {
     expect(expenseBody).toContain('scrollbar-width: none');
     expect(rule('.ta-expense-drawer .ta-expense-form__actions')).toContain('flex: none');
 
-    const expenseTab = readFileSync(path.join(SHARED_ONLINE_UI_ROOT, 'pages', 'ExpenseTab.tsx'), 'utf8');
-    const mobileStart = expenseTab.indexOf('{isMobile ? (');
-    const mobileEnd = expenseTab.indexOf(') : (', mobileStart);
-    expect(mobileStart).toBeGreaterThan(-1);
-    const mobileDrawer = expenseTab.slice(mobileStart, mobileEnd);
-    expect(mobileDrawer).not.toContain('<DialogTitle');
-    expect(mobileDrawer).toContain('ta-sheet-handle');
-    expect(mobileDrawer).toContain('ta-sr-only');
+    // 手机抽屉的可见标题、拖动条、返回与提交保护在 expense-form-submit-guard 中挂载验证。
 
     // 工作区及覆盖层页面静态装配，不再用 lazy/Suspense 在切 URL 后闪 fallback。
     const planDetail = readFileSync(path.join(SHARED_ONLINE_UI_ROOT, 'pages', 'PlanDetailPage.tsx'), 'utf8');

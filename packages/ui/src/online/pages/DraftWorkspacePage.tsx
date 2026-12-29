@@ -20,6 +20,7 @@ import { diffTrips, summarizeTripDiff, type DiffLine, type TripDiff } from '@tri
 import { fingerprintTripData, type Trip } from '@tripatlas/core';
 import { useOnlineServices } from '../services.js';
 import { usePermissions } from '../hooks/usePermissions.js';
+import { useDelayedSaving } from '../hooks/useDelayedSaving.js';
 import { ItineraryCanvas } from '../components/ItineraryCanvas.js';
 import { DraftApplyDialog } from '../components/DraftApplyDialog.js';
 import { DraftReview } from '../components/DraftReview.js';
@@ -162,6 +163,7 @@ export function DraftWorkspacePage({
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState('');
   const [saveNoticeDismissed, setSaveNoticeDismissed] = useState(false);
+  const { showSaving } = useDelayedSaving(saveState === 'saving');
 
   useEffect(() => {
     setSaveNoticeDismissed(false);
@@ -1037,7 +1039,7 @@ export function DraftWorkspacePage({
     );
   }
 
-  const showDraftSaveNotice = saveState !== 'idle' && !saveNoticeDismissed;
+  const showDraftSaveNotice = !saveNoticeDismissed && (showSaving || saveState === 'saved' || saveState === 'error');
   const expiryText = draft.expires_at ? formatExpiry(draft.expires_at) : '';
   const statusTone = actionable ? 'pending' : 'warn';
   const headerSubtitle = (
@@ -1591,7 +1593,7 @@ export function DraftWorkspacePage({
         <FloatingNotice
           open={showDraftSaveNotice}
           tone={saveState === 'error' ? 'danger' : saveState === 'saved' ? 'success' : 'info'}
-          autoHideMs={saveState === 'saved' ? 3000 : 0}
+          autoHideMs={saveState === 'saving' ? 0 : undefined}
           onClose={() => setSaveNoticeDismissed(true)}
           testId="draft-save-status"
           closeTestId="draft-save-dismiss"
@@ -1634,7 +1636,7 @@ export function DraftWorkspacePage({
         <FloatingNotice
           open={notice !== null}
           tone={notice?.text.includes('失败') ? 'danger' : 'success'}
-          autoHideMs={notice?.undoAutoArchiveId ? 0 : 4000}
+          autoHideMs={notice?.undoAutoArchiveId ? 0 : undefined}
           onClose={() => setNotice(null)}
           testId="draft-workspace-notice"
           closeTestId="draft-workspace-notice-close"

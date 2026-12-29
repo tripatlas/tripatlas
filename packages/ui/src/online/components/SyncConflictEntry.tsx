@@ -7,15 +7,14 @@
  *   避免出现两份 syncNow 与两套反馈。
  */
 import { useState } from 'react';
-import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
 import IconButton from '@mui/material/IconButton';
-import Snackbar from '@mui/material/Snackbar';
 import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import { Link, useLocation } from 'react-router-dom';
 import { buildReturnState } from '../lib/navigation.js';
-import { useManualPlanSync } from '../hooks/useManualPlanSync.js';
+import { useManualPlanSync, type ManualPlanSyncResult } from '../hooks/useManualPlanSync.js';
+import { FloatingNotice, FloatingNotices } from './FloatingNotice.js';
 import { Icon } from './Icon.js';
 
 export interface SyncConflictBadgeProps {
@@ -55,8 +54,7 @@ export interface SyncConflictEntryProps {
 /** 独立组合入口（非工作区壳）：有冲突时显示徽标；有同步端口时显示手动同步图标。 */
 export function SyncConflictEntry({ planId, syncBound }: SyncConflictEntryProps): JSX.Element | null {
   const sync = useManualPlanSync(planId, syncBound);
-  const [hint, setHint] = useState('');
-  const [error, setError] = useState('');
+  const [notice, setNotice] = useState<(ManualPlanSyncResult & { id: number }) | null>(null);
   if (!sync.enabled) return null;
   if (!sync.hasSyncPort && sync.conflictCount === 0) return null;
 
@@ -74,13 +72,7 @@ export function SyncConflictEntry({ planId, syncBound }: SyncConflictEntryProps)
                 disabled={sync.syncing}
                 onClick={() => {
                   void sync.syncNow().then((result) => {
-                    if (result.ok) {
-                      setError('');
-                      setHint(result.message);
-                    } else {
-                      setHint('');
-                      setError(result.message);
-                    }
+                    setNotice((current) => ({ ...result, id: (current?.id ?? 0) + 1 }));
                   });
                 }}
                 data-testid="sync-conflict-sync"
@@ -91,25 +83,19 @@ export function SyncConflictEntry({ planId, syncBound }: SyncConflictEntryProps)
           </Tooltip>
         ) : null}
       </Stack>
-      <Snackbar
-        open={Boolean(error)}
-        autoHideDuration={null}
-        message={error}
-        onClose={() => setError('')}
-        action={
-          <Button color="inherit" size="small" onClick={() => setError('')}>
-            关闭
-          </Button>
-        }
-        className="ta-plan-snackbar"
-      />
-      <Snackbar
-        open={Boolean(hint)}
-        autoHideDuration={2400}
-        message={hint}
-        onClose={() => setHint('')}
-        className="ta-plan-snackbar"
-      />
+      {notice ? (
+        <FloatingNotices>
+          <FloatingNotice
+            key={notice.id}
+            open
+            tone={notice.ok ? 'success' : 'danger'}
+            onClose={() => setNotice(null)}
+            closeLabel="关闭手动同步提示"
+          >
+            {notice.message}
+          </FloatingNotice>
+        </FloatingNotices>
+      ) : null}
     </>
   );
 }

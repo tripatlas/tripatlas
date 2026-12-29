@@ -26,7 +26,7 @@ import { billMoney, money } from '../lib/format.js';
 import { ADD_PLACE_TESTID } from '../lib/inlineEdit.js';
 import { trimRowActions } from '../lib/rowActions.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
-import { useCustomModal } from '../hooks/useCustomModal.js';
+import { ExpenseSheet } from './ExpenseSheet.js';
 import { useBackOverlay } from './BackOverlays.js';
 import { FloatingNotice, FloatingNotices } from './FloatingNotice.js';
 import type { LiveNode, LiveSlot } from '@tripatlas/core/live';
@@ -219,7 +219,6 @@ export function RecordOverlay({
     restoreFocus.current = true;
   };
   const [dayPanelHost, setDayPanelHost] = useState<HTMLElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
 
   /**
    * 当天视角的展开态：`openKey` 以 `day:` 开头（如 `day:3`），否则是节点 key。
@@ -599,8 +598,25 @@ export function RecordOverlay({
         setBusy(false);
       }
     };
-    return (
-      <div className="ta-rec__form">
+    const participants = <span className="ta-rec__hint">付款人：自己 · 参与者：全体</span>;
+    const actions = (
+        <div className={narrow ? 'ta-expense-form__actions' : 'ta-rec__actions'}>
+          {narrow ? (
+            <Button variant="outlined" disabled={busy} onClick={back}>取消</Button>
+          ) : participants}
+          <Button
+            size="small"
+            variant="contained"
+            data-testid="record-submit"
+            disabled={busy || (!node && !onRecordDay)}
+            onClick={() => void submit(node, dayNo)}
+          >
+            {busy ? '记录中…' : message?.retry ? '重试' : narrow ? '保存' : '记一笔'}
+          </Button>
+        </div>
+    );
+    const fields = (
+      <div className={narrow ? 'ta-expense-form__body ta-rec__form' : 'ta-rec__form'}>
         <div className="ta-rec__head">
           <span className="ta-rec__title" title={node ? node.text : `第 ${dayNo} 天`}>
             {node ? node.text : `第 ${dayNo} 天`}
@@ -616,7 +632,7 @@ export function RecordOverlay({
                 {isSkipped ? '取消跳过' : '跳过景点'}
               </button>
             ) : null}
-            <button
+            {!narrow && <button
               type="button"
               className="ta-rec__close"
               data-testid="record-close"
@@ -625,7 +641,7 @@ export function RecordOverlay({
               onClick={back}
             >
               {viewing ? (node ? '返回原地点' : '返回当天') : '收起'}
-            </button>
+            </button>}
           </div>
         </div>
         {!viewing && <>
@@ -761,23 +777,8 @@ export function RecordOverlay({
             onChange={(event) => setForm((prev) => ({ ...prev, note: event.target.value }))}
           />
         </div>
-        <div className="ta-rec__actions">
-          <span className="ta-rec__hint">付款人：自己 · 参与者：全体</span>
-          <Button
-            size="small"
-            variant="contained"
-            data-testid="record-submit"
-            disabled={busy || (!node && !onRecordDay)}
-            onClick={() => void submit(node, dayNo)}
-          >
-            {busy ? '记录中…' : message?.retry ? '重试' : '记一笔'}
-          </Button>
-        </div>
-        {notice && (narrow ? (
-          <div style={{ position: 'fixed', top: 'calc(12px + env(safe-area-inset-top))', insetInline: 8 }}>
-            {notice}
-          </div>
-        ) : <FloatingNotices>{notice}</FloatingNotices>)}
+        {narrow ? participants : actions}
+        {!narrow && notice && <FloatingNotices>{notice}</FloatingNotices>}
         {message && !message.ok ? (
           <p
             role="alert"
@@ -854,6 +855,25 @@ export function RecordOverlay({
         ) : null}
       </div>
     );
+    if (!narrow) return fields;
+    return (
+      <ExpenseSheet
+        open
+        title={viewing ? '账单详情' : '记一笔'}
+        context={node ? node.text : `第 ${dayNo} 天`}
+        panelId={node ? RECORD_PANEL_TESTID : 'record-day-panel'}
+        backRef={returnRef}
+        notice={notice}
+        backLabel={viewing ? (node ? '返回原地点' : '返回当天') : '返回'}
+        busy={busy}
+        onBack={back}
+      >
+        <div className="ta-expense-form">
+          {fields}
+          {!viewing && actions}
+        </div>
+      </ExpenseSheet>
+    );
   };
 
   /* 当天视角的面板（窄屏 Portal 到 body 做底部抽屉；桌面挂在当天小计下方） */
@@ -869,83 +889,14 @@ export function RecordOverlay({
     if (narrow) return;
     dayPanelHost?.scrollIntoView?.({ block: 'nearest' });
   }, [dayPanelHost, narrow]);
-  useEffect(() => {
-    if (!panelOpen || !narrow || !host) return undefined;
-    const body = document.body;
-    const root = document.documentElement;
-    const prevBody = body.style.overflow;
-    const prevRoot = root.style.overflow;
-    const prevHost = host.style.overflow;
-    body.style.overflow = 'hidden';
-    root.style.overflow = 'hidden';
-    host.style.overflow = 'hidden';
-    return () => {
-      body.style.overflow = prevBody;
-      root.style.overflow = prevRoot;
-      host.style.overflow = prevHost;
-    };
-  }, [panelOpen, narrow, host]);
-
-  useCustomModal(panelOpen && narrow, panelRef, back, {
-    id: openNode ? `record-overlay-${openNode.key}` : dayOpen !== null ? `record-overlay-day-${dayOpen}` : 'record-overlay',
-  });
   useBackOverlay(panelOpen && !narrow, back, 'record-overlay-inline');
 
   if (!host) return null;
 
-  const hasPortal = typeof document !== 'undefined';
   return (
     <>
-      {panelOpen && hasPortal
-        ? createPortal(
-            <div
-              className="ta-rec__backdrop"
-              data-testid="record-backdrop"
-              data-ta-overlay="backdrop"
-              // 属于模态自身的一部分：useCustomModal 的兄弟 inert 处理会跳过它，点遮罩才能关闭抽屉。
-              data-ta-modal-root="true"
-              aria-hidden="true"
-              onClick={back}
-            />,
-            document.body,
-          )
-        : null}
-      {narrow && openNode && hasPortal
-        ? createPortal(
-            <div
-              ref={panelRef}
-              className="ta-rec__panel ta-rec__panel--sheet"
-              data-testid={RECORD_PANEL_TESTID}
-              data-ta-overlay="panel"
-              data-ti-edit="rec"
-              role="dialog"
-              aria-modal="true"
-              aria-label={`记一笔：${openNode.text}`}
-              tabIndex={-1}
-            >
-              {panelBody(openNode, openNode.day_no)}
-            </div>,
-            document.body,
-          )
-        : null}
-      {narrow && dayOpen !== null && hasPortal
-        ? createPortal(
-            <div
-              ref={panelRef}
-              className="ta-rec__panel ta-rec__panel--sheet"
-              data-testid="record-day-panel"
-              data-ta-overlay="panel"
-              data-ti-edit="rec"
-              role="dialog"
-              aria-modal="true"
-              aria-label={`记一笔：第 ${dayOpen} 天`}
-              tabIndex={-1}
-            >
-              {panelBody(null, dayOpen)}
-            </div>,
-            document.body,
-          )
-        : null}
+      {narrow && openNode ? panelBody(openNode, openNode.day_no) : null}
+      {narrow && dayOpen !== null ? panelBody(null, dayOpen) : null}
       {!narrow && panelHost && openNode
         ? createPortal(panelBody(openNode, openNode.day_no), panelHost)
         : null}

@@ -184,7 +184,7 @@ export const planApi = {
       method: 'PATCH',
       body: toPlanWireBody(body),
     }).then((raw) => fromPlanWire(raw)),
-  /** 软删除计划（10 秒内可在提示条撤销，之后仍可从回收站恢复）。 */
+  /** 软删除计划，关闭撤销提示后仍可从回收站恢复。 */
   remove: (planId: string) =>
     request<void>(`/api/plans/${encodeURIComponent(planId)}`, { method: 'DELETE' }),
   /** 恢复（还原）计划。 */

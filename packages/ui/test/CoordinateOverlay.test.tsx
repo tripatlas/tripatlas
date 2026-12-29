@@ -446,7 +446,8 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
       expect(next!.getAttribute('aria-label')).toBe('修改坐标');
     });
     // 地图内改坐标确认即自动保存，不依赖外部「保存」：落库后无未保存改动，保存按钮保持禁用。
-    await waitFor(() => expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull());
+    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
     expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
   });
 

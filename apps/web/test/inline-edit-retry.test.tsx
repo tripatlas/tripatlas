@@ -170,6 +170,7 @@ describe('显式保存失败与并发冲突的恢复', () => {
   });
 
   it('并发冲突（CONFLICT）→ 不自动重放；保留本地修改，等用户选择「保留我的修改」才以最新基线保存', async () => {
+    vi.useFakeTimers();
     const latest = makeVersion(buildEditTripV1(), 5);
     bundleMock.mockResolvedValue({
       versions: [],
@@ -190,9 +191,12 @@ describe('显式保存失败与并发冲突的恢复', () => {
     expect(saveMock).toHaveBeenCalledTimes(1);
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('冲突也保留的本地修改');
     expect(screen.getByTestId('itinerary-edit-error').textContent).toContain('其他设备更新');
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
     expect(screen.getByTestId('itinerary-edit-keep-local')).toBeTruthy();
     expect(screen.getByTestId('itinerary-edit-use-remote')).toBeTruthy();
     expect(screen.queryByTestId('itinerary-edit-retry')).toBeNull();
+    expect(screen.queryByTestId('itinerary-save-dismiss')).toBeNull();
 
     // 用户显式选择保留本地修改后，才以最新生效行为基线重新提交。
     await act(async () => {

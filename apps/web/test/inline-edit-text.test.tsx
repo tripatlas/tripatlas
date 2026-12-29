@@ -136,11 +136,12 @@ describe('文字级就地编辑', () => {
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('清早飞往大理');
   });
 
-  it('保存请求在途时显示「保存中…」，成功后显示「已保存」', async () => {
+  it.each([399, 400])('保存请求在 %i ms 落定：仅慢请求显示「保存中…」，成功提示持续 1800 ms', async (duration) => {
     const { mockSaveResult } = await import('./support/editHarness');
+    vi.useFakeTimers();
     const saveMock = vi.mocked(saveItineraryVersion);
     saveMock.mockClear();
-    let resolveSave: ((value: ReturnType<typeof mockSaveResult>) => void) | null = null;
+    let resolveSave: (() => void) | undefined;
     saveMock.mockImplementationOnce((input) => {
       return new Promise((resolve) => {
         resolveSave = () => resolve(mockSaveResult(input as Parameters<typeof mockSaveResult>[0], 1));
@@ -154,18 +155,28 @@ describe('文字级就地编辑', () => {
     fireEvent.change(input, { target: { value: '清早飞大理' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    // 点保存后才发请求；在途期间显示「保存中…」。
+    // 点保存后立即发请求；只延迟进度反馈。
     fireEvent.click(screen.getByTestId('itinerary-edit-save'));
     await flushAsync();
     expect(saveMock).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+    act(() => vi.advanceTimersByTime(399));
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+    if (duration === 400) {
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    }
 
     await act(async () => {
-      resolveSave?.(null as never);
-      await Promise.resolve();
+      resolveSave?.();
     });
-    await flushAsync();
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    act(() => vi.advanceTimersByTime(1_799));
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
   });
 
   it('打开编辑但没改文字 → 回车提交不产生保存，保存按钮保持禁用', async () => {

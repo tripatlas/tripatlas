@@ -10,7 +10,7 @@ import type { SyncChangeEvent } from '@tripatlas/core';
 import { useOnlineServices } from '../services.js';
 import { FloatingNotice, FloatingNotices, type FloatingTone } from './FloatingNotice.js';
 
-export const SYNC_CHANGE_NOTICE_AUTO_HIDE_MS = 6_000;
+export const SYNC_CHANGE_NOTICE_AUTO_HIDE_MS = 5_000;
 
 interface SyncChangeNoticeState {
   readonly id: number;

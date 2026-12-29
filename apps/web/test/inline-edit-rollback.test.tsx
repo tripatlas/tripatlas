@@ -91,6 +91,7 @@ afterEach(() => {
 
 describe('保存失败保留修改并可重试', () => {
   it('保存快照失败 → 本地修改保留 + 保存失败提示 + 重试成功显示已保存', async () => {
+    vi.useFakeTimers();
     const { container } = renderTab();
     const before = textHostOfEid(container, 'day:1:slot:morning').textContent;
     expect(before).toBe('飞往大理');
@@ -111,6 +112,9 @@ describe('保存失败保留修改并可重试', () => {
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('改成了一句会失败的话');
     expect(screen.getByTestId('itinerary-edit-error').textContent).toContain(EDIT_SNAPSHOT_ERROR);
     expect(screen.getByTestId('itinerary-edit-retry').textContent).toBe('重试');
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-error').textContent).toContain(EDIT_SNAPSHOT_ERROR);
 
     // 重试把同一份工作副本再次保存（这次成功），错误清除、显示已保存。
     fireEvent.click(screen.getByTestId('itinerary-edit-retry'));

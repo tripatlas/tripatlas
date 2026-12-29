@@ -16,7 +16,10 @@ import {
 } from '@tripatlas/ui/online';
 import { createStubServices } from '../../../packages/ui/test/support/serviceStubs';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const plan: Plan = {
   id: 'plan-x',
@@ -182,6 +185,36 @@ function submitButton(): HTMLButtonElement {
 }
 
 describe('账单提交防重入', () => {
+  it('手机抽屉显示拖动条与返回标题，保存中返回和 Esc 都不会丢弃表单', async () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      matches: media.includes('max-width'), media,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      addListener: vi.fn(), removeListener: vi.fn(),
+    }));
+    const { services, createExpense } = makeServices();
+    const pending = deferred<Expense>();
+    createExpense.mockImplementationOnce(() => pending.promise);
+    renderExpenseTab(services);
+    await screen.findByTestId('expense-card-e1');
+    await waitFor(() => expect(screen.queryByText('未知成员')).toBeNull());
+    fireEvent.click(screen.getByTestId('add-expense'));
+    const sheet = await screen.findByRole('dialog', { name: '记一笔' });
+    expect(sheet.querySelector('.ta-sheet-handle')).not.toBeNull();
+    expect(sheet.querySelector('.MuiDialogTitle-root')).toBeNull();
+    expect(screen.getByRole('heading', { name: '记一笔' }).classList.contains('ta-sr-only')).toBe(false);
+    const back = screen.getByRole('button', { name: '返回' }) as HTMLButtonElement;
+    fillAmount();
+    fireEvent.click(submitButton());
+    expect(back.disabled).toBe(true);
+    fireEvent.click(back);
+    fireEvent.keyDown(sheet, { key: 'Escape' });
+    expect(screen.getByTestId('expense-form')).toBeTruthy();
+    await act(async () => pending.reject(new Error('保存失败')));
+    expect(back.disabled).toBe(false);
+    fireEvent.click(back);
+    await waitFor(() => expect(screen.queryByTestId('expense-form')).toBeNull());
+  });
+
   it('新增账单双击与连续回车只调用一次创建，提交期间禁用保存', async () => {
     const { services, createExpense, listExpensesAll } = makeServices();
     const pending = deferred<Expense>();

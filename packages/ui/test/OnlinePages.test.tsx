@@ -300,7 +300,7 @@ describe('在线共享页面通过注入服务完成用例', () => {
     expect(await screen.findByText('还没有旅行计划')).toBeTruthy();
   });
 
-  it('删除撤销提示条在 10 秒后自动收起且不自动恢复', async () => {
+  it('删除撤销提示不会超时，恢复失败仍可重试并恢复计划', async () => {
     vi.useFakeTimers();
     try {
       const plan = {
@@ -317,7 +317,7 @@ describe('在线共享页面通过注入服务完成用例', () => {
         budget_estimate_yuan: 19350,
       };
       const deletePlan = vi.fn(async () => undefined);
-      const restorePlan = vi.fn(async () => undefined);
+      const restorePlan = vi.fn(async () => undefined).mockRejectedValueOnce(new Error('暂时无法恢复'));
       const services = makeServices({
         plans: { listPlans: vi.fn(async () => [plan]), deletePlan, restorePlan },
       });
@@ -342,18 +342,31 @@ describe('在线共享页面通过注入服务完成用例', () => {
         await Promise.resolve();
       });
       expect(deletePlan).toHaveBeenCalledWith('p1');
-      expect(screen.getByText('计划已删除')).toBeTruthy();
+      const notice = screen.getByText('计划已删除').closest<HTMLElement>('[role="status"]')!;
+      expect(document.getElementById('ta-floating-layer')?.contains(notice)).toBe(true);
 
       await act(async () => {
-        vi.advanceTimersByTime(10_000);
+        vi.advanceTimersByTime(60_000);
         await Promise.resolve();
       });
-      await act(async () => {
-        vi.advanceTimersByTime(1_000);
-        await Promise.resolve();
-      });
-      expect(screen.queryByText('计划已删除')).toBeNull();
+      expect(screen.getByText('计划已删除')).toBeTruthy();
       expect(restorePlan).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(within(notice).getByRole('button', { name: '撤销' }));
+      });
+      expect(restorePlan).toHaveBeenCalledWith('p1');
+      expect(screen.getByRole('alert').textContent).toContain('暂时无法恢复');
+      act(() => vi.advanceTimersByTime(60_000));
+      expect(screen.getByRole('alert').textContent).toContain('暂时无法恢复');
+      fireEvent.click(screen.getByRole('button', { name: '关闭删除或恢复错误提示' }));
+      expect(screen.queryByText('暂时无法恢复')).toBeNull();
+
+      await act(async () => {
+        fireEvent.click(within(notice).getByRole('button', { name: '撤销' }));
+      });
+      expect(restorePlan).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText('计划已删除')).toBeNull();
     } finally {
       vi.useRealTimers();
     }

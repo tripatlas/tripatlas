@@ -85,7 +85,7 @@ function pending<T>() {
   return { promise, resolve, reject };
 }
 
-function makeHarness({ participant = false, rows = [meal], bound = true } = {}) {
+function makeHarness({ participant = false, rows = [meal], bound = true, canDelete = false } = {}) {
   const fail = async (): Promise<never> => { throw new Error('not mocked'); };
   const base = createStubServices(fail);
   const listExpensesAll = vi.fn(async () => rows);
@@ -103,7 +103,7 @@ function makeHarness({ participant = false, rows = [meal], bound = true } = {}) 
   const permissions: Permissions = participant
     ? { ...ownerPermissions, role: 'participant', isOwner: false, isParticipant: true, myMemberId: 'm0',
       can: (capability) => capability === 'settlement:self' }
-    : ownerPermissions;
+    : { ...ownerPermissions, canDeleteExpense: () => canDelete };
   const mount = () => render(
     <OnlineServicesProvider services={services}>
       <MemoryRouter initialEntries={[`/plans/${plan.id}/expenses`]}>
@@ -278,6 +278,33 @@ describe('ExpenseTab · role-filtered settlement snapshot', () => {
     expectNoConclusion();
   });
 
+  it('手机连续删除逐笔撤销，撤销失败可重试且不自动展开结算', async () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      media, matches: media.includes('max-width:768px'), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      addListener: vi.fn(), removeListener: vi.fn(),
+    }));
+    const harness = makeHarness({ rows: [meal, even], canDelete: true });
+    const restore = vi.fn(async () => meal).mockRejectedValueOnce(new Error('暂时无法恢复'));
+    harness.services.expenses.restoreExpense = restore;
+    harness.services.expenses.deleteExpense = vi.fn(async () => undefined);
+    harness.mount();
+    for (const [id, remaining] of [['meal', [even]], ['even', []]] as const) {
+      fireEvent.click(await screen.findByTestId(`expense-card-${id}`));
+      harness.listExpensesAll.mockResolvedValueOnce([...remaining]);
+      await act(async () => { fireEvent.click(screen.getByTestId(`delete-expense-${id}`)); });
+      expect(screen.queryByTestId(`expense-card-${id}`)).toBeNull();
+      expect(screen.queryByTestId('settlement-panel')).toBeNull();
+    }
+    const undo = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+    await undo('撤销上一笔');
+    expect(screen.getByTestId('expense-action-error').textContent).toContain('暂时无法恢复');
+    await undo('撤销上一笔');
+    expect(screen.queryByTestId('expense-action-error')).toBeNull();
+    await undo('撤销');
+    expect(restore.mock.calls).toEqual([[plan.id, 'even'], [plan.id, 'even'], [plan.id, 'meal']]);
+    expect(screen.queryByText('账单已删除')).toBeNull();
+  });
+
   it.each([1280, 390])('waits for the late conflict result and retries failures at %ipx', async (width) => {
     vi.stubGlobal('matchMedia', (media: string) => ({
       media, matches: width <= 768 && media.includes('max-width:768px'), addEventListener: vi.fn(),
@@ -297,11 +324,18 @@ describe('ExpenseTab · role-filtered settlement snapshot', () => {
     await act(async () => {
       bills.resolve([meal]); team.resolve(members); snapshot.resolve(balancedTeam);
     });
-    expect(screen.getByTestId('settlement-panel').textContent).toContain('正在核对账单');
+    if (width === 390) {
+      expect(screen.queryByTestId('settlement-panel')).toBeNull();
+      expect(screen.getByRole('button', { name: '查看结算' }).hasAttribute('disabled')).toBe(true);
+      expect(screen.getByText('正在核对账单')).toBeTruthy();
+    } else expect(screen.getByTestId('settlement-panel').textContent).toContain('正在核对账单');
     expect(width === 390 ? screen.getByTestId('expense-card-meal') : screen.getByRole('table')).toBeTruthy();
     expectNoConclusion();
     await act(async () => conflicts.reject(new Error('conflicts unavailable')));
-    expect(screen.getByTestId('settlement-panel').textContent).toContain('暂时无法确认结算结果');
+    if (width === 390) {
+      expect(screen.queryByTestId('settlement-panel')).toBeNull();
+      expect(screen.getByText('暂时无法确认结算结果')).toBeTruthy();
+    } else expect(screen.getByTestId('settlement-panel').textContent).toContain('暂时无法确认结算结果');
     expectNoConclusion();
     const retryConflicts = pending<typeof conflictRows>();
     harness.listSyncConflicts.mockReturnValueOnce(retryConflicts.promise);

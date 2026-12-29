@@ -4,7 +4,7 @@
  * - 卡片网格（桌面 2–3 列 / 移动 1 列）：封面渐变 + 路线 + 关键数字 + 主操作；
  * - **实际支出与预算估算并列展示**（两者永不合并）；
  * - 空态有主行动（新建计划）；
- * - 删除为软删除：10 秒内可撤销提示条，之后仍可从回收站恢复。
+ * - 删除为软删除：可在悬浮提示中撤销，也可从回收站恢复。
  */
 
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
@@ -14,7 +14,6 @@ import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import { BackMenu as Menu } from './components/BackOverlays.js';
 import MenuItem from '@mui/material/MenuItem';
-import Snackbar from '@mui/material/Snackbar';
 import TextField from '@mui/material/TextField';
 import { useAsyncData } from './hooks/useAsyncData.js';
 import { useSyncPortRefresh } from './hooks/useRefreshOnFocus.js';
@@ -23,6 +22,7 @@ import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanSummary } from
 import type { Member } from '@tripatlas/core/types';
 import { DeletePlanDialog } from './components/DeletePlanDialog.js';
 import { EmptyState } from './components/EmptyState.js';
+import { FloatingNotice, FloatingNotices } from './components/FloatingNotice.js';
 import { RecycleBinDialog } from './components/RecycleBinDialog.js';
 import { Icon } from './components/Icon.js';
 import { hasCapability, MEMBER_ROLE_LABELS } from './lib/capabilities.js';
@@ -57,8 +57,6 @@ function coverOf(id: string): string {
   return `linear-gradient(135deg, ${from} 0%, ${to} 100%)`;
 }
 
-/** 撤销提示条的真实可见时限。 */
-const UNDO_HIDE_MS = 10_000;
 const LOADING_SKELETON_DELAY_MS = 180;
 
 /** 计划列表页。 */
@@ -147,7 +145,7 @@ export function PlanListPage(): JSX.Element {
     setProfileSeed(null);
   };
 
-  /** 从详情页删除后回到列表（replace state 或一次性 intent）时，接续 10 秒撤销提示。 */
+  /** 从详情页删除后回到列表（replace state 或一次性 intent）时，接续撤销提示。 */
   const appliedUndoKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (appliedUndoKeyRef.current === location.key) return;
@@ -162,7 +160,7 @@ export function PlanListPage(): JSX.Element {
     }
   }, [location.key, location.pathname, location.state, navigate]);
 
-  /** 软删除计划（10 秒内可撤销，之后可从回收站恢复）。 */
+  /** 软删除计划（可撤销或从回收站恢复）。 */
   const handleDelete = async (planId: string): Promise<void> => {
     try {
       await services.plans.deletePlan(planId);
@@ -181,7 +179,7 @@ export function PlanListPage(): JSX.Element {
     if (!undoId) return;
     try {
       await services.plans.restorePlan(undoId);
-      setUndoId(null);
+      setUndoId((current) => current === undoId ? null : current);
       const refresh = await reload();
       if (refresh.status === 'error') {
         setDeleteError(`已撤销删除，但列表更新失败：${refresh.error.message}`);
@@ -325,16 +323,17 @@ export function PlanListPage(): JSX.Element {
         />
       ) : null}
 
-      <DeletePlanDialog
-        open={confirmPlan !== null}
-        planTitle={confirmPlan?.title ?? ''}
-        onClose={() => setConfirmPlan(null)}
-        onConfirm={() => {
-          const target = confirmPlan;
-          setConfirmPlan(null);
-          if (target) void handleDelete(target.id);
-        }}
-      />
+      {confirmPlan ? (
+        <DeletePlanDialog
+          open
+          planTitle={confirmPlan.title}
+          onClose={() => setConfirmPlan(null)}
+          onConfirm={() => {
+            setConfirmPlan(null);
+            void handleDelete(confirmPlan.id);
+          }}
+        />
+      ) : null}
 
       <RecycleBinDialog
         open={recycleOpen}
@@ -344,34 +343,31 @@ export function PlanListPage(): JSX.Element {
         }}
       />
 
-      <Snackbar
-        open={undoId !== null}
-        autoHideDuration={UNDO_HIDE_MS}
-        onClose={() => setUndoId(null)}
-        message="计划已删除"
-        action={
-          <>
+      <FloatingNotices>
+        <FloatingNotice
+          open={undoId !== null}
+          tone="success"
+          autoHideMs={0}
+          onClose={() => setUndoId(null)}
+          closeLabel="关闭撤销提示"
+          action={
             <Button color="inherit" size="small" onClick={() => void handleUndo()}>
               撤销
             </Button>
-            <Button color="inherit" size="small" onClick={() => setUndoId(null)}>
-              关闭
-            </Button>
-          </>
-        }
-      />
-
-      <Snackbar
-        open={deleteError !== null}
-        autoHideDuration={null}
-        onClose={() => setDeleteError(null)}
-        message={deleteError ?? ''}
-        action={
-          <Button color="inherit" size="small" onClick={() => setDeleteError(null)}>
-            关闭
-          </Button>
-        }
-      />
+          }
+        >
+          计划已删除
+        </FloatingNotice>
+        <FloatingNotice
+          open={deleteError !== null}
+          tone="danger"
+          autoHideMs={0}
+          onClose={() => setDeleteError(null)}
+          closeLabel="关闭删除或恢复错误提示"
+        >
+          {deleteError}
+        </FloatingNotice>
+      </FloatingNotices>
     </div>
   );
 }
