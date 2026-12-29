@@ -41,7 +41,8 @@ import { useItineraryEditing } from '../hooks/useItineraryEditing.js';
 import { useLiveRecord } from '../hooks/useLiveRecord.js';
 import { useActiveRefresh } from '../hooks/useActiveRefresh.js';
 import { useDelayedSaving } from '../hooks/useDelayedSaving.js';
-import { buildCostActualsForTrip } from '@tripatlas/core/renderer';
+import { reviewCostActuals } from '@tripatlas/core/renderer';
+import { BudgetReview } from './BudgetReview.js';
 import { buildEmptyTrip } from '../lib/emptyTrip.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 import type { Plan } from '../types/domain.js';
@@ -285,10 +286,12 @@ export function ItineraryTab({
     ...(permissions.myMemberId ? { myMemberId: permissions.myMemberId } : {}),
   });
   /** 「实际记账」区块的数据（登录态由宿主注入；分享页不传 → 产物里连区块都不出现）。 */
-  const actuals = useMemo(
-    () => buildCostActualsForTrip(tripData, live.expenses, live.members),
-    [tripData, live.expenses, live.members],
-  );
+  const reviewable = permissions.ready && permissions.can('expense:team_summary') &&
+    permissions.can('expense:others_detail') && permissions.can('settlement:view') &&
+    !shell.state.isViewingHistory && !!version && version.id === activeVersionId && !shell.state.activeConflict;
+  const actuals = useMemo(() => reviewable && tripData && live.expenses
+    ? reviewCostActuals(tripData, version.phases, live.expenses, live.members, !plan.sync_bound && !editingActive)
+    : null, [reviewable, tripData, version, live.expenses, live.members, plan.sync_bound, editingActive]);
 
   /** 「记一笔」叠加层当前展开的节点（空串 = 收起）。 */
   const [openRecordKey, setOpenRecordKey] = useState('');
@@ -583,6 +586,12 @@ export function ItineraryTab({
           />
         }
       />
+
+      {reviewable && !editingActive && active && tripHost && (
+        <BudgetReview key={`${planId}:${version.id}:${permissions.userId}`} host={tripHost} planId={planId}
+          bound={!!plan.sync_bound} data={currentData} phases={version.phases} permissions={permissions}
+          liveExpenses={live.expenses} />
+      )}
 
       <Dialog
         open={discardConfirmOpen}

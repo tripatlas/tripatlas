@@ -92,6 +92,8 @@ export interface CostActualEntry {
 
 /** 费用面板「实际记账」区块的数据（宿主注入；分享页不注入）。 */
 export interface CostActuals {
+  /** 宿主按完整账单口径校验过的可比项目；筛选后的部分账单不能重新判为可比。 */
+  comparableItemIds?: string[];
   /** 区块标题（宿主提供，例如「实际记账」）。 */
   header: string;
   /** 区块口径说明（宿主提供；空串则不渲染）。 */
@@ -681,13 +683,11 @@ export function renderCostSummary(
   const entries = costFilteredActualEntries(data, actuals, filter);
   let total = 0;
   for (const entry of entries) total += entry.amount;
-  const ratio =
-    summary.avg > 0 ? Math.round((total / (summary.avg * 100)) * 1000) / 10 : null;
   const actual =
     `<div class="costkpi costkpi--actual">` +
     `<span class="costkpi-label">${escapeHtml(actuals.header)}</span>` +
     `<b class="costkpi-main">${escapeHtml(formatCents(total))}</b>` +
-    `<span class="costkpi-sub">${entries.length} 笔${ratio === null ? '' : ` · 约为预算均价的 ${ratio}%`}</span>` +
+    `<span class="costkpi-sub">${entries.length} 笔</span>` +
     `</div>`;
   return budget + actual;
 }
@@ -922,6 +922,10 @@ export function renderCostDetail(
         }
         const spent = spentOf(row.id);
         if (actuals && spent !== undefined) {
+          subs.push(`<span class="costitem-actual">已记 ${escapeHtml(formatCents(spent))}</span>`);
+        }
+        if (actuals && spent !== undefined && (actuals.comparableItemIds?.includes(row.id) ??
+          actuals.entries.every(entry => entry.budget_item_id !== row.id || entry.day_no === row.day_no))) {
           const diff = spent - itemAvg * 100;
           const diffText =
             diff > 0
@@ -930,8 +934,7 @@ export function renderCostDetail(
                 ? `余 ${formatCents(-diff)}`
                 : '持平';
           subs.push(
-            `<span class="costitem-actual">已记 ${escapeHtml(formatCents(spent))}</span>` +
-              `<span class="costitem-diff${diff > 0 ? ' is-over' : ''}">${escapeHtml(diffText)}</span>`,
+            `<span class="costitem-diff${diff > 0 ? ' is-over' : ''}">${escapeHtml(diffText)}</span>`,
           );
         }
         const linked = row.id ? (linkedByItem[row.id] ?? []) : [];

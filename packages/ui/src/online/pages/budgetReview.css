@@ -1,0 +1,39 @@
+.ta-review {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ta-review button {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  min-height: 44px;
+}
+.ta-review .ta-review__toggle, .ta-review .ta-review__bill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  width: 100%;
+  padding: 6px 0;
+  text-align: left;
+}
+.ta-review .ta-review__bill { border-top: 1px dashed var(--line); }
+.ta-review__bill b { margin-left: auto; }
+.ta-review__bill span { color: var(--sub); }
+.ta-review__note, .ta-review__amounts { color: var(--sub); font-size: 12px; }
+.ta-review__note { padding-bottom: 8px; }
+.ta-review details { border-top: 1px solid var(--line); }
+.ta-review summary { cursor: pointer; min-height: 44px; padding: 12px 0; }
+.ta-review summary::marker, .ta-review__amounts strong { color: var(--accent); }
+.ta-review__amounts { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; }
+.ta-review__item { background: var(--soft); padding: 10px 12px; margin-bottom: 8px; border-radius: 10px; }
+.ta-review__item .ta-review__amounts { margin-bottom: 6px; }
+.ta-review :is(button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ta-review :is(button, summary):hover { color: var(--accent); text-decoration: underline; }
