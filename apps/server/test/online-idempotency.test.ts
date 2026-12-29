@@ -205,6 +205,81 @@ describe('在线写路由统一幂等回执', () => {
     });
   });
 
+  it('已有版本的导入：创建和应用回包可重试，切换基线只为新的导入意图创建草稿', async () => {
+    const { planId } = await createPlan(harness, ownerToken, '弱网导入计划');
+    const base = `/api/plans/${planId}`;
+    const auth = { Authorization: `Bearer ${ownerToken}` };
+    const baseline = buildTripV1('原生效行程', { days: 2 });
+    const first = await harness.request().post(`${base}/itinerary/versions`).set(auth)
+      .send({ payload: baseline, source: 'manual' }).expect(201);
+    const v1 = String(first.body.id);
+    const imported = structuredClone(baseline);
+    imported.days[1]!.steps[0]!.do = '午后返程';
+    const oldRequest = { trip: imported, source_channel: 'manual', base_version_id: v1, client_mutation_id: 'import-old-base' };
+    const postDraft = (payload: typeof oldRequest) => harness.request().post(`${base}/drafts`).set(auth).send(payload);
+
+    // 服务端第一次已经完成写入；客户端未收到回包，也不知道草稿编号。
+    await postDraft(oldRequest).expect(201);
+    const oldDrafts = await harness.request().get(`${base}/drafts?status=all`).set(auth).expect(200);
+    expect(oldDrafts.body).toEqual([expect.objectContaining({ base_version_id: v1, status: 'pending' })]);
+    const oldDraft = oldDrafts.body[0];
+
+    // 第二端发布新版后，旧请求仍应重放原回执，不应悄悄将草稿改基线。
+    const advanced = structuredClone(baseline);
+    advanced.days[0]!.title = '更新首日安排';
+    const current = await harness.request().post(`${base}/itinerary/versions`).set(auth)
+      .send({ payload: advanced, source: 'manual', base_version_id: v1, expected_active_version_id: v1 }).expect(201);
+    const v2 = String(current.body.id);
+    expect(v2).not.toBe(v1);
+    const replay = await postDraft(oldRequest).expect(201);
+    expect(replay.body).toMatchObject({ id: oldDraft.id, base_version_id: v1, status: 'pending' });
+    const oldDetail = await harness.request().get(`/api/drafts/${oldDraft.id}`).set(auth).expect(200);
+    expect(oldDetail.body.conflict).toMatchObject({ base_version_id: v1, current_version_id: v2 });
+
+    // 同一份 JSON 显式以新版为基线是新的意图，而非旧编号的重放。
+    const newRequest = { ...oldRequest, base_version_id: v2, client_mutation_id: 'import-new-base' };
+    await postDraft(newRequest).expect(201);
+    const newDrafts = await harness.request().get(`${base}/drafts?status=all`).set(auth).expect(200);
+    expect(newDrafts.body).toHaveLength(2);
+    const newDraft = (newDrafts.body as { id: string; base_version_id: string }[]).find((draft) => draft.base_version_id === v2);
+    expect(newDraft?.id).toEqual(expect.any(String));
+    const newDraftId = newDraft!.id;
+    const newDraftPath = `/api/drafts/${newDraftId}`;
+    const newReplay = await postDraft(newRequest).expect(201);
+    expect(newReplay.body).toMatchObject({ id: newDraftId, base_version_id: v2, status: 'pending' });
+    const draftDetail = await harness.request().get(newDraftPath).set(auth).expect(200);
+    expect(draftDetail.body.conflict).toBeNull();
+    expect(draftDetail.body.trip.days[1].steps[0].do).toBe('午后返程');
+    const beforeApply = await harness.request().get(`${base}/itinerary`).set(auth).expect(200);
+    expect(beforeApply.body.active.id).toBe(v2);
+    expect(beforeApply.body.trip.days[1].steps[0].do).toBe('返程');
+    expect(beforeApply.body.versions).toHaveLength(2);
+    const listArchives = () => harness.request().get(`${base}/itinerary/archives`).set(auth).expect(200);
+    const archiveCount = (await listArchives()).body.archives.length;
+    const countVersions = () => receiptCount('SELECT COUNT(*) AS count FROM itinerary_versions WHERE plan_id = ?', [planId]);
+    const versionCount = await countVersions();
+
+    await harness.request().post(`${newDraftPath}/apply`).set(auth).send({}).expect(200);
+    const firstApplied = await harness.request().get(newDraftPath).set(auth).expect(200);
+    expect(firstApplied.body).toMatchObject({ status: 'adopted', adopted_version_id: expect.any(String) });
+    const appliedVersionId = firstApplied.body.adopted_version_id;
+    const applyReplay = await harness.request().post(`${newDraftPath}/apply`).set(auth).send({}).expect(200);
+    expect(applyReplay.body.version.id).toBe(appliedVersionId);
+
+    const final = await harness.request().get(`${base}/itinerary`).set(auth).expect(200);
+    expect(final.body.active.id).toBe(appliedVersionId);
+    expect(final.body.trip.days[1].steps[0].do).toBe('午后返程');
+    expect(final.body.versions).toHaveLength(2);
+    expect((await listArchives()).body.archives).toHaveLength(archiveCount + 1);
+    expect(await countVersions()).toBe(versionCount + 2); // 一个当前快照和一个自动存档。
+    const finalDrafts = await harness.request().get(`${base}/drafts?status=all`).set(auth).expect(200);
+    expect(finalDrafts.body).toHaveLength(2);
+    expect(finalDrafts.body).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: oldDraft.id, status: 'pending', base_version_id: v1 }),
+      expect.objectContaining({ id: newDraftId, status: 'adopted', base_version_id: v2 }),
+    ]));
+  });
+
   it('其他账号冒用同一幂等键在四类在线写入上均被拒绝且不落库', async () => {
     const attempts = [
       harness

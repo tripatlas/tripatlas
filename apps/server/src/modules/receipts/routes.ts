@@ -5,7 +5,7 @@
  * |---|---|---|
  * | POST | `/api/plans/:planId/receipts` | `expense:create`（multipart，≤5MB，≤3 张/笔） |
  * | DELETE | `/api/plans/:planId/receipts/:receiptId` | `expense:update`（participant 仅自己付款账单） |
- * | GET | `/api/receipts/:receiptId` | 需登录（仅计划成员） |
+ * | GET | `/api/receipts/:receiptId` | 需登录（本人付款或具备他人账单明细权限；未关联票据仅后者） |
  */
 import { createReadStream, mkdirSync, statSync } from 'node:fs';
 

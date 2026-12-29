@@ -603,6 +603,133 @@ describe('接口契约（服务端接口清单）', () => {
       }
     });
 
+    it('三成员账单：备注编辑保持部分均分，更新分摊后各角色只重读当前授权结果', async () => {
+      const plan = await createPlan(harness, ownerToken, '跨角色分摊计划');
+      const a = plan.ownerMemberId;
+      const base = `/api/plans/${plan.planId}`;
+      const owner = { Authorization: `Bearer ${ownerToken}` };
+      const participant = { Authorization: `Bearer ${memberToken}` };
+      const adminUser = await registerUser(harness, 'split-admin@example.com');
+      const admin = { Authorization: `Bearer ${adminUser.token}` };
+      async function join(auth: { Authorization: string }, role: 'participant' | 'admin', displayName: string) {
+        const invitation = await harness.request().post(`${base}/members/invitations`).set(owner).send({ role }).expect(201);
+        const member = await harness.request().post(`/api/invitations/${invitation.body.token}/accept`)
+          .set(auth).send({ display_name: displayName }).expect(200);
+        return String(member.body.id);
+      }
+      const b = await join(participant, 'participant', '乙');
+      const c = await join(admin, 'admin', '丙');
+
+      const created = await harness.request().post(`${base}/expenses`).set(owner).send({
+        occurred_on: '2027-02-01', category: '餐饮', payment_method: '现金',
+        payer_id: a, amount: 12000, unit_basis: 'per_group', split_mode: 'equal', participants: [a, b],
+      }).expect(201);
+      const id = String(created.body.id);
+      const originalSplit = { split_mode: 'equal', participants: [a, b], shares: { [a]: 6000, [b]: 6000 } };
+      expect(created.body).toMatchObject(originalSplit);
+      expect(created.body.shares).toEqual(originalSplit.shares);
+
+      const bill = `${base}/expenses/${id}`;
+      const reopened = await harness.request().get(`${base}/expenses`).set(admin).expect(200);
+      expect(reopened.body).toEqual([expect.objectContaining({ id, ...originalSplit })]);
+      const revision = reopened.body[0].revision;
+      await harness.request().patch(bill).set(participant)
+        .send({ revision, participants: [a, c] }).expect(403);
+      await harness.request().patch(bill).set(admin).send({ revision, note: '团体晚餐' }).expect(200);
+
+      const reread = await harness.request().get(`${base}/expenses`).set(owner).expect(200);
+      expect(reread.body).toHaveLength(1);
+      expect(reread.body[0]).toMatchObject({ id, note: '团体晚餐', ...originalSplit });
+      expect(reread.body[0].shares).toEqual(originalSplit.shares);
+      const before = await harness.request().get(`${base}/settlement`).set(admin).expect(200);
+      expect(before.body).toMatchObject({ team_total: 12000, balanced: true, complete: true });
+      expect(before.body.transfers).toEqual([{ from: b, to: a, amount: 6000 }]);
+      const selfBefore = await harness.request().get(`${base}/settlement`).set(participant).expect(200);
+      expect(selfBefore.body.balances).toEqual([{ member_id: b, paid: 0, due: 6000, net: -6000 }]);
+      expect(selfBefore.body.transfers).toEqual([]);
+      for (const field of ['team_total', 'team_per_capita', 'share_per_capita']) {
+        expect(selfBefore.body).not.toHaveProperty(field);
+      }
+      const mineBefore = await harness.request().get(`${base}/expenses/mine`).set(participant).expect(200);
+      expect(mineBefore.body).toMatchObject({ balanced: true, complete: true, to_pay: 6000, to_receive: 0 });
+
+      const participantExpenses = await harness.request().get(`${base}/expenses`).set(participant).expect(200);
+      expect(participantExpenses.body).toHaveLength(1);
+      expect(participantExpenses.body[0]).toMatchObject({
+        id, occurred_on: '2027-02-01', category: '餐饮', participants: [b],
+        amount: 6000, amount_cny: 6000, payer_id: '', payment_method: '未指定', note: null, receipts: [],
+      });
+      expect(participantExpenses.body[0].shares).toEqual({ [b]: 6000 });
+      for (const query of [{ member: a }, { method: '现金' }]) {
+        const hidden = await harness.request().get(`${base}/expenses`).set(participant).query(query).expect(200);
+        expect(hidden.body).toEqual([]);
+      }
+
+      await harness.request().patch(bill).set(owner).send({
+        revision: reread.body[0].revision, participants: [a, c],
+      }).expect(200);
+      // 从旧编辑窗口提交不能重新引入已被替换的参与人。
+      const staleEdit = await harness.request().patch(bill).set(admin).send({ revision, participants: [a, b] }).expect(409);
+      expect(staleEdit.body.error).toMatchObject({ code: 'CONFLICT', details: { reason: 'revision_mismatch' } });
+
+      const latest = await harness.request().get(`${base}/expenses`).set(admin).expect(200);
+      expect(latest.body).toHaveLength(1);
+      expect(latest.body[0]).toMatchObject({ id, note: '团体晚餐', split_mode: 'equal', participants: [a, c] });
+      expect(latest.body[0].shares).toEqual({ [a]: 6000, [c]: 6000 });
+      const teamAfter = await harness.request().get(`${base}/settlement`).set(owner).expect(200);
+      expect(teamAfter.body).toMatchObject({ team_total: 12000, balanced: true, complete: true });
+      expect(teamAfter.body.balances).toHaveLength(2);
+      expect(teamAfter.body.balances).toEqual(expect.arrayContaining([
+        { member_id: a, paid: 12000, due: 6000, net: 6000 },
+        { member_id: c, paid: 0, due: 6000, net: -6000 },
+      ]));
+      expect(teamAfter.body.transfers).toEqual([{ from: c, to: a, amount: 6000 }]);
+      const [selfAfter, mineAfter, visibleAfter] = await Promise.all([
+        harness.request().get(`${base}/settlement`).set(participant).expect(200),
+        harness.request().get(`${base}/expenses/mine`).set(participant).expect(200),
+        harness.request().get(`${base}/expenses`).set(participant).expect(200),
+      ]);
+      expect(selfAfter.body).toMatchObject({ balanced: true, complete: true, balances: [], transfers: [] });
+      expect(mineAfter.body).toMatchObject({
+        balanced: true, complete: true, to_pay: 0, to_receive: 0,
+        balances: { member_id: b, paid: 0, due: 0, net: 0 },
+      });
+      expect(visibleAfter.body).toEqual([]);
+    });
+
+    it('participant 回读与编辑本人付款账单保留完整明细；付款人变更后创建回执也按当前权限裁剪', async () => {
+      const plan = await createPlan(harness, ownerToken, '本人付款明细计划');
+      const base = `/api/plans/${plan.planId}`;
+      const owner = { Authorization: `Bearer ${ownerToken}` };
+      const participant = { Authorization: `Bearer ${memberToken}` };
+      const invite = await harness.request().post(`${base}/members/invitations`).set(owner).send({ role: 'participant' }).expect(201);
+      const joined = await harness.request().post(`/api/invitations/${invite.body.token}/accept`).set(participant).send({}).expect(200);
+      const payer = String(joined.body.id);
+      const other = plan.ownerMemberId;
+      const payload = {
+        occurred_on: '2027-02-01', category: '餐饮', payment_method: '现金', payer_id: payer,
+        amount: 12000, unit_basis: 'per_group', split_mode: 'equal', participants: [payer, other],
+        note: '本人付款', client_mutation_id: 'own-expense-details',
+      };
+      const created = await harness.request().post(`${base}/expenses`).set(participant).send(payload).expect(201);
+      const bill = `${base}/expenses/${String(created.body.id)}`;
+      const list = await harness.request().get(`${base}/expenses`).set(participant).query({ member: other, method: '现金' }).expect(200);
+      expect(list.body).toHaveLength(1);
+      expect(list.body[0]).toMatchObject({
+        id: created.body.id, payer_id: payer, amount: 12000, payment_method: '现金', note: '本人付款', participants: [payer, other],
+      });
+      expect(list.body[0].shares).toEqual({ [payer]: 6000, [other]: 6000 });
+      const edited = await harness.request().patch(bill).set(participant)
+        .send({ revision: list.body[0].revision, note: '补充备注' }).expect(200);
+      expect(edited.body.note).toBe('补充备注');
+      expect(edited.body.shares).toEqual({ [payer]: 6000, [other]: 6000 });
+      await harness.request().patch(bill).set(owner)
+        .send({ revision: edited.body.revision, payer_id: other, note: '他人付款备注' }).expect(200);
+      const retry = await harness.request().post(`${base}/expenses`).set(participant).send(payload).expect(201);
+      expect(retry.body).toMatchObject({ id: created.body.id, note: null, receipts: [], amount_cny: 6000 });
+      expect(retry.body.shares).toEqual({ [payer]: 6000 });
+    });
+
     it('账单关联字段：budget_item_id / node_key 可写入并回读，非法类别被拒绝', async () => {
       const invalid = await harness
         .request()

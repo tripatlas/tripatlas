@@ -1,7 +1,7 @@
 /**
  * 票据域服务。
  *
- * 分享 DTO 永不包含票据字段，下载接口要求登录且是计划成员。
+ * 分享 DTO 永不包含票据字段，下载沿用账单明细的可见范围。
  * 票据与 `expenses.receipts_json` 在同一事务中写入，并同步递增账单 revision，
  * 让在线编辑与离线同步都能看到票据列表变化。
  */
@@ -19,6 +19,7 @@ import type { Database } from '../../db/driver/types.js';
 import { AppError } from '../../lib/errors.js';
 import { newId } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
+import { canReadExpenseDetails } from '../expenses/service.js';
 import type { MemberRepository } from '../members/repository.js';
 import type { ReceiptRepository, ReceiptRow } from './repository.js';
 
@@ -346,7 +347,7 @@ export async function deleteReceipt(
 }
 
 /**
- * 读取票据 —— 必须登录，且必须是该计划的成员。
+ * 读取票据：仅允许查看账单明细的成员；未关联票据仅可由有完整明细权限的成员读取。
  */
 export async function readReceipt(
   deps: ReceiptServiceDeps,
@@ -357,5 +358,15 @@ export async function readReceipt(
   if (!receipt) throw AppError.notFound('票据不存在');
   const member = await deps.members.findByPlanAndUser(receipt.plan_id, userId);
   if (!member) throw AppError.forbidden({ capability: 'receipt:read' }, '你不是该旅行的成员');
+  if (canReadExpenseDetails(member.role, member.member_id, null)) return receipt;
+  const expense = receipt.expense_id
+    ? (await deps.db.query<{ payer_id: string }>(
+        'SELECT payer_id FROM expenses WHERE plan_id = ? AND id = ? AND deleted_at IS NULL AND sync_conflict = 0',
+        [receipt.plan_id, receipt.expense_id],
+      )).rows[0]
+    : undefined;
+  if (!canReadExpenseDetails(member.role, member.member_id, expense?.payer_id ?? null)) {
+    throw AppError.forbidden({ capability: 'receipt:read' }, '当前角色不可查看该票据');
+  }
   return receipt;
 }
