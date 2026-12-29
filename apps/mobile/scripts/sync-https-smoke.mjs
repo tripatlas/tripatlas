@@ -10,7 +10,7 @@
  * 冒烟默认只允许在模拟器执行安装、清空、写入等操作；真机需显式传入 `--allow-real-device`。
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -53,9 +53,10 @@ export function parseArgs(argv) {
     else if (arg === '--apk') options.apk = resolve(argv[++i]);
     else if (arg === '--install') options.install = true;
     else if (arg === '--clear') options.clear = true;
+    else if (arg === '--interrupt-cleanup') options.interruptCleanup = true;
     else if (arg === '--allow-real-device') options.allowRealDevice = true;
     else if (arg === '--help' || arg === '-h') {
-      console.log('Usage: node scripts/sync-https-smoke.mjs [--serial-a <id>] [--serial-b <id>] [--port-a 9222] [--port-b 9223] [--apk <path>] [--install] [--clear] [--allow-real-device]');
+      console.log('Usage: node scripts/sync-https-smoke.mjs [--serial-a <id>] [--serial-b <id>] [--port-a 9222] [--port-b 9223] [--apk <path>] [--install] [--clear] [--interrupt-cleanup] [--allow-real-device]');
       process.exit(0);
     } else {
       throw new Error(`未知参数：${arg}`);
@@ -378,10 +379,11 @@ function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
   async function gotoPlans() {
     await gotoTab('我的计划');
     await waitFor(
-      `Boolean(document.querySelector(${js(SEL.pageTitle)})) || Boolean(document.querySelector(${js(SEL.createPlan)}))`,
-      '计划列表',
+      `document.querySelector(${js(SEL.pageTitle)})?.textContent?.trim() === '我的旅行计划' &&
+       (Boolean(document.querySelector(${js(SEL.planTitle)})) ||
+         Boolean(document.querySelector('[data-testid="empty-state"]')?.textContent?.includes('还没有旅行计划')))`,
+      '计划列表已加载（计划卡片或空状态）',
     );
-    await sleep(300);
   }
 
   /** 打开同步中心：设置页（本地档案）或账号页（账号档案）都经全局壳个人入口进入。 */
@@ -488,6 +490,7 @@ function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
 
   async function editPlanTitle(oldTitle, newTitle) {
     await gotoPlans();
+    const dialog = '[data-testid="profile-dialog"]';
     const opened = await evaluate(`(() => {
       const cards = [...document.querySelectorAll('.ta-plancard')];
       const card = cards.find((item) => (item.querySelector(${js(SEL.planTitle)})?.textContent || '').trim() === ${JSON.stringify(oldTitle)});
@@ -500,17 +503,23 @@ function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
     await waitFor(`Boolean(document.querySelector(${js(SEL.planEditProfile)}))`, '计划更多菜单');
     await clickSelector(SEL.planEditProfile);
     await waitFor(
-      `document.querySelector(${js(SEL.profileTitle)})?.value === ${JSON.stringify(oldTitle)}`,
-      '计划资料页',
+      `document.querySelector(${js(`${dialog} ${SEL.profileTitle}`)})?.value === ${js(oldTitle)}`,
+      '列表中的计划资料弹窗',
     );
-    await fill(SEL.profileTitle, newTitle);
-    await clickSelector(SEL.profileSave);
+    await fill(`${dialog} ${SEL.profileTitle}`, newTitle);
+    await clickSelector(`${dialog} ${SEL.profileSave}`);
     await waitFor(
-      `location.hash.includes('/itinerary') && Boolean(document.querySelector(${js(SEL.workspace)})) && Boolean(document.querySelector(${js(SEL.workspaceHeader)})) && Boolean(document.querySelector(${js(SEL.detailTabItinerary)}))`,
-      '保存修改后进入行程工作区',
+      `!document.querySelector(${js(dialog)})`,
+      '保存后资料弹窗关闭',
     );
-    await gotoPlans();
-    await waitPlanTitle(newTitle);
+    await waitFor(
+      `(() => {
+        const titles = [...document.querySelectorAll(${js(SEL.planTitle)})].map((el) => el.textContent?.trim());
+        return document.querySelector(${js(SEL.pageTitle)})?.textContent?.trim() === '我的旅行计划' &&
+          titles.includes(${js(newTitle)}) && !titles.includes(${js(oldTitle)});
+      })()`,
+      `留在计划列表并以「${newTitle}」替换「${oldTitle}」`,
+    );
   }
 
   function isSignedInExpression() {
@@ -708,17 +717,17 @@ function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
     await sleep(500);
   }
 
-  async function waitConflictsPresent(title, timeoutMs = 30000) {
+  async function waitConflictsPresent(titles, timeoutMs = 30000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const state = await evaluate(`(() => {
         const items = [...document.querySelectorAll(${js(SEL.conflictItem)})];
         return { count: items.length, text: items.map((el) => el.textContent || '').join('\\n') };
       })()`);
-      if (state && state.count > 0) return state;
+      if (state?.count > 0 && titles.every((title) => state.text.includes(title))) return state;
       await sleep(400);
     }
-    throw new Error(`[${name}] 未出现同步冲突（期望候选 ${title}）\n页面：${(await bodyText()).slice(0, 1200)}`);
+    throw new Error(`[${name}] 未出现预期同步冲突候选 ${titles.join(' / ')}\n页面：${(await bodyText()).slice(0, 1200)}`);
   }
 
   async function resolveConflictKeeping(title) {
@@ -735,14 +744,7 @@ function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
       return true;
     })()`);
     if (!clicked) throw new Error(`[${name}] 找不到候选「${title}」或按钮不可用`);
-    await waitFor(
-      `(() => {
-        const items = document.querySelectorAll(${js(SEL.conflictItem)});
-        return items.length === 0 || Boolean(document.querySelector(${js(SEL.syncConflictsEmpty)}));
-      })()`,
-      '冲突解决提交完成',
-      40000,
-    );
+    await waitConflictsEmptyOnCurrentPage(40000);
     await sleep(600);
     return bodyText();
   }
@@ -750,11 +752,7 @@ function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
   async function ensureConflictsEmpty() {
     const onPage = await evaluate(`Boolean(document.querySelector(${js(SEL.syncConflictsPage)}))`);
     if (!onPage) await openConflicts();
-    await waitFor(
-      `Boolean(document.querySelector(${js(SEL.syncConflictsEmpty)})) || document.querySelectorAll(${js(SEL.conflictItem)}).length === 0`,
-      '冲突列表为空',
-      30000,
-    );
+    await waitConflictsEmptyOnCurrentPage(30000);
   }
 
   /** 冲突页使用普通滚动壳：滚到容器底部后最后一条冲突完整落在可视区且不被裁切。 */
@@ -798,7 +796,7 @@ function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
 
   async function waitConflictsEmptyOnCurrentPage(timeoutMs = 45000) {
     await waitFor(
-      `Boolean(document.querySelector(${js(SEL.syncConflictsEmpty)})) || document.querySelectorAll(${js(SEL.conflictItem)}).length === 0`,
+      `Boolean(document.querySelector(${js(`${SEL.syncConflictsPage} ${SEL.syncConflictsEmpty}`)}))`,
       '当前冲突页自动刷新为空',
       timeoutMs,
     );
@@ -854,24 +852,64 @@ function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
     throw new Error(`[${name}] 导出的备份文件内容不完整：${backupJson.slice(0, 120)}`);
   }
 
-  async function restoreBackup(json) {
-    await sleep(300);
+  async function restoreBackup(json, interruptCleanup) {
     requireSmokeDevice(serial, allowRealDevice, '备份文件恢复写入');
-    const remoteName = 'tripatlas-smoke-restore.json';
-    const tempPath = join(tmpdir(), `tripatlas-smoke-restore-${Date.now()}.json`);
-    writeFileSync(tempPath, json, 'utf8');
-    adb(serial, ['push', tempPath, `/sdcard/Download/${remoteName}`], 30000);
-    await evaluate('window.__syncSmokeRestoreMarker = Date.now(); true');
-    await clickSelector(SEL.backupRestore);
-    const fileNode = await waitForAndroidTextNode(serial, remoteName, 20000);
-    adb(serial, ['shell', 'input', 'tap', String(fileNode.x), String(fileNode.y)]);
-    await waitFor(
-      `window.__syncSmokeRestoreMarker === undefined && Boolean(document.querySelector(${js(SEL.settingsPage)}))`,
-      '备份恢复重载完成',
-      60000,
-    );
-    await sleep(500);
-    return bodyText();
+    await gotoLocalSettings();
+    const remoteName = `tripatlas-sync-smoke-restore-${process.pid}-${Date.now()}.json`;
+    const remotePath = `/sdcard/Download/${remoteName}`;
+    const tempDir = mkdtempSync(join(tmpdir(), 'tripatlas-sync-smoke-restore-'));
+    const tempPath = join(tempDir, remoteName);
+    try {
+      writeFileSync(tempPath, json, 'utf8');
+      adb(serial, ['push', tempPath, remotePath], 30000);
+      await clickSelector(SEL.backupRestore);
+      const fileNode = await waitForAndroidTextNode(serial, remoteName, 20000);
+      adb(serial, ['shell', 'input', 'tap', String(fileNode.x), String(fileNode.y)]);
+      await waitFor(
+        `document.querySelector(${js(SEL.restoreDialog)})?.textContent?.includes(${js(remoteName)})`,
+        '选定备份的恢复预检弹窗',
+        20000,
+      );
+      await evaluate('window.__syncSmokeRestoreMarker = true');
+      if (interruptCleanup) {
+        // 仅在本次 WebView 内挂起提交后并行的两项清理，不改 APK 或数据库。
+        await evaluate(`(async () => {
+          const cap = window.Capacitor;
+          const native = cap.nativePromise.bind(cap);
+          const blocked = window.__cleanupBlocked = {};
+          cap.nativePromise = (plugin, method, args) => {
+            // 文件选择器回前台会触发同步 GC；等恢复取得附件锁、准备清理记录时才写入。
+            if (method === 'query' && (args.statement ?? args.sql ?? '').includes('SELECT account_id FROM sync_shared_copies WHERE account_id IS NOT NULL LIMIT 1')) {
+              return native('TriAtlasFiles', 'put', { id: 'smoke-obsolete', base64: 'AQID' })
+                .then(() => native(plugin, method, args));
+            }
+            if (plugin === 'TriAtlasFiles' && method === 'delete' && args.id === 'smoke-obsolete') {
+              blocked.file = true;
+            } else if (plugin === 'TriAtlasSecure' && method === 'remove' && args.key.startsWith('sync:')) {
+              blocked.credential = true;
+            } else return native(plugin, method, args);
+            return new Promise(() => {});
+          };
+        })()`);
+      }
+      await clickSelector(`${SEL.restoreDialog} ${SEL.restoreConfirm}`);
+      if (interruptCleanup) {
+        await waitFor('window.__cleanupBlocked?.file && window.__cleanupBlocked?.credential', '提交后附件与凭证清理同时挂起');
+        return;
+      }
+      await waitFor(
+        `window.__syncSmokeRestoreMarker === undefined && Boolean(document.querySelector(${js(SEL.settingsPage)}))`,
+        '显式确认后设置页在新文档中重载',
+        60000,
+      );
+    } finally {
+      try {
+        adb(serial, ['shell', 'rm', '-f', remotePath], 10000);
+      } catch {
+        // 保留原始失败原因。
+      }
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   }
 
   async function foregroundRefresh() {
@@ -988,8 +1026,14 @@ async function launchApp(serial, port, { apk, install, clear, allowRealDevice = 
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
+  if (!options.serialA || !options.serialB || options.serialA === options.serialB || options.portA === options.portB) {
+    throw new Error('双端冒烟需要不同的设备序列号和不同的 CDP 端口');
+  }
   requireSmokeDevice(options.serialA, options.allowRealDevice === true, 'HTTPS 同步冒烟安装、清空与应用写入');
   requireSmokeDevice(options.serialB, options.allowRealDevice === true, 'HTTPS 同步冒烟安装、清空与应用写入');
+  if (options.interruptCleanup && (!options.clear || adb(options.serialB, ['shell', 'getprop', 'ro.kernel.qemu']).trim() !== '1')) {
+    throw new Error('--interrupt-cleanup 仅可在 --clear 的隔离模拟器上执行');
+  }
   const results = [];
   const record = (name, ok, detail = '') => {
     results.push({ name, ok, detail });
@@ -1004,6 +1048,14 @@ async function main() {
   let cdpA;
   let cdpB;
   try {
+    // 对齐服务端测试 harness，仅初始化本次冒烟新建的临时库，不覆盖已有策略。
+    const fixtureDb = new DatabaseSync(server.dbPath);
+    try {
+      fixtureDb.exec(`INSERT INTO platform_registration_policy (id, mode, email_verification_enabled)
+        VALUES ('singleton', 'open', 0) ON CONFLICT (id) DO NOTHING`);
+    } finally {
+      fixtureDb.close();
+    }
     const suffix = Date.now().toString(36);
     const email = `sync-smoke-${suffix}@example.com`;
     const password = 'SmokePass!12345';
@@ -1180,18 +1232,18 @@ async function main() {
     record('服务端并发冲突保留双方候选', Boolean(serverConflict) && String(serverConflict.candidates_json).includes(conflictATitle) && String(serverConflict.candidates_json).includes(conflictBTitle), String(serverConflict?.conflict_id ?? ''));
     await deviceB.syncNowAndWait();
     await deviceB.openConflicts();
-    const conflictsB = await deviceB.waitConflictsPresent(conflictATitle);
+    const conflictsB = await deviceB.waitConflictsPresent([conflictATitle, conflictBTitle]);
     record('设备 B 冲突列表同时保留双方候选', conflictsB.text.includes(conflictATitle) && conflictsB.text.includes(conflictBTitle), `冲突 ${conflictsB.count} 条`);
     const conflictScrollB = await deviceB.checkConflictLastVisible();
     record('冲突页可滚动到最后一条且完整可见', Boolean(conflictScrollB?.ok), JSON.stringify(conflictScrollB));
     await deviceB.leaveConflicts();
     await sleep(300);
     await deviceA.openConflicts();
-    const conflictsA = await deviceA.waitConflictsPresent(conflictATitle);
+    const conflictsA = await deviceA.waitConflictsPresent([conflictATitle, conflictBTitle]);
     record('设备 A 也可见同一冲突候选', conflictsA.text.includes(conflictATitle) && conflictsA.text.includes(conflictBTitle), `冲突 ${conflictsA.count} 条`);
 
     await deviceB.openConflicts();
-    await deviceB.waitConflictsPresent(conflictBTitle);
+    await deviceB.waitConflictsPresent([conflictATitle, conflictBTitle]);
     await deviceB.resolveConflictKeeping(conflictBTitle);
     await deviceB.ensureConflictsEmpty();
     await deviceB.gotoPlans();
@@ -1221,13 +1273,39 @@ async function main() {
     record('服务端账号计划库仍存在', resetServer().libraries === 1);
 
     console.log('[9/9] 备份恢复：B 生成备份并恢复后成为未绑定空间，本地数据保留、远端保留');
-    const backupJson = await deviceB.generateBackupSnapshot();
-    record('设备 B 生成备份快照', backupJson.length > 100 && backupJson.includes('formatVersion'), `${backupJson.length} 字节`);
-    await deviceB.restoreBackup(backupJson);
     await deviceB.openSyncCenter();
     await deviceB.waitFor(
-      `Boolean(document.querySelector(${js(SEL.syncConnectionSummary)}))`,
-      '备份恢复后同步状态加载',
+      `document.querySelector(${js(SEL.syncConnectionSummary)})?.textContent?.includes('绑定状态：已绑定')`,
+      '恢复前设备 B 确实已绑定',
+      30000,
+    );
+    const backupJson = await deviceB.generateBackupSnapshot();
+    const backup = JSON.parse(backupJson);
+    record(
+      '设备 B 生成含目标计划的备份快照',
+      backup.format === 'tripatlas-local-backup' && backup.formatVersion === 2 &&
+        backup.tables?.plans?.some((plan) => plan.id === planId && plan.title === conflictBTitle),
+      `${Buffer.byteLength(backupJson)} 字节`,
+    );
+    await deviceB.restoreBackup(backupJson, options.interruptCleanup);
+    if (options.interruptCleanup) {
+      console.log('提交后两项清理均已挂起，强停并冷启动设备 B 的应用');
+      cdpB.close();
+      ({ cdp: cdpB } = await launchApp(options.serialB, options.portB, { clear: false, install: false }));
+      deviceB = createDeviceDriver(options.serialB, options.portB, cdpB, 'B');
+      await deviceB.gotoPlans();
+      const cleaned = await deviceB.evaluate(`(async () => {
+        const cap = window.Capacitor;
+        const { ids } = await cap.nativePromise('TriAtlasFiles', 'listIds', {});
+        const { keys } = await cap.nativePromise('TriAtlasSecure', 'keys', {});
+        return !ids.includes('smoke-obsolete') && !keys.some(key => key.startsWith('sync:'));
+      })()`);
+      record('提交后强停再启动，旧附件和同步凭证均已清理', cleaned);
+    }
+    await deviceB.openSyncCenter();
+    await deviceB.waitFor(
+      `document.querySelector(${js(SEL.syncConnectionSummary)})?.textContent?.includes('绑定状态：未绑定')`,
+      '备份恢复后同步状态明确为未绑定',
       30000,
     );
     const restoredSummary = await deviceB.getText(SEL.syncConnectionSummary);

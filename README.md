@@ -204,7 +204,8 @@ Android 构建环境与约定：
 - Release 签名取自 `keystore.properties`（模板见 `keystore.properties.example`，签名文件与配置不入库）；缺失签名配置时 release 任务直接报错。`npm run check:release-secrets --workspace=@tripatlas/mobile -- <路径>` 可单独扫描产物。
 - Capacitor 配置关闭桥接日志（`loggingBehavior: 'none'`），避免日志输出安全存储参数与返回值。
 - Android App Links 为可选能力：普通开发/自建默认不配置，绑定继续走 `tripatlas://` 与确认页。需要 HTTPS App Links 时，APK 构建设置 `TRIPATLAS_APP_LINK_HOST=<HTTPS 域名>`（写入 AndroidManifest autoVerify 的 https 域名，路径固定 `/app/open`，没有额外路径配置），Web 构建设置 `VITE_ANDROID_APP_LINK_URL=https://<域名>/app/open`，服务端配置 `ANDROID_APP_LINK_CERT_SHA256=<该 APK 签名证书 SHA-256 指纹>`（默认包名 `com.tripatlas.app`，改包名才需设 `ANDROID_APP_LINK_PACKAGE_NAME`）。域名/指纹不要写死，官方发布与自建打包各自配置自己的值；未安装 App 或校验失败时由服务端 `/app/open` 落地页提示并尝试自定义 scheme。
-- 设备冒烟需要 `adb` 与 debug APK：`device:smoke` 覆盖本地启动、无登录/管理入口、原生插件与剪贴板、备份导出/恢复及前后台切换，支持 `--faults`（仅模拟器）注入恢复失败与磁盘满失败路径；`sync:https:smoke` 使用两台模拟器与 debug-only 测试 CA 验证绑定预览、双端同步、冲突、解绑与备份恢复；`layout:smoke` 验证安全区、触摸目标、键盘与地图降级。测试证书、调试权限与测试地址不进入正式包，详见各脚本参数与 `--help`。
+- 设备冒烟需要 `adb` 与 debug APK：`device:smoke` 覆盖本地启动、原生插件与剪贴板、备份导出/恢复及前后台切换；`sync:https:smoke` 使用两台模拟器与 debug-only 测试 CA 验证绑定预览、双端同步、冲突、解绑与备份恢复；`layout:smoke` 验证安全区、触摸目标、键盘与地图降级。测试证书、调试权限与测试地址不进入正式包。
+- 故障验收只用可丢弃的隔离模拟器。给 `device:smoke` 传 `--faults --low-storage` 会临时填满 `/data`，验证回滚和释放空间后重试，并留下测试计划。给 `sync:https:smoke` 传 `--clear --interrupt-cleanup` 会清空两端应用数据，在 B 端恢复提交后挂起附件和凭证清理，强停应用，再检查冷启动续做。省略 `--interrupt-cleanup` 可单独验收正常恢复重载。
 - `npm run clean` 只按白名单删除可再生的构建、视觉回归与 Android 同步/构建产物；`npm run clean -- --dry-run` 只列出目标而不删除。它不会删除 `.env*`、`apps/server/data`、`node_modules`、`.slim/deepwork`、密钥/签名或 Android 本地配置与 `.gradle`。
 
 ## 验证
