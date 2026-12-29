@@ -143,6 +143,16 @@ describe('设备冒烟故障注入辅助', () => {
     expect(parsed.missingFiles).toEqual([]);
     expect(() => validateWorkspaceBackupTables(parsed.tables)).not.toThrow();
     expect(() => buildBulkPlanBackup({ tables: { plans: [] } })).toThrow('计划模板行');
+    const member = { plan_id: 'p1', member_id: 'm1', role: 'owner' };
+    const account = { plan_id: 'p1', member_id: 'm1', user_id: null };
+    const bulk = JSON.parse(buildBulkPlanBackup({
+      ...base, tables: { ...base.tables, plan_members: [member], plan_member_accounts: [account] },
+    }, 2, { preserveExisting: true, runId: 'retry' }));
+    expect(bulk.tables.plans).toHaveLength(3);
+    for (const [index, plan] of bulk.tables.plans.entries()) {
+      expect(bulk.tables.plan_members[index]).toEqual({ ...member, plan_id: plan.id });
+      expect(bulk.tables.plan_member_accounts[index]).toEqual({ ...account, plan_id: plan.id });
+    }
   });
 
   it('升级失败注入把 user_version 置 0 并制造会导致初始迁移建索引失败的表结构', () => {
@@ -180,6 +190,9 @@ describe('设备冒烟故障注入辅助', () => {
       'Filesystem     1K-blocks     Used Available Use% Mounted on\n' +
       '/dev/block/dm-1   5898240  1234567   4663673  21% /data\n';
     expect(parseDfAvailableKb(output)).toBe(4663673);
+    expect(parseDfAvailableKb('/dev/block/dm-6 6082144 1285712 4654220 22% /data/user/0', NaN)).toBe(4654220);
+    expect(parseDfAvailableKb('/dev/block/dm-6 6082144 6082144 0 100% /data/user/0', NaN)).toBe(0);
+    expect(parseDfAvailableKb(output.replace('/data', '/metadata'), NaN)).toBeNaN();
     expect(parseDfAvailableKb('')).toBe(0);
   });
 });

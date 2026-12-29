@@ -60,7 +60,7 @@ export class ExpenseRepository {
   /**
    * participant 视野的 SQL 谓词：「本人付款 或 本人参与」。
    *
-   * 这是 participant 角色裁剪的唯一实现：列表、单计划合计与批量合计都复用它，
+   * 列表、单计划合计与批量合计都复用此行级范围，
    * 避免多处 `LIKE "%id%"` 写法漂移（AGENTS §8「同一能力只允许一处实现」）。
    *
    * @param memberExpr 当前成员 id 的 SQL 表达式（一个占位符 `?` 或列引用）。
@@ -75,7 +75,7 @@ export class ExpenseRepository {
   async listByPlan(
     planId: string,
     filters: ExpenseFilters,
-    restrictTo?: { payerId?: string },
+    restrictedMemberId?: string,
   ): Promise<ExpenseRow[]> {
     // 并发冲突未解决的账单已从正常读模型隔离：列表、汇总、结算都不展示，也不计入金额。
     const where: string[] = ['plan_id = ?', 'deleted_at IS NULL', 'sync_conflict = 0'];
@@ -98,18 +98,32 @@ export class ExpenseRepository {
       params.push(filters.category);
     }
     if (filters.method) {
-      where.push('payment_method = ?');
-      params.push(filters.method);
+      if (restrictedMemberId === undefined) {
+        where.push('payment_method = ?');
+        params.push(filters.method);
+      } else {
+        // 他人付款摘要没有可见的支付方式，不能通过查询还原实际字段。
+        where.push('payer_id = ? AND payment_method = ?');
+        params.push(restrictedMemberId, filters.method);
+      }
     }
     if (filters.member) {
+      // 受限视角只可按本人筛到他人付款的摘要，不能探测同一账单还有谁参与。
+      if (restrictedMemberId !== undefined && filters.member !== restrictedMemberId) {
+        where.push('payer_id = ?');
+        params.push(restrictedMemberId);
+      }
       where.push(this.participantScope('?'));
       params.push(filters.member, filters.member);
     }
 
     // 【角色裁剪】participant 只看「自己付款 或 自己参与」的账单（服务端接口清单）。
-    if (restrictTo?.payerId) {
+    if (restrictedMemberId !== undefined) {
       where.push(this.participantScope('?'));
-      params.push(restrictTo.payerId, restrictTo.payerId);
+      params.push(restrictedMemberId, restrictedMemberId);
+      // 个人支出即使历史记录保留了参与人，也只属于付款人。
+      where.push("(payer_id = ? OR split_mode <> 'exclude_all')");
+      params.push(restrictedMemberId);
     }
 
     const page = Math.max(1, filters.page ?? 1);

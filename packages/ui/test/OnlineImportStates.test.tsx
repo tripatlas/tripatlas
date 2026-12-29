@@ -6,7 +6,7 @@
  * - 重试成功后才按已有/无生效版本渲染提交入口。
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Trip } from '@tripatlas/core';
 import {
@@ -95,6 +95,14 @@ function deferred<T>(): {
   return { promise, resolve, reject };
 }
 
+function draftFixture(id = 'draft-1', baseVersionId = 'v-active', baseVersionNo = 1) {
+  return {
+    id, plan_id: 'plan-1', base_version_id: baseVersionId, base_version_no: baseVersionNo, status: 'pending' as const,
+    source_channel: 'manual' as const, created_at: '2031-01-01T00:00:00.000Z',
+    expires_at: '2031-01-02T00:00:00.000Z', expired: false, adopted_version_id: null, issues_count: 0, conflict: null,
+  };
+}
+
 function makeServices(getItineraryBundle: ReturnType<typeof vi.fn>): OnlineServices {
   const fail = vi.fn(async (): Promise<never> => {
     throw new Error('not mocked');
@@ -123,27 +131,31 @@ function makeServices(getItineraryBundle: ReturnType<typeof vi.fn>): OnlineServi
     },
     drafts: {
       ...base.drafts,
-      createDraft: vi.fn(async () => ({
-        id: 'draft-1', plan_id: 'plan-1', base_version_id: 'v-active', base_version_no: 1, status: 'pending' as const,
-        source_channel: 'manual' as const, created_at: '2031-01-01T00:00:00.000Z',
-        expires_at: '2031-01-02T00:00:00.000Z', expired: false, adopted_version_id: null, issues_count: 0,
-        conflict: null,
-      })),
+      createDraft: vi.fn(async () => draftFixture()),
       adoptDraft: vi.fn(async () => ({}) as never),
     },
   };
 }
 
-function renderImport(services: OnlineServices): void {
+function DraftDestination(): JSX.Element {
+  const { draftId } = useParams();
+  return <div>草稿工作台落点 <output aria-label="草稿编号">{draftId}</output></div>;
+}
+
+function renderImport(services: OnlineServices, withPlanSwitch = false): void {
   render(
     <OnlineAuthProvider auth={auth}>
       <SessionProvider>
         <OnlineServicesProvider services={services}>
           <MemoryRouter initialEntries={['/plans/plan-1/import']}>
+            {withPlanSwitch ? <>
+              <Link to="/plans/plan-2/import">切到计划二</Link>
+              <Link to="/plans/plan-1/import">返回计划一</Link>
+            </> : null}
             <Routes>
               <Route path="/plans/:planId/import" element={<ImportPage />} />
               <Route path="/plans/:planId/itinerary" element={<div>行程页落点</div>} />
-              <Route path="/plans/:planId/drafts/:draftId" element={<div>草稿工作台落点</div>} />
+              <Route path="/plans/:planId/drafts/:draftId" element={<DraftDestination />} />
             </Routes>
           </MemoryRouter>
         </OnlineServicesProvider>
@@ -296,5 +308,86 @@ describe('导入页生效版本加载状态', () => {
       expect.objectContaining({ base_version_id: 'v-active' }),
     );
     expect(await screen.findByText('草稿工作台落点')).toBeTruthy();
+  });
+});
+
+describe('已有生效版本的导入重试', () => {
+  type ReadBundle = OnlineServices['itinerary']['getItineraryBundle'];
+  type CreateDraft = OnlineServices['drafts']['createDraft'];
+
+  function activeBundle(id: string, versionNo: number): Awaited<ReturnType<ReadBundle>> {
+    const active = {
+      id, version_no: versionNo, source: 'manual' as const, created_at: '2031-01-01T00:00:00.000Z', is_active: true,
+    };
+    return { versions: [active], active, activeDetail: null };
+  }
+
+  async function saveDraft(): Promise<void> {
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: '生成草稿并去确认' });
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(screen.queryByRole('button', { name: '确认导入' })).toBeNull();
+    fireEvent.click(button);
+  }
+
+  it('创建已提交但首次回包丢失：相同基线与正文复用编号，打开原草稿且不直接采纳', async () => {
+    const services = makeServices(vi.fn<ReadBundle>().mockResolvedValue(activeBundle('v-active', 1)));
+    const created = deferred<Awaited<ReturnType<CreateDraft>>>();
+    const createDraft = vi.fn<CreateDraft>().mockReturnValueOnce(created.promise).mockResolvedValueOnce(draftFixture());
+    services.drafts.createDraft = createDraft;
+    renderImport(services);
+    await pasteTrip();
+    await saveDraft();
+
+    const saving = screen.getByRole<HTMLButtonElement>('button', { name: '正在保存…' });
+    expect(saving.disabled).toBe(true);
+    fireEvent.click(saving);
+    expect(createDraft).toHaveBeenCalledTimes(1);
+    await act(async () => created.reject(new Error('未收到已有版本的草稿回包')));
+    await screen.findByText('未收到已有版本的草稿回包');
+    expect(screen.queryByText('草稿工作台落点')).toBeNull();
+    await saveDraft();
+    expect((await screen.findByLabelText('草稿编号')).textContent).toBe('draft-1');
+
+    expect(createDraft).toHaveBeenCalledTimes(2);
+    expect(createDraft).toHaveBeenNthCalledWith(1, 'plan-1', expect.objectContaining({
+      base_version_id: 'v-active', source_channel: 'manual', client_mutation_id: expect.stringMatching(/\S/),
+    }));
+    expect(createDraft.mock.calls[1]).toEqual(createDraft.mock.calls[0]);
+    expect(services.drafts.adoptDraft).not.toHaveBeenCalled();
+    expect(services.drafts.applyDraft).not.toHaveBeenCalled();
+  });
+
+  it('重读同一计划的新生效版本后，原样 JSON 使用新基线和新创建编号', async () => {
+    let planOneBundle = activeBundle('v-active', 1);
+    const bundle = vi.fn<ReadBundle>(async (planId) => planId === 'plan-1' ? planOneBundle : activeBundle('v-other', 1));
+    const services = makeServices(bundle);
+    const createDraft = vi.fn<CreateDraft>()
+      .mockRejectedValueOnce(new Error('未收到旧基线回包'))
+      .mockResolvedValueOnce(draftFixture('draft-new-base', 'v-next', 2));
+    services.drafts.createDraft = createDraft;
+    renderImport(services, true);
+    await pasteTrip();
+    await saveDraft();
+    await screen.findByText('未收到旧基线回包');
+
+    planOneBundle = activeBundle('v-next', 2);
+    fireEvent.click(screen.getByRole('link', { name: '切到计划二' }));
+    await waitFor(() => expect(bundle).toHaveBeenLastCalledWith('plan-2'));
+    fireEvent.click(screen.getByRole('link', { name: '返回计划一' }));
+    await waitFor(() => expect(bundle).toHaveBeenLastCalledWith('plan-1'));
+    await pasteTrip();
+    await saveDraft();
+    expect((await screen.findByLabelText('草稿编号')).textContent).toBe('draft-new-base');
+
+    expect(createDraft).toHaveBeenCalledTimes(2);
+    const [first, second] = createDraft.mock.calls;
+    expect(first?.[0]).toBe('plan-1');
+    expect(second?.[0]).toBe('plan-1');
+    expect(first?.[1]).toMatchObject({ base_version_id: 'v-active', client_mutation_id: expect.stringMatching(/\S/) });
+    expect(second?.[1]).toMatchObject({ base_version_id: 'v-next', client_mutation_id: expect.stringMatching(/\S/) });
+    expect(second?.[1].client_mutation_id).not.toBe(first?.[1].client_mutation_id);
+    expect(second?.[1].trip).toEqual(first?.[1].trip);
+    expect(services.drafts.adoptDraft).not.toHaveBeenCalled();
+    expect(services.drafts.applyDraft).not.toHaveBeenCalled();
   });
 });

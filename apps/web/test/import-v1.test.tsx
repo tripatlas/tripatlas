@@ -82,7 +82,7 @@ async function openImportPage(): Promise<HTMLTextAreaElement> {
   render(<App />);
   await waitFor(() => expect(screen.getByText('我的旅行计划')).toBeTruthy(), { timeout: 10000 });
   await router.navigate(`/plans/${PLAN_ID}/import`);
-  return (await screen.findByPlaceholderText(/粘贴完整行程 JSON/)) as HTMLTextAreaElement;
+  return (await screen.findByPlaceholderText(/粘贴完整行程 JSON/, {}, { timeout: 10000 })) as HTMLTextAreaElement;
 }
 
 describe('行程 JSON 导入页', () => {

@@ -295,6 +295,7 @@ function pickSegments(value: unknown, includeBudget: boolean): Segment[] {
       from_key: str(segment['from_key']),
       to_key: str(segment['to_key']),
     };
+    if (typeof segment['mode_label'] === 'string') picked.mode_label = segment['mode_label'];
     if (typeof segment['how'] === 'string') picked.how = segment['how'];
     if (typeof segment['duration'] === 'string') picked.duration = segment['duration'];
     if (includeBudget && typeof segment['cost_text'] === 'string') picked.cost_text = segment['cost_text'];

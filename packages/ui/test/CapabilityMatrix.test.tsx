@@ -19,7 +19,7 @@ import type {
   Session,
 } from '@tripatlas/core/contracts';
 
-import { createOnlineRoutes } from '../src/online/AppRouter.js';
+import { createOnlineRouter, createOnlineRoutes, OnlineRouterProvider } from '../src/online/AppRouter.js';
 import { CapabilityProvider } from '../src/online/appCapabilities.js';
 import { OnlineServicesProvider } from '../src/online/services.js';
 import { OnlineAuthProvider, SessionProvider, type AuthPort } from '../src/online/session.js';
@@ -239,6 +239,48 @@ describe('能力行为矩阵 · 已绑定基础能力（bound-basic）', () => {
       expect(within(nav).queryByRole('link', { name: '设置' })).toBeNull();
     }
     view.unmount();
+  });
+
+  it('移动宿主解绑后重建 hash 路由，在当前条目直接显示本地设置', async () => {
+    const originalUrl = window.location.href;
+    const originalState = window.history.state;
+    window.history.replaceState(null, '', '#/account?from=sync');
+    const boundRouter = createOnlineRouter({ capabilities: BOUND_BASIC, history: 'hash', localSettings: true });
+    let localRouter: ReturnType<typeof createOnlineRouter> | undefined;
+    const services = makeServices();
+    const auth = makeAuth(SESSION_USER);
+    const renderRouter = (capabilities: CapabilityProfile, router: ReturnType<typeof createOnlineRouter>) => (
+      <CapabilityProvider capabilities={capabilities}>
+        <OnlineAuthProvider auth={auth}>
+          <SessionProvider initialSession={SESSION_USER}>
+            <OnlineServicesProvider services={services}>
+              <OnlineRouterProvider router={router} />
+            </OnlineServicesProvider>
+          </SessionProvider>
+        </OnlineAuthProvider>
+      </CapabilityProvider>
+    );
+
+    try {
+      const view = render(renderRouter(BOUND_BASIC, boundRouter));
+      expect(await screen.findByTestId('account-page')).toBeTruthy();
+      const historyLength = window.history.length;
+
+      window.history.replaceState(window.history.state, '', '#/settings?from=sync');
+      localRouter = createOnlineRouter({ capabilities: LOCAL_UNBOUND, history: 'hash', localSettings: true });
+      view.rerender(renderRouter(LOCAL_UNBOUND, localRouter));
+
+      expect(window.location.hash).toBe('#/settings?from=sync');
+      expect(window.history.length).toBe(historyLength);
+      expect(screen.queryByText('页面不存在')).toBeNull();
+      expect(screen.getByTestId('settings-page')).toBeTruthy();
+      expect(screen.queryByTestId('account-page')).toBeNull();
+    } finally {
+      cleanup();
+      localRouter?.dispose();
+      boundRouter.dispose();
+      window.history.replaceState(originalState, '', originalUrl);
+    }
   });
 
   it.each(['/invite/token-1', '/s/token-1', '/admin'])(

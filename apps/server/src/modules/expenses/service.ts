@@ -2,7 +2,7 @@
  * 记账域服务。
  *
  * 【角色裁剪在服务端做，不是前端隐藏】（服务端接口清单）：
- * - participant 请求账单列表时，SQL 层就加上「付款人是我 **或** 我是参与者」；
+ * - participant 请求账单列表时，只返回「本人付款或本人参与」的记录；他人付款只返回本人核账摘要；
  * - participant 请求汇总时，只能 `group=day` 且仅自己的；
  * - participant 请求结算时，只能拿到自己的余额，且响应里**不存在** `team_total`。
  *
@@ -136,6 +136,47 @@ export function toExpenseView(row: ExpenseRow): ExpenseView {
   };
 }
 
+/** 本人付款或有「查看他人分摊明细」权限时，才可读完整账单及其票据。 */
+export function canReadExpenseDetails(role: PlanRole, memberId: string, payerId: string | null): boolean {
+  return payerId === memberId || hasCapability(role, 'expense:others_detail');
+}
+
+function toReadableExpenseView(row: ExpenseRow, role: PlanRole, memberId: string): ExpenseView {
+  if (canReadExpenseDetails(role, memberId, row.payer_id)) return toExpenseView(row);
+  const shares = safeParseObject<Record<string, number>>(row.shares_json);
+  const share = Object.hasOwn(shares, memberId) ? (shares[memberId] ?? 0) : 0;
+  // 保留现有客户端所需的字段形状；金额槽只承载已折算的本人份额，不是整笔金额。
+  return {
+    id: row.id,
+    plan_id: row.plan_id,
+    occurred_on: row.occurred_on,
+    phase_id: row.phase_id,
+    phase_auto: row.phase_auto === 1,
+    category: row.category,
+    payment_method: '未指定',
+    payer_id: '',
+    amount: share,
+    amount_cny: share,
+    currency: 'CNY',
+    fx_rate: null,
+    unit_basis: 'per_group',
+    unit_price: null,
+    quantity: null,
+    split_mode: row.split_mode === 'exclude_all' ? 'exclude_all' : 'equal',
+    participants: [memberId],
+    shares: { [memberId]: share },
+    note: null,
+    receipts: [],
+    related_expense_id: null,
+    budget_item_id: null,
+    node_key: null,
+    revision: 0,
+    deleted_at: null,
+    created_at: '',
+    updated_at: '',
+  };
+}
+
 /**
  * 列出账单（服务端按角色裁剪）。
  *
@@ -152,12 +193,9 @@ export async function listExpenses(
   memberId: string,
   filters: ExpenseFilters,
 ): Promise<ExpenseView[]> {
-  const restrictTo =
-    role === 'participant'
-      ? { payerId: memberId }
-      : undefined;
-  const rows = await deps.expenses.listByPlan(planId, filters, restrictTo);
-  return rows.map(toExpenseView);
+  const restrictedMemberId = hasCapability(role, 'expense:others_detail') ? undefined : memberId;
+  const rows = await deps.expenses.listByPlan(planId, filters, restrictedMemberId);
+  return rows.map((row) => toReadableExpenseView(row, role, memberId));
 }
 
 /** 新建账单的入参。 */
@@ -190,12 +228,14 @@ export interface CreateExpenseInput {
  *
  * @param deps 依赖。
  * @param planId 计划 id。
+ * @param role 当前角色。
  * @param memberId 当前成员 id。
  * @param input 入参。
  */
 export async function createExpense(
   deps: ExpenseServiceDeps,
   planId: string,
+  role: PlanRole,
   memberId: string,
   input: CreateExpenseInput,
 ): Promise<ExpenseView> {
@@ -290,7 +330,8 @@ export async function createExpense(
     if (input.client_mutation_id) throw writeReceiptResultMissingError();
     throw AppError.notFound('账单创建失败');
   }
-  return toExpenseView(row);
+  // 幂等重放读的是当前账单；付款人可能已变更，不能沿用首次创建时的可见范围。
+  return toReadableExpenseView(row, role, memberId);
 }
 
 /**
@@ -416,7 +457,7 @@ export async function updateExpense(
   }
   const updated = await deps.expenses.findByPlanAndId(planId, expenseId);
   if (!updated) throw AppError.notFound('账单不存在');
-  return toExpenseView(updated);
+  return toReadableExpenseView(updated, role, memberId);
 }
 
 /**
@@ -473,7 +514,7 @@ export async function restoreExpense(
   await deps.expenses.restore(planId, expenseId);
   const updated = await deps.expenses.findByPlanAndId(planId, expenseId);
   if (!updated) throw AppError.notFound('账单不存在');
-  return toExpenseView(updated);
+  return toReadableExpenseView(updated, role, memberId);
 }
 
 /**

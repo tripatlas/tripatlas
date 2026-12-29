@@ -182,7 +182,7 @@ export function createExpensesRouter(deps: ExpenseRouteDeps, rbac: RbacDeps): Ro
       if (!payer || payer.status !== 'active') {
         throw AppError.validation({ fields: { payer_id: '付款人必须是该计划的有效成员' } }, '付款人无效');
       }
-      const result = await createExpense(deps, planId, memberId, body);
+      const result = await createExpense(deps, planId, req.planRole!, memberId, body);
       res.status(201).json(result);
     },
   );

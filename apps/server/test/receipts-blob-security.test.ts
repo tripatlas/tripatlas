@@ -42,6 +42,7 @@ async function createExpense(
   token: string,
   planId: string,
   payerId: string,
+  participants = [payerId],
 ): Promise<string> {
   const response = await harness
     .request()
@@ -55,7 +56,7 @@ async function createExpense(
       amount: 1500,
       unit_basis: 'per_group',
       split_mode: 'equal',
-      participants: [payerId],
+      participants,
     });
   expect(response.status, JSON.stringify(response.body)).toBe(201);
   return String(response.body['id']);
@@ -65,14 +66,14 @@ async function uploadReceipt(
   harness: Harness,
   token: string,
   planId: string,
-  expenseId: string,
+  expenseId?: string,
 ): Promise<{ status: number; body: unknown }> {
-  const response = await harness
+  const request = harness
     .request()
     .post(`/api/plans/${planId}/receipts`)
-    .set('Authorization', `Bearer ${token}`)
-    .field('expense_id', expenseId)
-    .attach('files', PNG_BYTES, { filename: 'shared.png', contentType: 'image/png' });
+    .set('Authorization', `Bearer ${token}`);
+  if (expenseId !== undefined) request.field('expense_id', expenseId);
+  const response = await request.attach('files', PNG_BYTES, { filename: 'shared.png', contentType: 'image/png' });
   return { status: response.status, body: response.body };
 }
 
@@ -247,6 +248,46 @@ describe('participant 票据与付款人权限', () => {
     const allowed = await uploadReceipt(harness, participant.token, planId, ownExpenseId);
     expect(allowed.status, JSON.stringify(allowed.body)).toBe(201);
     expect((allowed.body as Array<{ id: string }>)[0]?.id).toBeTruthy();
+  });
+
+  it('凭证随完整账单明细授权：只参与不返凭证编号也不能直读，本人付款与管理角色仍可读', async () => {
+    await setupParticipants();
+    const ownerExpense = await createExpense(harness, owner.token, planId, ownerMemberId, [ownerMemberId, participantMemberId]);
+    const ownExpense = await createExpense(harness, participant.token, planId, participantMemberId, [ownerMemberId, participantMemberId]);
+    async function upload(token: string, expenseId?: string): Promise<string> {
+      const result = await uploadReceipt(harness, token, planId, expenseId);
+      expect(result.status).toBe(201);
+      const [receipt] = result.body as { id: string; expense_id: string | null }[];
+      expect(receipt?.expense_id).toBe(expenseId ?? null);
+      return receipt!.id;
+    }
+    const ownerReceipt = await upload(owner.token, ownerExpense);
+    const ownReceipt = await upload(participant.token, ownExpense);
+    const unattached = await upload(owner.token);
+    expect((await uploadReceipt(harness, participant.token, planId)).status).toBe(403);
+
+    const listed = await harness.request().get(`/api/plans/${planId}/expenses`)
+      .set('Authorization', `Bearer ${participant.token}`).expect(200);
+    expect(listed.body).toHaveLength(2);
+    expect(listed.body).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: ownerExpense, receipts: [], shares: { [participantMemberId]: 750 } }),
+      expect.objectContaining({ id: ownExpense, receipts: [ownReceipt], shares: { [ownerMemberId]: 750, [participantMemberId]: 750 } }),
+    ]));
+    const read = (token: string, id: string) => harness.request().get(`/api/receipts/${id}`).set('Authorization', `Bearer ${token}`);
+    await read(participant.token, ownerReceipt).expect(403);
+    await read(participant.token, unattached).expect(403);
+    expect(bytesOf((await read(participant.token, ownReceipt).expect(200)).body)).toEqual(PNG_BYTES);
+    for (const id of [ownerReceipt, ownReceipt, unattached]) {
+      expect(bytesOf((await read(owner.token, id).expect(200)).body)).toEqual(PNG_BYTES);
+    }
+
+    await harness.request().patch(`/api/plans/${planId}/expenses/${ownExpense}`)
+      .set('Authorization', `Bearer ${owner.token}`).send({ payer_id: ownerMemberId }).expect(200);
+    await read(participant.token, ownReceipt).expect(403);
+    await harness.request().patch(`/api/plans/${planId}/members/${participantMemberId}`)
+      .set('Authorization', `Bearer ${owner.token}`).send({ role: 'admin' }).expect(200);
+    await read(participant.token, ownerReceipt).expect(200);
+    await read(participant.token, unattached).expect(200);
   });
 
   it('participant 不能把账单 payer_id 改成别人，owner 仍可正常修改', async () => {
