@@ -191,6 +191,18 @@ export function describeSyncRegisterPath(register: string): SyncRegisterPathDesc
   return { kind: 'unknown', entityId: null, field: null, fieldLabel: '同步数据', label: '同步数据' };
 }
 
+/** 与服务端读模型隔离口径一致：同一账单的修订、删除状态冲突只计一次。 */
+export function collectExpenseConflicts(conflicts: readonly { register: string }[]) {
+  const expenseIds = new Set<string>();
+  let hasUnknown = false;
+  for (const { register } of conflicts) {
+    const { kind, entityId } = describeSyncRegisterPath(register);
+    if (kind === 'expense' && entityId) expenseIds.add(entityId);
+    if (kind === 'unknown') hasUnknown = true;
+  }
+  return { expenseIds, hasUnknown };
+}
+
 function text(value: unknown, empty = '（空）'): string {
   if (value === null || value === undefined || value === '') return empty;
   if (typeof value === 'string') return value;

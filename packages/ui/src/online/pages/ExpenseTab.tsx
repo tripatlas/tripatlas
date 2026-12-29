@@ -27,6 +27,7 @@ import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { summarizeBudget } from '@tripatlas/core/budget';
+import { collectExpenseConflicts } from '@tripatlas/core/sync';
 import { avgOf, yuanToCents } from '@tripatlas/core/money';
 import { SPLIT_MODE_LABELS } from '@tripatlas/core/constants';
 import { ExpenseForm } from '../components/ExpenseForm.js';
@@ -105,15 +106,10 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     },
     [planId, services, conflictsEnabled],
   );
-  const conflictedExpenseCount = useMemo(() => {
-    // revision 与 lifecycle 冲突都会让账单从读模型隔离；按账单 id 去重计数。
-    const ids = new Set<string>();
-    for (const conflict of expenseConflicts.data ?? []) {
-      const match = /^expense\/([^/]+)\/(?:revision|lifecycle)$/.exec(conflict.register);
-      if (match?.[1]) ids.add(match[1]);
-    }
-    return ids.size;
-  }, [expenseConflicts.data]);
+  const { expenseIds, hasUnknown } = useMemo(
+    () => collectExpenseConflicts(expenseConflicts.data ?? []),
+    [expenseConflicts.data],
+  );
   const settlementSnapshot = useAsyncData(
     () => services.expenses.getSettlementSnapshot(planId),
     [planId, services, permissions.role, permissions.myMemberId],
@@ -198,7 +194,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
       : expenses === null || members === null || settlementSnapshot.data === null || expenseConflicts.data === null ||
           expensesLoading || membersLoading || settlementSnapshot.loading || expenseConflicts.loading
         ? 'loading'
-        : conflictedExpenseCount > 0
+        : expenseIds.size > 0 || hasUnknown
           ? 'conflicted'
           : snapshotSettlement && !snapshotSettlement.complete
             ? 'incomplete'
@@ -387,7 +383,8 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
             style={{ marginBottom: 12 }}
           >
             <div className="ta-notice__body">
-              有 {conflictedExpenseCount} 笔账单因多端并发修改处于冲突状态，已暂不计入账单列表、统计与结算。
+              {expenseIds.size > 0 ? `有 ${expenseIds.size} 笔账单因多端并发修改处于冲突状态，已暂不计入账单列表、统计与结算。` : null}
+              {hasUnknown ? '存在无法识别的同步冲突，暂时无法确认是否影响账单。' : null}
               以下为暂计金额，请先到冲突页选择要保留的内容。
             </div>
             <div className="ta-notice__actions">

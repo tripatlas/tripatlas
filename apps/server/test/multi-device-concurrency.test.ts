@@ -16,6 +16,7 @@ import {
 } from '@tripatlas/sync';
 
 import { expenseRegisterPath, planRegisterPath } from '@tripatlas/sync';
+import { collectExpenseConflicts } from '@tripatlas/core/sync';
 import { exportPlanRegisters } from '../src/modules/syncLibrary/planRegisters.js';
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
 import { buildBoundPayload } from './helpers/boundPlan.js';
@@ -412,6 +413,7 @@ describe('真实多端并发场景', () => {
     }>;
     expect(conflicts).toHaveLength(1);
     expect(conflicts[0]?.register).toBe(register);
+    expect(collectExpenseConflicts(conflicts)).toEqual({ expenseIds: new Set([expenseId]), hasUnknown: false });
     const chosen = conflicts[0]!.candidates.find(
       (candidate) => (candidate.value as { note?: string }).note === '手机改的 300 元',
     );
