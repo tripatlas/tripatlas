@@ -20,6 +20,7 @@ import type { WorkspaceSpaceView } from '@tripatlas/core/contracts/services';
 import type { WorkspaceInfo } from '@tripatlas/core';
 import { AiConfigProfiles } from '../components/AiConfigProfiles.js';
 import { AppUpdateCard } from '../components/AppUpdateCard.js';
+import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { downloadText } from '../lib/clipboard.js';
@@ -33,6 +34,16 @@ import {
   preflightBackupJson,
   type BackupPreflightSummary,
 } from '../lib/backupPreflight.js';
+
+type Target = Pick<WorkspaceSpaceView, 'id' | 'name'>;
+type DataPlan = { target: Target; backup?: { filename: string; text: string; summary: BackupPreflightSummary } };
+
+function attachmentStats(summary: BackupPreflightSummary): string {
+  return `${summary.attachments} 条附件记录，已包含 ${summary.embeddedFiles} 个文件，${summary.missingFiles} 个文件未备份。`;
+}
+
+/** 同一服务在路由重挂后仍不能重复提交。 */
+const pendingWorkspaces = new WeakMap<object, string>();
 
 /** 本地设置页。 */
 export function SettingsPage(): JSX.Element {
@@ -70,14 +81,12 @@ export function SettingsPage(): JSX.Element {
 
   // 本地备份/恢复
   const [dataBusy, setDataBusy] = useState(false);
-  const [dataNotice, setDataNotice] = useState<string | null>(null);
+  const [dataNotice, setDataNotice] = useState<{ message: string; warning?: boolean } | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
-  const [clearOpen, setClearOpen] = useState(false);
-  const [restorePlan, setRestorePlan] = useState<{
-    filename: string;
-    text: string;
-    summary: BackupPreflightSummary;
-  } | null>(null);
+  const [plan, setPlan] = useState<DataPlan | null>(null);
+  const [reloadRequired, setReloadRequired] = useState(() => dataAdmin && pendingWorkspaces.get(dataAdmin));
+  const dataDisabled = dataBusy || spacesBusy || workspaceBusy || Boolean(reloadRequired);
+  const restorePlan = plan?.backup;
 
   const loadWorkspace = useCallback(async (): Promise<void> => {
     if (!workspaceAdmin) return;
@@ -154,6 +163,7 @@ export function SettingsPage(): JSX.Element {
     setSpacesNotice(null);
     try {
       await workspaceAdmin.switchSpace(spaceId);
+      setReloadRequired('已切换空间，请重新打开应用后再操作。');
       setSpacesNotice('已切换本地空间，正在重新加载…');
       getHostPort().reloadApp?.();
     } catch (cause) {
@@ -189,6 +199,7 @@ export function SettingsPage(): JSX.Element {
       const updated = await workspaceAdmin.rename(name.trim());
       setInfo(updated);
       setName(updated.name);
+      await loadSpaces();
       setWorkspaceNotice('空间名称已保存。');
     } catch (cause) {
       setWorkspaceError(cause instanceof Error ? cause.message : String(cause));
@@ -197,80 +208,69 @@ export function SettingsPage(): JSX.Element {
     }
   };
 
-  const handleExportBackup = async (): Promise<void> => {
-    if (!dataAdmin) return;
-    setDataBusy(true);
-    setDataError(null);
-    setDataNotice(null);
-    try {
-      const file = await dataAdmin.exportBackup();
-      await downloadText(file.filename, file.json, 'application/json;charset=utf-8');
-      setDataNotice(`已导出备份：${file.filename}`);
-    } catch (cause) {
-      setDataError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setDataBusy(false);
+  // 多空间的库内工作区元数据可随备份替换，不能当作本机注册表身份。
+  const readTarget = async (): Promise<Target> => {
+    const active = workspaceAdmin?.listSpaces
+      ? (await workspaceAdmin.listSpaces()).filter((space) => space.active)
+      : workspaceAdmin ? [await workspaceAdmin.info()] : [];
+    const target = active[0];
+    if (active.length !== 1 || !target?.id?.trim() || !target.name?.trim()) {
+      throw new Error('无法识别当前空间，请先核对本地空间名称和 ID，再重新打开应用。');
     }
+    return { id: target.id, name: target.name };
   };
 
-  /** 选择备份文件：先读取并完成格式/版本/表结构预检，待用户确认后再执行替换。 */
-  const chooseRestoreFile = async (): Promise<void> => {
-    if (!dataAdmin) return;
-    let file: File | undefined;
-    try {
-      const files = await pickHostFiles({ accept: 'application/json,.json', multiple: false });
-      file = files[0];
-    } catch (cause) {
-      setDataError(cause instanceof Error ? cause.message : String(cause));
-      return;
-    }
-    if (!file) return;
+  const runDataAction = async (action: 'export' | 'restore' | 'clear' | 'confirm'): Promise<void> => {
+    if (!dataAdmin || dataDisabled || (action === 'confirm' && !plan)) return;
     setDataBusy(true);
     setDataError(null);
     setDataNotice(null);
     try {
-      const text = await file.text();
-      const summary = preflightBackupJson(text);
-      setRestorePlan({ filename: file.name, text, summary });
-    } catch (cause) {
-      setDataError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setDataBusy(false);
-    }
-  };
-
-  /** 二次确认后执行恢复。提交前失败可回滚；提交后若附件收尾失败，数据已替换，需重新打开应用继续。 */
-  const handleConfirmRestore = async (): Promise<void> => {
-    if (!dataAdmin || !restorePlan) return;
-    setDataBusy(true);
-    setDataError(null);
-    setDataNotice(null);
-    try {
-      const result = await dataAdmin.restoreBackup(restorePlan.text);
-      setRestorePlan(null);
-      setDataNotice(`恢复完成：${result.plans} 个计划、${result.expenses} 条账单、${result.versions} 个版本。正在重新加载…`);
+      if (action === 'restore') {
+        const [file] = await pickHostFiles({ accept: 'application/json,.json', multiple: false });
+        if (!file) return;
+        const text = await file.text();
+        const summary = preflightBackupJson(text);
+        setPlan({ target: await readTarget(), backup: { filename: file.name, text, summary } });
+        return;
+      }
+      if (action === 'clear') {
+        setPlan({ target: await readTarget() });
+        return;
+      }
+      if (plan) {
+        const target = await readTarget();
+        if (target.id !== plan.target.id || target.name !== plan.target.name) {
+          throw new Error('当前空间已变更，操作已取消。请核对本地空间后重新操作。');
+        }
+      }
+      if (action === 'export') {
+        const file = await dataAdmin.exportBackup();
+        const summary = preflightBackupJson(file.json);
+        await downloadText(file.filename, file.json, 'application/json;charset=utf-8');
+        const warning = summary.missingFiles > 0;
+        setDataNotice({ warning, message: `已导出备份：${file.filename}。${attachmentStats(summary)}${warning ? '缺失文件无法从此备份恢复，请补齐附件后重新导出。' : '附件文件齐全。'}` });
+        return;
+      }
+      if (restorePlan) {
+        const result = await dataAdmin.restoreBackup(restorePlan.text);
+        setDataNotice({ message: `恢复完成：${result.plans} 个计划、${result.expenses} 条账单、${result.versions} 个版本。正在重新加载…` });
+      } else {
+        await dataAdmin.clearAllData();
+        setDataNotice({ message: '已清空当前空间，正在重新加载…' });
+      }
       getHostPort().reloadApp?.();
     } catch (cause) {
-      setRestorePlan(null);
-      setDataError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause && typeof cause === 'object' && 'message' in cause ? String(cause.message) : String(cause);
+      if (cause && typeof cause === 'object' && 'code' in cause && cause.code === 'WORKSPACE_COMMITTED_PENDING') {
+        const warning = `${message} 请重新打开应用，不要重复恢复或清空。`;
+        pendingWorkspaces.set(dataAdmin, warning);
+        setReloadRequired(warning);
+      } else {
+        setDataError(message);
+      }
     } finally {
-      setDataBusy(false);
-    }
-  };
-
-  const handleClearAll = async (): Promise<void> => {
-    if (!dataAdmin) return;
-    setDataBusy(true);
-    setDataError(null);
-    setDataNotice(null);
-    try {
-      await dataAdmin.clearAllData();
-      setClearOpen(false);
-      setDataNotice('已清空本地数据，正在重新加载…');
-      getHostPort().reloadApp?.();
-    } catch (cause) {
-      setDataError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
+      if (plan) setPlan(null);
       setDataBusy(false);
     }
   };
@@ -297,7 +297,7 @@ export function SettingsPage(): JSX.Element {
             </Typography>
             {info ? (
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                空间 ID：{info.id} · 创建于 {formatDateTime(info.createdAt)}
+                工作区 ID：{info.id} · 创建于 {formatDateTime(info.createdAt)}
               </Typography>
             ) : null}
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -313,7 +313,7 @@ export function SettingsPage(): JSX.Element {
               <Button
                 variant="contained"
                 onClick={() => void handleRename()}
-                disabled={workspaceBusy || name.trim().length === 0}
+                disabled={workspaceBusy || dataBusy || name.trim().length === 0}
                 data-testid="workspace-rename-submit"
               >
                 保存名称
@@ -363,7 +363,7 @@ export function SettingsPage(): JSX.Element {
                       size="small"
                       variant="outlined"
                       onClick={() => void handleSwitchSpace(space.id)}
-                      disabled={spacesBusy || space.active}
+                      disabled={spacesBusy || dataBusy || space.active}
                       data-testid={`space-switch-${space.id}`}
                     >
                       切换
@@ -426,21 +426,27 @@ export function SettingsPage(): JSX.Element {
               备份与恢复
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-              导出包含计划、行程、账单、成员与附件内容的完整备份 JSON；恢复会替换当前本机数据。
+              备份包含当前空间的计划、行程、账单、成员和可读取的附件文件。卸载应用会删除本机数据，请先导出备份并核对附件。
             </Typography>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              <Button variant="contained" onClick={() => void handleExportBackup()} disabled={dataBusy} data-testid="backup-export">
+              <Button variant="contained" onClick={() => void runDataAction('export')} disabled={dataDisabled} data-testid="backup-export">
                 导出备份
               </Button>
-              <Button variant="outlined" onClick={() => void chooseRestoreFile()} disabled={dataBusy} data-testid="backup-restore">
+              <Button variant="outlined" onClick={() => void runDataAction('restore')} disabled={dataDisabled} data-testid="backup-restore">
                 选择备份恢复
               </Button>
-              <Button variant="text" color="error" onClick={() => setClearOpen(true)} disabled={dataBusy} data-testid="clear-all-data">
-                清空全部本地数据
+              <Button variant="text" color="error" onClick={() => void runDataAction('clear')} disabled={dataDisabled} data-testid="clear-all-data">
+                清空当前空间
               </Button>
             </Stack>
-            {dataError ? <Alert severity="error" sx={{ mt: 1 }} data-testid="backup-error">{dataError}</Alert> : null}
-            {dataNotice ? <Alert severity="success" sx={{ mt: 1 }} data-testid="backup-notice">{dataNotice}</Alert> : null}
+            {reloadRequired || dataError ? <Alert severity="error" sx={{ mt: 1 }} data-testid="backup-error">{reloadRequired || dataError}</Alert> : null}
+            {dataNotice ? (
+              <FloatingNotices>
+                <FloatingNotice open tone={dataNotice.warning ? 'warn' : 'success'} onClose={() => setDataNotice(null)} testId="backup-notice">
+                  {dataNotice.message}
+                </FloatingNotice>
+              </FloatingNotices>
+            ) : null}
           </Paper>
         ) : null}
 
@@ -485,54 +491,51 @@ export function SettingsPage(): JSX.Element {
       </Stack>
 
       <Dialog
-        open={restorePlan !== null}
+        open={plan !== null}
+        fullWidth
+        maxWidth="sm"
         onClose={() => {
-          if (!dataBusy) setRestorePlan(null);
+          if (!dataBusy) setPlan(null);
         }}
-        data-testid="restore-backup-dialog"
+        data-testid={restorePlan ? 'restore-backup-dialog' : 'clear-all-dialog'}
       >
-        <DialogTitle>确认恢复备份？</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            将使用备份文件{restorePlan ? `「${restorePlan.filename}」` : ''}替换当前本机全部数据，且无法撤销；操作前建议先导出当前备份。
-          </DialogContentText>
+        <DialogTitle>{restorePlan ? '确认恢复备份？' : '清空当前空间？'}</DialogTitle>
+        <DialogContent sx={{ overflowWrap: 'anywhere' }}>
           {restorePlan ? (
-            <DialogContentText sx={{ mt: 1.5 }} data-testid="restore-backup-summary">
-              {restorePlan.summary.workspaceName ? `空间：${restorePlan.summary.workspaceName}；` : ''}
-              {restorePlan.summary.exportedAt ? `导出时间：${formatDateTime(restorePlan.summary.exportedAt)}；` : ''}
-              包含 {restorePlan.summary.plans} 个计划、{restorePlan.summary.expenses} 条账单、
-              {restorePlan.summary.versions} 个行程版本、{restorePlan.summary.attachments} 个附件
-              （共 {restorePlan.summary.totalRows} 条记录）。
-            </DialogContentText>
+            <Box data-testid="restore-backup-summary" sx={{ mb: 2 }}>
+              <Typography fontWeight={600}>备份来源：{restorePlan.summary.workspaceName || '未记录空间名称'}</Typography>
+              <Typography variant="body2" color="text.secondary">
+                {restorePlan.filename}{restorePlan.summary.exportedAt ? ` · ${formatDateTime(restorePlan.summary.exportedAt)}` : ''}
+              </Typography>
+              <DialogContentText sx={{ mt: 1 }}>
+                {restorePlan.summary.plans} 个计划、{restorePlan.summary.expenses} 条账单、{restorePlan.summary.versions} 个行程版本（共 {restorePlan.summary.totalRows} 条记录）。
+                {attachmentStats(restorePlan.summary)}
+              </DialogContentText>
+              {restorePlan.summary.missingFiles > 0 ? (
+                <Alert severity="warning" sx={{ mt: 1 }}>缺失文件无法从此备份恢复。可返回来源空间补齐附件，重新导出后再恢复。</Alert>
+              ) : null}
+            </Box>
           ) : null}
+          <Typography fontWeight={600}>{restorePlan ? '将覆盖' : '将清空'}的当前空间：{plan?.target.name}</Typography>
+          <Typography variant="body2" color="text.secondary">空间 ID：{plan?.target.id}</Typography>
+          <DialogContentText sx={{ mt: 1 }}>
+            {restorePlan ? '备份将替换此空间的全部数据' : '将删除此空间的计划、行程版本、账单、成员、草稿与附件'}，无法撤销。操作后此空间将处于未绑定状态，如需同步请重新绑定。
+          </DialogContentText>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRestorePlan(null)} disabled={dataBusy}>
-            取消
+        <DialogActions disableSpacing sx={{ gap: 1, flexWrap: 'wrap', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'stretch', sm: 'center' } }}>
+          <Button onClick={() => setPlan(null)} disabled={dataBusy}>
+            {restorePlan?.summary.missingFiles ? '取消并返回补齐附件' : '取消'}
           </Button>
+          <Button onClick={() => void runDataAction('export')} disabled={dataBusy}>先备份当前空间</Button>
           <Button
             color="error"
             variant="contained"
-            onClick={() => void handleConfirmRestore()}
+            sx={{ overflowWrap: 'anywhere' }}
+            onClick={() => void runDataAction('confirm')}
             disabled={dataBusy}
-            data-testid="restore-backup-confirm"
+            data-testid={restorePlan ? 'restore-backup-confirm' : 'clear-all-confirm'}
           >
-            {dataBusy ? '恢复中…' : '确认恢复'}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      <Dialog open={clearOpen} onClose={() => setClearOpen(false)}>
-        <DialogTitle>清空全部本地数据？</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            将删除本机全部计划、行程版本、账单、成员、草稿与附件，且无法撤销；操作前建议先导出备份。
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setClearOpen(false)} disabled={dataBusy}>取消</Button>
-          <Button color="error" onClick={() => void handleClearAll()} disabled={dataBusy} data-testid="clear-all-confirm">
-            确认清空
+            {dataBusy ? '处理中…' : `确认${restorePlan ? '替换' : '清空'}「${plan?.target.name}」`}
           </Button>
         </DialogActions>
       </Dialog>

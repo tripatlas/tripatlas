@@ -32,6 +32,20 @@ function completeTables(overrides: Record<string, unknown> = {}): Record<string,
   };
 }
 
+function backupJson(missing = false) {
+  return JSON.stringify({
+    format: 'tripatlas-local-backup', formatVersion: 2,
+    workspace: { name: '家庭旅行' },
+    tables: completeTables({ attachments: [{ id: 'a' }, { id: 'b' }, { id: 'old', deleted_at: '2026-01-01' }] }),
+    files: missing ? { a: 'QQ==' } : { a: 'QQ==', b: 'Qg==' },
+    missingFiles: missing ? ['b'] : [],
+  });
+}
+
+function localSpace(id: string, active = true) {
+  return { id, name: '家庭旅行', active, bound: false, bound_account_id: null, created_at: '', updated_at: '' };
+}
+
 function renderSettings(services: OnlineServices, capabilities = LOCAL_UNBOUND) {
   return render(
     <CapabilityProvider capabilities={capabilities}>
@@ -55,7 +69,7 @@ function makeServices(): { services: OnlineServices; saved: ReturnType<typeof vi
     deleteAllData: vi.fn(async () => undefined),
   };
   services.data = {
-    exportBackup: vi.fn(async () => ({ filename: 'backup.json', json: '{"format":"tripatlas-local-backup"}' })),
+    exportBackup: vi.fn(async () => ({ filename: 'backup.json', json: backupJson() })),
     restoreBackup: vi.fn(async () => ({ restored: true as const, plans: 1, expenses: 0, versions: 0 })),
     clearAllData: vi.fn(async () => undefined),
   };
@@ -117,7 +131,11 @@ function makeServices(): { services: OnlineServices; saved: ReturnType<typeof vi
   return { services, saved };
 }
 
-afterEach(() => cleanup());
+const defaultHost = getHostPort();
+afterEach(() => {
+  cleanup();
+  setHostPort(defaultHost);
+});
 
 describe('共享设置页（本地模式）', () => {
   it('展示工作空间、备份、AI 配置与账号同步，并可改名/保存 AI/导出备份', async () => {
@@ -142,6 +160,7 @@ describe('共享设置页（本地模式）', () => {
 
       fireEvent.click(screen.getByTestId('backup-export'));
       await waitFor(() => expect(saveTextFile).toHaveBeenCalledWith('backup.json', expect.any(String), expect.any(String)));
+      expect((await screen.findByTestId('backup-notice')).textContent).toContain('附件文件齐全');
 
       fireEvent.change(await screen.findByTestId('settings-ai-base-url'), { target: { value: 'https://example.com/v1' } });
       fireEvent.change(screen.getByTestId('settings-ai-model'), { target: { value: 'test-model' } });
@@ -300,7 +319,8 @@ describe('共享设置页（本地模式）', () => {
       expect(summary.textContent).toContain('1 个计划');
       expect(summary.textContent).toContain('2 条账单');
       expect(summary.textContent).toContain('1 个行程版本');
-      expect(summary.textContent).toContain('1 个附件');
+      expect(summary.textContent).toContain('1 条附件记录，已包含 1 个文件，0 个文件未备份');
+      expect(screen.getByTestId('restore-backup-dialog').textContent).toContain('将覆盖的当前空间：我的旅行空间');
       expect(summary.textContent).toContain('共 5 条记录');
       expect(restoreBackup).not.toHaveBeenCalled();
 
@@ -387,8 +407,90 @@ describe('共享设置页（本地模式）', () => {
       fireEvent.click(await screen.findByTestId('restore-backup-confirm'));
       expect((await screen.findByTestId('backup-error')).textContent).toContain('备份中附件哈希不一致');
       await waitFor(() => expect(screen.queryByTestId('restore-backup-dialog')).toBeNull());
+      fireEvent.click(screen.getByTestId('backup-restore'));
+      fireEvent.click(await screen.findByTestId('restore-backup-confirm'));
+      await waitFor(() => expect(services.data!.restoreBackup).toHaveBeenCalledTimes(2));
     } finally {
       setHostPort(previousHost);
     }
+  });
+
+  it('同名时明确区分来源与本机目标；缺件可取消、先备份或重新确认替换', async () => {
+    const { services } = makeServices();
+    services.workspace!.listSpaces = async () => [localSpace('other', false), localSpace('actual')];
+    const json = backupJson(true);
+    const saveTextFile = vi.fn(async () => undefined);
+    const reloadApp = vi.fn();
+    setHostPort({ ...defaultHost, reloadApp, saveTextFile, pickFiles: async () => [{ name: 'source.json', text: async () => json } as File] });
+    services.data!.exportBackup = vi.fn(async () => ({ filename: 'target.json', json }));
+    renderSettings(services, BOUND_BASIC);
+    const choose = async () => {
+      fireEvent.click(screen.getByTestId('backup-restore'));
+      return screen.findByTestId('restore-backup-summary');
+    };
+    const summary = await choose();
+    expect(summary.textContent).toContain('备份来源：家庭旅行');
+    expect(summary.textContent).toContain('3 条附件记录，已包含 1 个文件，1 个文件未备份');
+    expect(summary.textContent).toContain('缺失文件无法从此备份恢复');
+    const dialog = screen.getByTestId('restore-backup-dialog');
+    expect(dialog.textContent).toContain('将覆盖的当前空间：家庭旅行');
+    expect(dialog.textContent).toContain('空间 ID：actual');
+    expect(dialog.textContent).toContain('未绑定');
+    expect(dialog.textContent).toContain('重新绑定');
+    fireEvent.click(screen.getByText('取消并返回补齐附件'));
+    await waitFor(() => expect(screen.queryByTestId('restore-backup-summary')).toBeNull());
+    expect(services.data!.exportBackup).not.toHaveBeenCalled();
+    await choose();
+    fireEvent.click(screen.getByText('先备份当前空间'));
+    expect((await screen.findByTestId('backup-notice')).textContent).toContain('1 个文件未备份');
+    expect(saveTextFile).toHaveBeenCalledWith('target.json', json, expect.any(String));
+    expect(services.data!.restoreBackup).not.toHaveBeenCalled();
+    expect(reloadApp).not.toHaveBeenCalled();
+    await choose();
+    fireEvent.click(screen.getByText('确认替换「家庭旅行」'));
+    await waitFor(() => expect(reloadApp).toHaveBeenCalledOnce());
+    expect(services.data!.restoreBackup).toHaveBeenCalledWith(json);
+  });
+
+  it.each(['restore', 'clear'])('%s 目标不唯一时拒绝，确认前发生同名切换也拒绝', async (action) => {
+    const { services } = makeServices();
+    let spaces = [localSpace('first'), localSpace('second')];
+    services.workspace!.listSpaces = async () => spaces;
+    setHostPort({ ...defaultHost, pickFiles: async () => [{ name: 'file.json', text: async () => backupJson() } as File] });
+    renderSettings(services, BOUND_BASIC);
+    const button = screen.getByTestId(action === 'restore' ? 'backup-restore' : 'clear-all-data');
+    fireEvent.click(button);
+    expect((await screen.findByTestId('backup-error')).textContent).toContain('无法识别当前空间');
+    spaces = [localSpace('first')];
+    fireEvent.click(button);
+    const confirm = await screen.findByTestId(action === 'restore' ? 'restore-backup-confirm' : 'clear-all-confirm');
+    expect(confirm.textContent).toContain('家庭旅行');
+    expect(screen.getByRole('dialog').textContent).toContain('空间 ID：first');
+    spaces = [localSpace('second')];
+    fireEvent.click(confirm);
+    expect((await screen.findByTestId('backup-error')).textContent).toContain('当前空间已变更');
+    expect(services.data!.restoreBackup).not.toHaveBeenCalled();
+    expect(services.data!.clearAllData).not.toHaveBeenCalled();
+  });
+
+  it.each(['restore', 'clear'])('%s 已提交未收尾时保留错误并阻止重挂后重复操作', async (action) => {
+    const { services } = makeServices();
+    const pending = { code: 'WORKSPACE_COMMITTED_PENDING', message: '数据已提交，附件待处理' };
+    const write = action === 'restore' ? services.data!.restoreBackup : services.data!.clearAllData;
+    vi.mocked(write).mockRejectedValueOnce(pending);
+    const reloadApp = vi.fn();
+    setHostPort({ ...defaultHost, reloadApp, pickFiles: async () => [{ name: 'file.json', text: async () => backupJson() } as File] });
+    const view = renderSettings(services, BOUND_BASIC);
+    fireEvent.click(screen.getByTestId(action === 'restore' ? 'backup-restore' : 'clear-all-data'));
+    fireEvent.click(await screen.findByTestId(action === 'restore' ? 'restore-backup-confirm' : 'clear-all-confirm'));
+    expect((await screen.findByTestId('backup-error')).textContent).toContain(pending.message);
+    expect(reloadApp).not.toHaveBeenCalled();
+    view.unmount();
+    renderSettings(services, BOUND_BASIC);
+    expect(screen.getByTestId('backup-error').textContent).toContain('重新打开应用');
+    for (const id of ['backup-restore', 'clear-all-data', 'backup-export']) {
+      expect((screen.getByTestId(id) as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect(write).toHaveBeenCalledOnce();
   });
 });
