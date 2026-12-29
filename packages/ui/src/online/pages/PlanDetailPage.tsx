@@ -85,6 +85,7 @@ import {
 import type { PlanWorkspaceContext, WorkspaceLeaveGuard, WorkspaceTab } from '../lib/workspaceContext.js';
 import { Icon, type IconName } from '../components/Icon.js';
 import { AiDrawer } from '../components/AiDrawer.js';
+import { OfflineCheckDialog } from '../components/OfflineCheckDialog.js';
 import { DeletePlanDialog } from '../components/DeletePlanDialog.js';
 import { ArchivesPanel } from '../components/ArchivesPanel.js';
 import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
@@ -125,7 +126,7 @@ const TAB_ICON: Record<WorkspaceTab, IconName> = {
   drafts: 'file-text',
 };
 
-type ActionId = 'archives' | 'ai' | 'profile' | 'share' | 'sync' | 'delete';
+type ActionId = 'offline' | 'archives' | 'ai' | 'profile' | 'share' | 'sync' | 'delete';
 
 interface ActionDescriptor {
   id: ActionId;
@@ -189,6 +190,8 @@ function routeTab(pathname: string): WorkspaceTab | null {
 /** 持久工作区布局（默认导出供懒加载 chunk 保持 PlanDetailPage- 前缀）。 */
 export function PlanWorkspaceLayout(): JSX.Element {
   const services = useOnlineServices();
+  const accountsEnabled = useAppFeature('accounts');
+  const [offlinePlan, setOfflinePlan] = useState<string | null>(null);
   const publicShareEnabled = useAppFeature('publicShare');
   const aiEnabled = useAppFeature('externalAi');
   const { planId = '' } = useParams<{ planId: string }>();
@@ -304,6 +307,9 @@ export function PlanWorkspaceLayout(): JSX.Element {
   /* ── 操作、共享同步与通知 ─────────────────────────────── */
   const sync = useManualPlanSync(planId || null, plan?.sync_bound === true);
   const canReadItinerary = permissions.can('itinerary:read');
+  useEffect(() => {
+    if (offlinePlan !== planId || !readyMember || !canReadItinerary) setOfflinePlan(null);
+  }, [offlinePlan, planId, readyMember, canReadItinerary]);
   const showConflictBadge = readyMember && canReadItinerary && sync.conflictCount > 0;
   const canShare =
     readyMember &&
@@ -748,6 +754,9 @@ export function PlanWorkspaceLayout(): JSX.Element {
       testId: 'menu-copy-share-link',
     });
   }
+  if (services.offlineCheck && readyMember && canReadItinerary) {
+    allActions.push({ id: 'offline', group: 'plan', label: '检查离线可用性', testId: 'menu-offline-check' });
+  }
   if (showSyncAction) {
     allActions.push({
       id: 'sync',
@@ -818,6 +827,9 @@ export function PlanWorkspaceLayout(): JSX.Element {
       navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/profile`);
     } else if (id === 'share') {
       void performCopyShare();
+    } else if (id === 'offline') {
+      setMenuAnchor(null);
+      setOfflinePlan(planId);
     } else if (id === 'sync') {
       void handleManualSync();
     } else if (id === 'delete') {
@@ -1481,6 +1493,23 @@ export function PlanWorkspaceLayout(): JSX.Element {
       ) : null}
 
       {renderConflictMenu()}
+      {offlinePlan === planId && services.offlineCheck && readyMember && canReadItinerary && (
+        <OfflineCheckDialog
+          planId={planId}
+          check={services.offlineCheck}
+          sync={services.sync}
+          onClose={() => setOfflinePlan(null)}
+          onViewRoute={() => {
+            setOfflinePlan(null);
+            void navigateTab('itinerary');
+          }}
+          onViewSync={async () => {
+            setOfflinePlan(null);
+            if (!(await ensureCanLeave())) return;
+            navigateWithReturn(navigate, location, accountsEnabled ? '/account' : '/settings');
+          }}
+        />
+      )}
 
       {showNormal && aiEnabled && tab === 'itinerary' && version && canReadItinerary ? (
         <AiDrawer

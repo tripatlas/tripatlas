@@ -20,7 +20,7 @@ import {
   createSqliteWorkspaceStore,
   migrate,
 } from '@tripatlas/local-data';
-import { createNodeSqliteDriver } from '@tripatlas/local-data/node';
+import { createNodeAttachmentFileStore, createNodeSqliteDriver } from '@tripatlas/local-data/node';
 import type { SqliteDriver } from '@tripatlas/local-data';
 
 import { createLocalUiServices } from '../src/sharedServices.js';
@@ -126,7 +126,7 @@ async function setup(spaceId = 'target') {
 }
 
 /** 与真机一致：同步写入桥 + 经串行驱动队列读取操作者绑定（事务内权限校验回归）。 */
-async function setupSynced(accountId?: string) {
+async function setupSynced(accountId?: string, diskFiles = false) {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-mobile-ui-synced-'));
   tempDirs.push(dir);
   const driver: SqliteDriver = createNodeSqliteDriver(join(dir, 'workspace.db'));
@@ -136,7 +136,7 @@ async function setupSynced(accountId?: string) {
   let seq = 0;
   const clock = { nowIso: () => new Date(Date.UTC(2026, 4, 1, 8, 0, seq)).toISOString() };
   const ids = { newId: () => `id-${(seq += 1)}` };
-  const files = createMemoryAttachmentFileStore();
+  const files = diskFiles ? createNodeAttachmentFileStore(join(dir, 'attachments')) : createMemoryAttachmentFileStore();
   const operatorBinding = createSqliteOperatorBindingProvider(driver);
   const store = createSqliteSyncedWorkspaceStore(driver, { now: clock.nowIso, operatorBinding });
   if (accountId) {
@@ -165,10 +165,52 @@ async function setupSynced(accountId?: string) {
   });
   const app = makeApp();
   const services = createLocalUiServices({ app, store });
-  return { app, services, store, driver, makeApp };
+  return { app, services, store, driver, makeApp, files };
 }
 
 describe('Android 本地共享 UI 服务适配器', () => {
+  it('离线重开核对正文与附件字节，缺失、损坏和其他付款人的私有票据分别处理', async () => {
+    const account = 'offline-reader';
+    const { app, services, store, driver, files, makeApp } = await setupSynced(account, true);
+    const { id: planId } = await services.plans.createPlan({
+      title: '出发前核对', origin: '', destinations: [], travelers: 2, preferences: [],
+      accommodation_standard: '', member_roles: [], notes: '',
+    });
+    expect(await services.offlineCheck!.checkPlan(planId)).toEqual({ version: null, attachments: [] });
+    await services.itinerary.saveItineraryVersion({ planId, trip: tripV1('本机路线'), source: 'manual' });
+    await services.members.addAnonymousMember(planId, { displayName: '小林' });
+    const members = await services.members.listMembers(planId);
+    const owner = members.find(m => m.role === 'owner')!;
+    const participant = members.find(m => m.display_name === '小林')!;
+    const bill = await services.expenses.createExpense(planId, {
+      id: '', occurred_on: '2026-05-01', phase_auto: true, category: '餐饮', payment_method: '微信',
+      payer_id: owner.id, amount: 26800, currency: 'CNY', unit_basis: 'per_group', split_mode: 'equal',
+      participants: [owner.id, participant.id], shares: {},
+    });
+    const add = (fileName: string, expenseId?: string) => app.attachments.add({
+      planId, fileName, bytes: new Uint8Array([3, 7]), ...(expenseId ? { expenseId } : {}),
+    });
+    await add('路线.pdf');
+    await files.delete((await add('缺失.pdf')).id);
+    await files.put((await add('损坏.pdf')).id, new Uint8Array([7, 3]));
+    const privateReceipt = await add('私人收据.jpg', bill.id);
+    await driver.close();
+    await driver.open();
+    const reopened = createLocalUiServices({ app: makeApp(), store });
+    const check = () => reopened.offlineCheck!.checkPlan(planId);
+    const result = await check();
+    expect(result.version).toBe('版本 1');
+    expect(result.attachments).toHaveLength(4);
+    expect(result.attachments).toEqual(expect.arrayContaining([
+      { name: '路线.pdf', readable: true }, { name: '缺失.pdf', readable: false },
+      { name: '损坏.pdf', readable: false }, { name: '私人收据.jpg', readable: true },
+    ]));
+    await driver.execute('UPDATE sync_member_links SET member_id = ? WHERE plan_id = ? AND account_id = ?',
+      [participant.id, planId, account]);
+    const read = vi.spyOn(files, 'get');
+    expect((await check()).attachments).toHaveLength(3);
+    expect(read).not.toHaveBeenCalledWith(privateReceipt.id);
+  });
   it('同名空间之间只替换已打开的目标库，切换后旧服务拒绝全量操作', async () => {
     const source = await setup('source');
     const target = await setup();

@@ -61,7 +61,7 @@ function makePlanRecord(overrides: Partial<Plan> = {}): Plan {
 
 function makeSync() {
   return {
-    readStatus: vi.fn(async () => ({ pendingCount: 0, openConflictCount: 0 })),
+    readStatus: vi.fn(async () => ({ binding: 'bound', pendingCount: 0, openConflictCount: 0 })),
     syncNow: vi.fn(async () => ({ ok: true, message: '同步完成' })),
     subscribe: vi.fn(() => () => undefined),
   };
@@ -411,6 +411,21 @@ describe('计划工作区持久壳', () => {
     // 关闭覆盖层后静默回填（重新拉取 bundle，不切整页 loading 骨架）。
     await waitFor(() => expect(getItineraryBundle.mock.calls.length).toBeGreaterThan(bundleCallsBefore));
     expect(screen.queryByTestId('plan-loading')).toBeNull();
+  });
+
+  it('仅在提供本机检查能力时从更多菜单检查当前计划，空间待发送数不触发同步', async () => {
+    const sync = makeSync();
+    sync.readStatus.mockResolvedValue({ binding: 'bound', pendingCount: 3, openConflictCount: 0 });
+    const checkPlan = vi.fn(async () => ({ version: 'V2', attachments: [] }));
+    renderWorkspace(makeServices({
+      offlineCheck: { checkPlan },
+      sync: sync as unknown as OnlineServices['sync'],
+    }));
+    fireEvent.click(await screen.findByTestId('detail-more'));
+    fireEvent.click(await screen.findByTestId('menu-offline-check'));
+    expect(await screen.findByText('此空间有 3 项待发送，可能包含其他计划。')).toBeTruthy();
+    expect(checkPlan).toHaveBeenCalledWith('plan_edit');
+    expect(sync.syncNow).not.toHaveBeenCalled();
   });
 
   it('空行程仍提供资料/删除/同步入口；桌面更多菜单按顺序与分组渲染、关闭时无菜单项', async () => {

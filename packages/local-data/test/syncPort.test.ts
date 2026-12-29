@@ -578,6 +578,23 @@ describe('SyncPort 绑定会话', () => {
 });
 
 describe('SyncPort 登录/设备/解绑/订阅', () => {
+  it('离线读取空间状态包含其他计划的待发送操作，不消费队列', async () => {
+    const h = await createHarness();
+    await h.seed('current');
+    await h.seed('other');
+    await h.bindBound('current');
+    for (const seq of [1, 2, 3]) {
+      await h.driver.execute(
+        `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport, envelope_json, state, created_at)
+         VALUES (?, 'lib-1', 'other', 'r1', ?, ?, '{}', 'pending', ?)`,
+        [`op-${seq}`, seq, seq, NOW],
+      );
+    }
+    expect((await h.port.readStatus()).pendingCount).toBe(3);
+    expect(await h.count("SELECT COUNT(*) AS total FROM sync_outbox WHERE plan_id = 'current'")).toBe(0);
+    expect(await h.count("SELECT COUNT(*) AS total FROM sync_outbox WHERE plan_id = 'other' AND state = 'pending'")).toBe(3);
+  });
+
   it('signOut 只清凭证与会话，四张同步表不变；relogin 后 pass 恢复', async () => {
     const h = await createHarness();
     await h.seed('plan-1');

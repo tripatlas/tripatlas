@@ -1,6 +1,7 @@
 import type { AttachmentContent, AttachmentInput, AttachmentMeta, ExpenseRecord, Plan } from '../domain/types.js';
 import { sha256Bytes } from '../contract/sha256.js';
 import { AppError } from '../errors.js';
+import { hasCapability } from '../permissions/index.js';
 import { MAX_ATTACHMENT_BYTES, withAttachmentFileLock, type AttachmentFileStore } from '../ports/attachments.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
@@ -14,6 +15,7 @@ import {
 } from './operatorContext.js';
 
 export interface AttachmentService {
+  checkLocalFiles(planId: string): Promise<Array<{ name: string; readable: boolean }>>;
   listByPlan(planId: string): Promise<AttachmentMeta[]>;
   listByExpense(planId: string, expenseId: string): Promise<AttachmentMeta[]>;
   add(input: AttachmentInput): Promise<AttachmentMeta>;
@@ -85,6 +87,28 @@ export function createAttachmentService(deps: {
   }
 
   return {
+    async checkLocalFiles(planId) {
+      const { access } = await requireAccess(planId);
+      const allDetails = access.role && hasCapability(access.role, 'expense:others_detail');
+      const results = [];
+      // 先核对票据归属，再逐个读文件；名单及缺件数量也不能暴露他人的票据。
+      for (const file of await store.attachments.listByPlan(planId)) {
+        if (file.expenseId) {
+          const bill = await store.expenses.findById(planId, file.expenseId);
+          if (!bill || bill.deletedAt || (!allDetails && bill.payer_id !== access.memberId)) continue;
+        }
+        const bytes = await files.get(file.id).catch(() => null);
+        const readable = !!bytes && bytes.length > 0 && bytes.length === file.byteSize &&
+          (!file.sha256 || sha256Bytes(bytes) === file.sha256);
+        results.push({ name: file.fileName, readable });
+      }
+      const { access: latest } = await requireAccess(planId);
+      if (latest.memberId !== access.memberId || latest.role !== access.role) {
+        throw new AppError('FORBIDDEN', '检查期间成员身份已变化，请重新检查');
+      }
+      return results;
+    },
+
     async listByPlan(planId: string): Promise<AttachmentMeta[]> {
       await requireAccess(planId);
       return store.attachments.listByPlan(planId);

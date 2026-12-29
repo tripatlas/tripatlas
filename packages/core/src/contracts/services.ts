@@ -751,6 +751,13 @@ export interface SharedDataAdminServices {
 
 /** 共享应用服务（两端必须实现；可选域由宿主按需注入）。 */
 export interface SharedAppServices {
+  /** 宿主只读核对本地正文及当前操作者可见的附件内容，不下载或同步。 */
+  offlineCheck?: {
+    checkPlan(planId: string): Promise<{
+      version: string | null;
+      attachments: Array<{ name: string; readable: boolean }>;
+    }>;
+  };
   plans: SharedPlanServices;
   members: SharedMemberServices;
   itinerary: SharedItineraryServices;

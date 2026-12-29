@@ -1115,6 +1115,16 @@ export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUi
       rename: (templateId, name) => app.templates.rename(templateId, name),
       remove: (templateId) => app.templates.remove(templateId),
     },
+    offlineCheck: {
+      checkPlan: (planId) => withOpenedSpace(async () => {
+        const active = await app.itinerary.getActive(planId);
+        const version = active?.data.days.length
+          ? active.versionNo > 0 ? `版本 ${active.versionNo}` : '当前行程快照'
+          : null;
+        const attachments = await app.attachments.checkLocalFiles(planId);
+        return withOpenedSpace(async () => ({ version, attachments }));
+      }),
+    },
     attachments: {
       listByPlan: (planId) => app.attachments.listByPlan(planId),
       listByExpense: (planId, expenseId) => app.attachments.listByExpense(planId, expenseId),
