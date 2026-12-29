@@ -5,7 +5,7 @@
  * 每条冲突是否可解决由服务端/本地端口按当前成员角色与本人账单归属计算后下发，
  * 页面只消费 `resolvable`，不再复制第二份权限矩阵或先给按钮再让服务端 403。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
@@ -38,6 +38,33 @@ import { classifyPlanAccessError } from '../lib/planAccess.js';
 import type { ItineraryVersionDetail } from '../types/domain.js';
 import { useOnlineServices, type OnlineServices, type OnlineSyncConflict } from '../services.js';
 
+function CandidateSummary({ summary, label }: { summary: string; label: string }): JSX.Element {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  const characters = Array.from(summary);
+  const long = characters.length > 36;
+  const action = expanded ? '收起' : '展开全文';
+  return (
+    <Box>
+      <Typography id={id} variant="subtitle1" component="p" sx={{ whiteSpace: 'pre-wrap' }}>
+        {long && !expanded ? `${characters.slice(0, 36).join('')}…` : summary}
+      </Typography>
+      {long ? (
+        <Button
+          size="small"
+          className="ta-touch-target"
+          aria-controls={id}
+          aria-expanded={expanded}
+          aria-label={`${action}，${label}`}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {action}
+        </Button>
+      ) : null}
+    </Box>
+  );
+}
+
 /** 生效行程指针冲突的候选预览：把版本 id 还原成版本号、创建时间、备注与每日标题。 */
 function VersionCandidatePreview({
   planId,
@@ -69,7 +96,7 @@ function VersionCandidatePreview({
   if (failed) {
     return (
       <Typography variant="caption" color="text.secondary" data-testid={`sync-conflict-version-${versionId}`}>
-        无法读取该版本详情（可能已被清理或尚未同步到当前设备），将按版本 ID 保留所选内容。
+        无法读取该版本详情（可能已被清理或尚未同步到当前设备），可展开“查看详情”核对版本 ID。
       </Typography>
     );
   }
@@ -86,7 +113,7 @@ function VersionCandidatePreview({
     .join(' · ');
   const moreDays = detail.trip.days.length > 3 ? ` 等 ${detail.trip.days.length} 天` : '';
   return (
-    <Typography variant="caption" component="div" color="text.secondary" data-testid={`sync-conflict-version-${versionId}`}>
+    <Typography variant="body2" component="div" data-testid={`sync-conflict-version-${versionId}`}>
       {detail.kind === 'snapshot' ? '未编号快照' : `版本 v${detail.version_no}`} · 创建于 {detail.created_at}
       {detail.note ? ` · ${detail.note}` : ''}
       {days ? ` · ${days}${moreDays}` : ''}
@@ -277,60 +304,43 @@ export function SyncConflictsPage(): JSX.Element {
       <Stack spacing={2}>
         {views.map((view, index) => {
           const conflict = conflicts[index];
-          if (!conflict) return null;
+          if (!conflict || !permissions.ready || permissions.error) return null;
+          const conflictLabel = views.length > 1 ? `冲突 ${index + 1} · ${view.fieldLabel}` : view.fieldLabel;
           return (
             <Paper
               key={view.conflictId}
               variant="outlined"
-              sx={{ p: 2 }}
+              sx={{ p: 2, overflowWrap: 'anywhere' }}
               data-testid={`sync-conflict-${view.conflictId}`}
             >
               <Stack spacing={1.5}>
                 <Box>
-                  <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
-                    <Typography variant="h6">{view.title}</Typography>
-                    <Chip size="small" label={view.fieldLabel} />
-                  </Stack>
+                  <Typography variant="h6" component="h2">{conflictLabel}有不同的修改</Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                    {view.description}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    寄存器：{view.register} · 冲突 ID：{view.conflictId}
+                    {view.canResolve ? '请选择要保留的内容。选择前不会覆盖任何一方。' : view.description}
                   </Typography>
                 </Box>
 
-                {view.candidates.map((candidate) => {
+                {view.candidates.map((candidate, position) => {
                   const key = `${conflict.conflictId}:${candidate.opId}`;
+                  const number = `候选 ${position + 1}`;
+                  const label = `${conflictLabel}，${number}`;
+                  const action = busy === key ? `正在保留${number}…` : `保留${number}`;
+                  const origin = candidate.origin;
+                  const device = origin && 'deviceLabel' in origin && typeof origin.deviceLabel === 'string'
+                    ? origin.deviceLabel.trim() : '';
                   return (
                     <Paper key={candidate.candidateId} variant="outlined" sx={{ p: 1.5, bgcolor: 'action.hover' }}>
                       <Stack spacing={1}>
-                        <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
-                          <Typography variant="subtitle2">{candidate.summary}</Typography>
-                          <Chip size="small" variant="outlined" label={candidate.originLabel} />
+                        <Stack direction="row" alignItems="center" gap={1}>
+                          <Chip size="small" label={number} />
+                          {device ? <Typography variant="caption" color="text.secondary">{device}</Typography> : null}
                         </Stack>
                         {view.register === 'plan/activeVersionId' && typeof candidate.value === 'string' ? (
                           <VersionCandidatePreview planId={planId} versionId={candidate.value} services={services} />
-                        ) : null}
-                        <details>
-                          <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--ta-text-muted)' }}>
-                            查看原始值
-                          </summary>
-                          <Box
-                            component="pre"
-                            sx={{
-                              m: 0,
-                              mt: 1,
-                              p: 1,
-                              maxHeight: 220,
-                              overflow: 'auto',
-                              borderRadius: 1,
-                              bgcolor: 'background.paper',
-                              fontSize: 12,
-                            }}
-                          >
-                            {formatSyncConflictValue(candidate.value)}
-                          </Box>
-                        </details>
+                        ) : (
+                          <CandidateSummary summary={candidate.summary} label={label} />
+                        )}
                         {view.canResolve ? (
                           <Box>
                             <Button
@@ -338,10 +348,11 @@ export function SyncConflictsPage(): JSX.Element {
                               variant="contained"
                               className="ta-touch-target"
                               disabled={busy !== null}
+                              aria-label={`${action}，${conflictLabel}`}
                               onClick={() => void handleResolve(conflict, candidate.opId)}
                               data-testid={`sync-conflict-candidate-${candidate.opId}`}
                             >
-                              {busy === key ? '正在保留…' : '保留此候选'}
+                              {action}
                             </Button>
                           </Box>
                         ) : null}
@@ -349,6 +360,33 @@ export function SyncConflictsPage(): JSX.Element {
                     </Paper>
                   );
                 })}
+
+                <Box component="details">
+                  <Box
+                    component="summary"
+                    aria-label={`查看详情，${conflictLabel}`}
+                    sx={{ cursor: 'pointer', typography: 'body2', color: 'text.secondary', py: 1.5 }}
+                  >
+                    查看详情
+                  </Box>
+                  <Stack spacing={1}>
+                    <Typography variant="caption">寄存器：{view.register} · 冲突 ID：{view.conflictId}</Typography>
+                    {view.candidates.map((candidate, position) => (
+                      <Box key={candidate.candidateId}>
+                        <Typography variant="caption">候选 {position + 1} · {candidate.originLabel} · 原始值</Typography>
+                        <Box
+                          component="pre"
+                          tabIndex={0}
+                          aria-label={`${conflictLabel}，候选 ${position + 1} 的原始值`}
+                          sx={{ m: 0, p: 1, maxHeight: 220, overflow: 'auto', whiteSpace: 'pre-wrap',
+                            borderRadius: 1, bgcolor: 'action.hover', fontSize: 12 }}
+                        >
+                          {formatSyncConflictValue(candidate.value)}
+                        </Box>
+                      </Box>
+                    ))}
+                  </Stack>
+                </Box>
 
                 {!view.canResolve ? (
                   <Typography

@@ -160,13 +160,14 @@ describe('同步冲突解决页', () => {
 
     await screen.findByTestId('sync-conflict-conf-1');
     expect(getPlan).toHaveBeenCalledWith(PLAN_ID);
-    expect(screen.getByText('计划标题存在并发修改')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '计划标题有不同的修改' })).toBeTruthy();
     expect(screen.getByText('计划标题：新标题')).toBeTruthy();
     expect(screen.getByText('计划标题：旧标题')).toBeTruthy();
-    expect(screen.getByTestId('sync-conflict-candidate-op_a').textContent).toContain('保留此候选');
-    expect(screen.getByTestId('sync-conflict-candidate-op_b')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '保留候选 1，计划标题' })).toBe(screen.getByTestId('sync-conflict-candidate-op_a'));
+    const second = screen.getByRole('button', { name: '保留候选 2，计划标题' });
+    expect(second).toBe(screen.getByTestId('sync-conflict-candidate-op_b'));
 
-    fireEvent.click(screen.getByTestId('sync-conflict-candidate-op_b'));
+    fireEvent.click(second);
 
     await waitFor(() =>
       expect(resolveSyncConflict).toHaveBeenCalledWith(
@@ -179,6 +180,63 @@ describe('同步冲突解决页', () => {
     await screen.findByTestId('sync-conflicts-empty');
     expect(listSyncConflicts.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByTestId('sync-conflict-conf-1')).toBeNull();
+  });
+
+  it('长标题可单独展开，设备名按需显示，技术信息和原始值折叠且查看不提交', async () => {
+    const { services, listSyncConflicts, resolveSyncConflict } = makeServices();
+    const title = '秋日环岛'.repeat(12) + '返程';
+    listSyncConflicts.mockResolvedValue([{
+      ...CONFLICT,
+      candidates: [
+        { ...CONFLICT.candidates[0], value: title, origin: { replicaId: 'rep-a', replicaSeq: 2, deviceLabel: '旅行平板' } },
+        CONFLICT.candidates[1],
+      ],
+    }]);
+    renderPage(services);
+    await screen.findByText('旅行平板');
+    const expand = screen.getByRole('button', { name: '展开全文，计划标题，候选 1', expanded: false });
+    expect(screen.queryByText(`计划标题：${title}`)).toBeNull();
+    fireEvent.click(expand);
+    expect(screen.getByText(`计划标题：${title}`).id).toBe(expand.getAttribute('aria-controls'));
+    fireEvent.click(screen.getByRole('button', { name: '收起，计划标题，候选 1', expanded: true }));
+    expect(screen.queryByText(`计划标题：${title}`)).toBeNull();
+
+    const toggle = screen.getByText('查看详情');
+    const details = toggle.closest('details')!;
+    expect(details.open).toBe(false);
+    fireEvent.click(toggle);
+    expect(details.open).toBe(true);
+    for (const text of [/寄存器：plan\/title · 冲突 ID：conf-1/, /rep-a · 第 2 次操作/, /rep-b · 第 3 次操作/, `"${title}"`]) {
+      expect(details.contains(screen.getByText(text))).toBe(true);
+    }
+    fireEvent.click(toggle);
+    expect(details.open).toBe(false);
+    expect(resolveSyncConflict).not.toHaveBeenCalled();
+  });
+
+  it('同字段多条冲突的操作可逐个区分，版本预览失败时仍能核对原始 ID', async () => {
+    const { services, listSyncConflicts } = makeServices();
+    const getVersionDetail = vi.fn().mockResolvedValueOnce({
+      version_no: 7, created_at: '2026-02-01', note: '海边路线', trip: { days: [{ title: '灯塔' }] },
+    }).mockRejectedValueOnce(new Error('missing'));
+    Object.assign(services, { itinerary: { getVersionDetail } });
+    listSyncConflicts.mockResolvedValue([
+      { ...CONFLICT, register: 'plan/activeVersionId', candidates: CONFLICT.candidates.map((c) => ({ ...c, value: `ver-${c.opId}` })) },
+      ...['a', 'b'].map((id) => ({ ...CONFLICT, conflictId: id, register: `expense/${id}/revision`,
+        candidates: CONFLICT.candidates.map((c) => ({ ...c, opId: `${id}-${c.opId}`, value: { amountCnyCents: 500 } })),
+      })),
+    ]);
+    renderPage(services);
+    await screen.findByText(/版本 v7 · 创建于 2026-02-01 · 海边路线 · D1 灯塔/);
+    await screen.findByText(/无法读取该版本详情/);
+    for (const label of ['冲突 1 · 生效行程版本', '冲突 2 · 账单内容', '冲突 3 · 账单内容']) {
+      for (const number of [1, 2]) {
+        expect(screen.getByRole('button', { name: `保留候选 ${number}，${label}` })).toBeTruthy();
+      }
+    }
+    const toggle = screen.getByLabelText('查看详情，冲突 1 · 生效行程版本');
+    fireEvent.click(toggle);
+    expect(screen.getByText('"ver-op_b"').closest('details')?.open).toBe(true);
   });
 
   it('列表加载失败使用共享错误文案，重试与窗口聚焦都会重新拉取', async () => {
