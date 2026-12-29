@@ -6186,7 +6186,8 @@ body.ti-edit-drag-active{
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 8px;
-  row-gap: 8px;
+  --filter-gap: 8px;
+  row-gap: var(--filter-gap);
 }
 
 .trip-render-host #app .sidehead > h1,
@@ -6231,7 +6232,13 @@ body.ti-edit-drag-active{
 .trip-render-host #app .sidehead #costdayfrow,
 .trip-render-host #app .sidehead #costtypefrow{
   grid-column: 1 / -1;
-  margin-bottom: 0;
+  margin: 0;
+  align-items: center;
+}
+
+/* 日期与类型各自已有 44px 触控槽，两槽间无需再留网格间距。 */
+.trip-render-host #app .sidehead #costtypefrow{
+  margin-top: calc(-1 * var(--filter-gap));
 }
 
 .trip-render-host #app .sidehead #trip-actions{
@@ -7711,6 +7718,39 @@ body .ta-expense-drawer.MuiDrawer-paper .ta-floating-layer{
   display: none;
 }
 
+/* 仅有更多选项时淡出边缘；滚到首尾时完整显示端点按钮。 */
+@supports (container-type: scroll-state){
+  .trip-render-host #app .sidehead .frow .chips{
+    container-type: scroll-state;
+    background: none;
+    gap: var(--chip-gap, 6px);
+  }
+  .trip-render-host .chips::before, .trip-render-host .chips::after{
+    position: sticky;
+    z-index: 1;
+    flex: none;
+    width: 24px;
+    align-self: stretch;
+    pointer-events: none;
+  }
+  @container scroll-state(scrollable: left){
+    .trip-render-host .chips::before{
+      content: '';
+      left: 0;
+      margin-right: calc(-24px - var(--chip-gap, 6px));
+      background: linear-gradient(to right, var(--card), transparent);
+    }
+  }
+  @container scroll-state(scrollable: right){
+    .trip-render-host .chips::after{
+      content: '';
+      right: 0;
+      margin-left: calc(-24px - var(--chip-gap, 6px));
+      background: linear-gradient(to left, var(--card), transparent);
+    }
+  }
+}
+
 .trip-render-host .dayhd-main{
   flex: 1 1 auto;
   min-width: 0;
@@ -8087,7 +8127,7 @@ body .ta-expense-drawer.MuiDrawer-paper .ta-floating-layer{
 /* ══════════ 移动端行程头部与日期筛选紧凑化（给每日行程留出更多可视面积） ══════════ */
 @media (max-width: 768px), (pointer: coarse){
   .trip-render-host #app .sidehead{
-    row-gap: 6px;
+    --filter-gap: 6px;
     padding: 8px 12px 6px;
   }
 
@@ -8103,7 +8143,8 @@ body .ta-expense-drawer.MuiDrawer-paper .ta-floating-layer{
   }
 
   .ta-shell .trip-render-host #app .sidehead .frow .chips{
-    gap: 4px;
+    --chip-gap: 4px;
+    gap: var(--chip-gap);
   }
 }
 

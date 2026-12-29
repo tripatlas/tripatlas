@@ -98,6 +98,23 @@ describe('PlanProfilePage · 日期控件', () => {
     vi.clearAllMocks();
   });
 
+  it('回显预设以外的偏好与住宿值，取消后可选回，修改标题不覆盖它们', async () => {
+    const state = await renderProfile({ ...basePlan, preferences: ['自然风光', '美食'], accommodation_standard: '舒适型' });
+    const tag = screen.getByRole('button', { name: '自然风光' });
+    expect(screen.queryByRole('button', { name: '自然' })).toBeNull();
+    expect(tag.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('舒适型')).toBeTruthy();
+    fireEvent.click(tag);
+    expect(tag.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(tag);
+    fireEvent.change(screen.getByTestId('profile-title'), { target: { value: '新标题' } });
+    fireEvent.click(screen.getByRole('button', { name: '仅保存' }));
+    await waitFor(() => expect(state.updatePlan).toHaveBeenCalledOnce());
+    const payload = state.updatePlan.mock.calls[0]![1];
+    expect(payload).not.toHaveProperty('preferences');
+    expect(payload).not.toHaveProperty('accommodation_standard');
+  });
+
   it('偏好标签独立切换并向读屏报告选中状态', async () => {
     await renderProfile(basePlan);
     const nature = screen.getByRole('button', { name: '自然' });

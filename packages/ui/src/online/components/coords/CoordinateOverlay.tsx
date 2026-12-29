@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------
  * 同源渲染红线：行程正文只能由 `@tripatlas/core/renderer` 产出，React 侧不能在
  * 卡片里重画一套坐标信息。因此像「记一笔」叠加层一样，观察渲染宿主的 DOM，
- * 在每张景点 / 活动卡片（`.nodebody[data-place-key]`，渲染器给 `.livenode[data-kind="spot"]`
+ * 在没有独立地图入口的景点 / 活动卡片（`.nodebody[data-place-key]`，渲染器给 `.livenode[data-kind="spot"]`
  * 输出的卡片体）与交通卡片（`.mini[data-segment-id]`）内部右侧注入一个坐标图标：
  * - 有坐标：强调色图标（近似坐标虚线描边），aria-label「修改坐标」；
  * - 未定位：灰色图标，aria-label「补全坐标」；
@@ -238,6 +238,12 @@ export function CoordinateOverlay({
     )) {
       const placeKey = card.getAttribute('data-place-key') ?? '';
       if (placeKey === '') continue;
+      // 已有地图入口的地点在地图上修改坐标；卡片只补未定位入口。
+      if (card.querySelector('[data-ta-overlay="place-map"]')) {
+        card.querySelector('[data-coord-overlay="spot"]')?.remove();
+        card.classList.remove(CARD_CLASS, `${CARD_CLASS}--labeled`);
+        continue;
+      }
       const info = resolveSpotCoordinateTarget(placeKey, placeByKey.get(placeKey));
       if (!info) continue;
       card.classList.add(CARD_CLASS);

@@ -5,6 +5,7 @@ import { buildMapPayload, type MapPayload } from '@tripatlas/core/renderer';
 import { MapView, registerMapAdapter, setMapAdapter, type MapAdapter } from '@tripatlas/ui/online';
 import { TripMapOverlay } from '../../../packages/ui/src/online/components/TripMapOverlay';
 import { buildReferenceTrip } from './support/data/referenceTrip';
+import { buildEditTrip } from './support/editHarness';
 
 const days = [{ day_no: 1, place_keys: ['a', 'b', 'c', 'd', 'e'] }];
 const longName = '山间小路'.repeat(35);
@@ -114,6 +115,28 @@ describe('行程地图站序', () => {
     fireEvent.click(button('看全程'));
     expect(focus).toHaveBeenCalledWith([]);
     expect(createMap).toHaveBeenCalledOnce();
+  });
+
+  it('无行程站序的坐标目录也只选中一次到访，未定位地点仍禁用', () => {
+    const data = buildEditTrip();
+    const hotel = data.places.find(place => place.key === 'p2')!;
+    Object.assign(hotel, { lat: 25.7, lng: 100.1, geo_status: 'exact' });
+    const onSelectPlace = vi.fn();
+    render(<TripMapOverlay data={data} payload={buildMapPayload(data)} spotKey="p2"
+      filter={{ day_no: 1 }} focusKeys={[]} empty={false} enableMap={false}
+      onClose={vi.fn()} onSelectPlace={onSelectPlace} onSelectSegment={vi.fn()} onClearSpot={vi.fn()} />);
+    expect(screen.queryByLabelText('行程站点')).toBeNull();
+    const spots = screen.getAllByTestId('map-directory-item').filter(item => item.dataset.entryKind === 'spot');
+    const hotels = spots.filter(item => item.textContent === '听松客栈');
+    expect(hotels).toHaveLength(2);
+    const selected = () => spots.filter(item => item.getAttribute('aria-pressed') === 'true');
+    expect(selected()).toEqual([hotels[0]]);
+    fireEvent.click(hotels[1]!);
+    expect(selected()).toEqual([hotels[1]]);
+    const unlocated = spots.find(item => item.dataset.geoStatus === 'unresolved')!;
+    expect(unlocated.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(unlocated);
+    expect(onSelectPlace.mock.calls).toEqual([['p2']]);
   });
 
   it.each(['跳转', '返回原位'])('浮层%s先记录目标再经历史退出', (label) => {

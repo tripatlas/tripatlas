@@ -1023,7 +1023,19 @@ async function runLayoutChecks(serial, page, results, imported) {
     '软键盘弹出并压缩可视区域',
     15000,
   );
-  const keyboard = await page.evaluate(`(() => {
+  // Android 动画中布局视口和 visualViewport 可能先后缩小，过渡帧会重复扣除键盘高度。
+  // 只按视口稳定性决定采样时机，不以输入框是否可见为重试条件。
+  const keyboard = await page.evaluate(`(async () => {
+    const size = () => [innerHeight, window.visualViewport?.height, window.visualViewport?.offsetTop].join(':');
+    const deadline = performance.now() + 3000;
+    let previous = size();
+    for (;;) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      const current = size();
+      if (current === previous) break;
+      if (performance.now() >= deadline) throw new Error('键盘弹出后视口未稳定');
+      previous = current;
+    }
     const input = document.querySelector('[data-testid="workspace-name-input"]');
     const rect = input.getBoundingClientRect();
     const viewport = window.visualViewport;
@@ -1037,7 +1049,8 @@ async function runLayoutChecks(serial, page, results, imported) {
   })()`);
   record(
     '软键盘弹出时输入框仍在可视区域内',
-    keyboard.inputTop >= 0 &&
+    keyboard.visualHeight < beforeKeyboard.innerHeight - 100 &&
+      keyboard.inputTop >= keyboard.offsetTop &&
       keyboard.inputBottom <= keyboard.offsetTop + keyboard.visualHeight + 1,
     JSON.stringify(keyboard),
   );

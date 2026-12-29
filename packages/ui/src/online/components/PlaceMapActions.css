@@ -1,49 +1,44 @@
 .trip-render-host[data-trip-place-actions] #daylist .livenode[data-kind="spot"] .nodebody {
   cursor: auto;
+  transition: none;
 }
 
-.trip-render-host[data-trip-place-actions] #daylist .livenode[data-kind="spot"] .nodebody:hover {
+.trip-render-host[data-trip-place-actions] #daylist .livenode[data-kind="spot"] .nodebody:not(:has(.spot.on)):hover {
   box-shadow: none;
 }
 
-/* 只在标题行预留热区；名称与类型保持行内排版，正文沿用卡片原有宽度。 */
-.trip-render-host .nodebody > div:has(> .ta-place-map-action) {
-  position: relative;
+/* 与编辑、添加交通共用右上操作槽，标题为按钮留足高度。 */
+.trip-render-host .nodebody:has(.ta-place-map-action) > div:first-child {
   box-sizing: border-box;
   min-height: 32px;
   padding-block-start: 3px;
-  padding-inline-end: 44px;
-  overflow-wrap: anywhere;
 }
 
-.ta-place-map-action {
-  position: absolute;
-  inset-block-start: -1px;
-  inset-inline-end: 6px;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
+.trip-render-host .ta-row-action.ta-place-map-action {
+  position: relative;
+  order: 4;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--card);
   box-shadow: inset 0 0 0 1px var(--accent-line);
-  color: var(--accent);
-  cursor: pointer;
 }
 
-.ta-place-map-action::after {
-  position: absolute;
-  inset: -6px;
-  content: '';
+.trip-render-host .ta-row-action.ta-place-map-action--approximate {
+  border: 1px dashed currentColor;
+  box-shadow: none;
 }
 
-.ta-place-map-action:hover {
+.trip-render-host .ta-place-map-action:hover {
+  background: var(--card);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-.ta-place-map-action:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+@media (max-width: 768px), (pointer: coarse) {
+  .trip-render-host .nodebody .ta-row-actions:has(.ta-place-map-action) {
+    gap: 12px;
+  }
+  .trip-render-host .nodebody.ta-row-card:has(.ta-place-map-action):has(.ta-row-actions > :nth-child(2)) {
+    padding-right: 92px;
+  }
+  .trip-render-host .nodebody.ta-row-card:has(.ta-place-map-action):has(.ta-row-actions > :nth-child(3)) {
+    padding-right: 136px;
+  }
 }

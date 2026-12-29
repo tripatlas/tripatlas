@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { TripData } from '@tripatlas/core/types';
+import { ensureRowActions, trimRowActions } from '../lib/rowActions.js';
 import { MAP_PIN_PATH } from './Icon.js';
 import type { StopRef } from './ItineraryMap.js';
 import './PlaceMapActions.css';
@@ -9,7 +10,7 @@ const TITLE = '#daylist .nodebody .spot[data-key]';
 
 function createButton(doc: Document): HTMLButtonElement {
   const button = doc.createElement('button');
-  button.className = 'ta-place-map-action';
+  button.className = 'ta-row-action ta-place-map-action';
   button.type = 'button';
   button.setAttribute('data-ta-overlay', 'place-map');
   const ns = 'http://www.w3.org/2000/svg';
@@ -49,22 +50,24 @@ export function PlaceMapActions({ host, places, dialog, onLocate }: {
         title.removeAttribute('role');
         title.tabIndex = -1;
         const place = placeByKey.get(title.dataset.key ?? '');
-        const heading = title.parentElement!;
-        const currentButton = heading.querySelector<HTMLButtonElement>(`:scope > ${BUTTON}`);
+        const card = title.closest<HTMLElement>('.nodebody')!;
+        const currentButton = card.querySelector<HTMLButtonElement>(BUTTON);
         if (!place || place.geo_status === 'unresolved' ||
             typeof place.lat !== 'number' || typeof place.lng !== 'number' ||
             !Number.isFinite(place.lat) || !Number.isFinite(place.lng) ||
             Math.abs(place.lat) > 90 || Math.abs(place.lng) > 180) {
           currentButton?.remove();
+          trimRowActions(card);
           continue;
         }
         const button = currentButton ?? createButton(host.ownerDocument);
         const label = `在地图上查看${place.name}`;
         button.setAttribute('aria-label', label);
-        button.title = label;
+        button.title = place.geo_status === 'approximate' ? `${label}（近似位置）` : label;
+        button.classList.toggle('ta-place-map-action--approximate', place.geo_status === 'approximate');
         if (opensDialog) button.setAttribute('aria-haspopup', 'dialog');
         else button.removeAttribute('aria-haspopup');
-        if (!currentButton) heading.append(button);
+        if (!currentButton) ensureRowActions(card).append(button);
       }
       observer.observe(host, { subtree: true, childList: true });
     };
@@ -73,7 +76,8 @@ export function PlaceMapActions({ host, places, dialog, onLocate }: {
       if (!button) return;
       const key = button.closest<HTMLElement>('.nodebody')?.dataset.placeKey;
       const dayNo = Number(button.closest<HTMLElement>('.daycard')?.dataset.d);
-      if (key && dayNo > 0) latest.current.onLocate({ dayNo, key }, button);
+      const nodeKey = button.closest<HTMLElement>('[data-live-node]')?.dataset.liveNode;
+      if (key && dayNo > 0) latest.current.onLocate({ dayNo, key, nodeKey }, button);
     };
     host.addEventListener('click', onClick);
     refresh.current = sync;
@@ -82,7 +86,11 @@ export function PlaceMapActions({ host, places, dialog, onLocate }: {
       refresh.current = undefined;
       observer.disconnect();
       host.removeEventListener('click', onClick);
-      for (const button of host.querySelectorAll(BUTTON)) button.remove();
+      for (const button of host.querySelectorAll(BUTTON)) {
+        const card = button.closest('.nodebody');
+        button.remove();
+        if (card) trimRowActions(card);
+      }
       for (const title of host.querySelectorAll<HTMLElement>(TITLE)) {
         title.classList.add('spot-link');
         title.setAttribute('role', 'button');

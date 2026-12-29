@@ -79,7 +79,7 @@ describe('主行程打开意图', () => {
     expect(locate.getAttribute('aria-haspopup')).toBe('dialog');
     const type = stop.nextElementSibling!;
     expect(type.matches('[data-place-type]')).toBe(true);
-    expect(type.nextElementSibling).toBe(locate);
+    expect(locate.closest('.ta-row-actions')?.parentElement).toBe(stop.closest('.nodebody'));
     expect(stop.getAttribute('role')).toBeNull();
     expect(stop.tabIndex).toBe(-1);
     fireEvent.click(type);
@@ -87,6 +87,7 @@ describe('主行程打开意图', () => {
     fireEvent.click(locate.querySelector('svg')!);
     expect(await screen.findByTestId('trip-map-overlay')).toBeTruthy();
     expect(state()?.spot).toBe('p2');
+    expect([...host.querySelectorAll('#daylist .spot.on')]).toEqual([stop]);
     fireEvent.click(screen.getByText('返回原位'));
     await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
     expect(stop.isConnected).toBe(true);
@@ -99,6 +100,7 @@ describe('主行程打开意图', () => {
     const next = screen.getAllByTestId('map-directory-item').find(item => item.dataset.entryKind === 'spot')!;
     fireEvent.click(next);
     expect(state()?.day).toBe(1);
+    expect(host.querySelector('#daylist .spot.on')).toBeNull();
     expect(details.open).toBe(true);
     fireEvent.click(screen.getByText('跳到 D2 · 第 1 站'));
     await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
@@ -119,6 +121,54 @@ describe('主行程打开意图', () => {
     expect(state()?.spot).toBe('p2');
     expect(screen.queryByTestId('trip-map-overlay')).toBeNull();
     expect(within(screen.getByLabelText('行程站点')).getByText('跳到 D1 · 第 2 站')).toBeTruthy();
+    expect(host.querySelectorAll('#daylist .spot.on')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: /第1天 第1站/ }));
+    expect(state()?.spot).toBe('p1');
+    expect([...host.querySelectorAll('#daylist .spot.on')]).toEqual([unlocated.querySelector('.spot')]);
+    fireEvent.click(screen.getByRole('button', { name: '看全程' }));
+    expect(state()?.spot).toBe('');
+    expect(host.querySelector('#daylist .spot.on')).toBeNull();
+  });
+
+  it('同日再次到访：站序和正文只选中本次到访，跳转精确回到该行', async () => {
+    const { host } = open('map-repeat-within-day');
+    const rows = host.querySelectorAll<HTMLElement>('#daylist .spot[data-key="p2"]');
+    const rail = within(screen.getByLabelText('行程站点'));
+    const first = rail.getByRole('button', { name: /第2站 听松客栈/ });
+    const second = rail.getByRole('button', { name: /第3站 听松客栈/ });
+    fireEvent.click((await screen.findAllByRole('button', { name: '在地图上查看听松客栈' }))[1]!);
+    expect(second.getAttribute('aria-pressed')).toBe('true');
+    expect(first.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(first);
+    expect([...host.querySelectorAll('#daylist .spot.on')]).toEqual([rows[0]]);
+    fireEvent.click(second);
+    expect([...host.querySelectorAll('#daylist .spot.on')]).toEqual([rows[1]]);
+    fireEvent.click(rail.getByText('跳到 D1 · 第 3 站'));
+    expect(document.activeElement).toBe(rows[1]);
+  });
+
+  it('手机目录对同日不同时段的客栈分别编号、单选，关闭后跳到正确时段', async () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      media, matches: media.includes('max-width'), addEventListener() {}, removeEventListener() {},
+      addListener() {}, removeListener() {},
+    }));
+    const { host } = open('map-repeat-mobile');
+    const rows = host.querySelectorAll<HTMLElement>('#daylist .spot[data-key="p2"]');
+    fireEvent.click((await screen.findAllByRole('button', { name: '在地图上查看听松客栈' }))[1]!);
+    const map = await screen.findByTestId('trip-map-overlay');
+    const hotels = within(map).getAllByTestId('map-directory-item').filter(item =>
+      item.dataset.entryKind === 'spot' && item.textContent?.includes('听松客栈'));
+    expect(hotels.map(item => item.textContent)).toEqual(['第2站听松客栈', '第3站听松客栈']);
+    const selected = () => hotels.filter(item => item.getAttribute('aria-pressed') === 'true');
+    expect(selected()).toEqual([hotels[1]]);
+    fireEvent.click(hotels[0]!);
+    expect(selected()).toEqual([hotels[0]]);
+    expect([...host.querySelectorAll('#daylist .spot.on')]).toEqual([rows[0]]);
+    fireEvent.click(hotels[1]!);
+    expect(selected()).toEqual([hotels[1]]);
+    expect([...host.querySelectorAll('#daylist .spot.on')]).toEqual([rows[1]]);
+    fireEvent.click(within(map).getByText('跳到 D1 · 第 3 站'));
+    await waitFor(() => expect(document.activeElement).toBe(rows[1]));
   });
 
   it('从全部日期打开重复站点时，浮层默认显示定位按钮所在的那天', async () => {
@@ -132,6 +182,7 @@ describe('主行程打开意图', () => {
     fireEvent.click(chip(0));
     const day2 = host.querySelector<HTMLElement>('.daycard[data-d="2"]')!;
     fireEvent.click(await within(day2).findByRole('button', { name: '在地图上查看听松客栈' }));
+    expect([...host.querySelectorAll('#daylist .spot.on')]).toEqual([day2.querySelector('.spot[data-key="p2"]')]);
     const map = await screen.findByTestId('trip-map-overlay');
     expect(within(map).getByRole('button', { name: 'D2' }).getAttribute('aria-pressed')).toBe('true');
     expect(within(map).getByLabelText('行程站点').textContent).toContain('第2天');

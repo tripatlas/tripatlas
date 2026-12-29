@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useId, useState, type ReactNode, type Ref }
 import { useSheetDrag } from '../hooks/useSheetDrag.js';
 import DialogContent from '@mui/material/DialogContent';
 import { BackDrawer } from './BackOverlays.js';
+import Icon from './Icon.js';
 import { getFloatingLayer } from './FloatingNotice.js';
 import { isTextEntry, isViewportShrunkByKeyboard } from '../lib/keyboard.js';
 import './ExpenseSheet.css';
@@ -107,7 +108,9 @@ export function ExpenseSheet({
           if (event.detail === 0 || !suppressClick.current) back();
           suppressClick.current = false;
         }}
-      />
+      >
+        <Icon name="arrow-left" size={20} />
+      </button>
       <h2 className="ta-sr-only" id={heading}>{title}{context && `：${context}`}</h2>
       <DialogContent className="ta-expense-dialog__content">{children}</DialogContent>
     </BackDrawer>

@@ -33,6 +33,7 @@ import {
   type MapPickSession,
 } from '../lib/mapAdapter';
 import { useItineraryMap, type StopRef } from './ItineraryMap';
+import type { ItineraryDay } from '@tripatlas/core/types';
 import { SketchMap } from './SketchMap';
 import { getHostPort } from '../host.js';
 
@@ -63,10 +64,11 @@ const PLACE_CARD_GROUPS: ReadonlyArray<{ key: PlaceCard['fields'][number]['group
 
 /** 地图视图属性。 */
 export interface MapViewProps {
-  itineraryDays?: { day_no: number; place_keys: string[] }[];
+  itineraryDays?: Pick<ItineraryDay, 'day_no' | 'place_keys' | 'timeline'>[];
   /** 地图由每日卡片打开时，记住对应日期上的这一次到访。 */
   locatedStop?: StopRef;
-  onViewStop?: (dayNo: number, key: string) => void;
+  onViewStop?: (dayNo: number, key: string, nodeKey?: string) => void;
+  onEditStopCoords?: (key: string) => void;
   onReturnToTrip?: () => void;
   /** 浮层展开时复用跳转目录，不再并排放第二组站点。 */
   directory?: { expanded: boolean; selected?: StopRef; preview?: StopRef; select: (stop: StopRef) => void };
@@ -89,7 +91,7 @@ export interface MapViewProps {
   /** 是否允许加载真实地图（false 时直接使用公开瓦片示意图）。 */
   enableMap?: boolean;
   /** 地点被点击时的回调。 */
-  onSelectPlace?: (key: string) => void;
+  onSelectPlace?: (key: string, dayNo?: number, nodeKey?: string) => void;
   /** 线段被点击时的回调（再次点击由宿主切换选中/取消）。 */
   onSelectSegment?: (segmentId: string) => void;
   /** 坐标拾取模式：为 true 时点击 / 轻点地图拾取坐标并显示临时标记。 */

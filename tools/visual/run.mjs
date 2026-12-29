@@ -166,7 +166,7 @@ const PAGES = [
       { click: '.ta-review summary' },
     ],
     readyAfter: '.ta-review__bill',
-    targets: STANDARD_TARGETS,
+    targets: KEY_TARGETS,
   },
   {
     name: 'route-reuse',
@@ -1084,7 +1084,7 @@ async function runLayoutChecks(page, pageDef, targetName) {
           height: bottom - top,
           hit: [top + 2, bottom - 2].every((y) => [left + 2, centerX, right - 2].every((x) =>
             button.contains(document.elementFromPoint(x, y)))),
-          editClear: Boolean(edit && right < edit.getBoundingClientRect().left),
+          editClear: Boolean(edit && (right <= edit.getBoundingClientRect().left || left >= edit.getBoundingClientRect().right)),
         };
       });
       if (metrics.width < 44 || metrics.height < 44 || !metrics.hit || !metrics.editClear) {
@@ -1357,7 +1357,56 @@ async function runLayoutChecks(page, pageDef, targetName) {
 }
 
 // 截图后才改变页面状态；直接发送触点，不让 locator 自动改选无遮挡的落点。
-async function checkTouchActions(page, scene, target) {
+async function checkInteractions(page, scene, target) {
+  if (scene === 'budget-review') {
+    const summary = page.locator('.ta-review summary').first();
+    await summary.hover();
+    if (await summary.evaluate(el => getComputedStyle(el).textDecorationLine.includes('underline'))) {
+      throw new Error('预算阶段标题和金额不应整段带下划线');
+    }
+    const metrics = await page.evaluate(() => {
+      const rows = ['#costdaybar', '#costtypebar'].map(id => document.querySelector(`${id} button`));
+      const [a, b] = rows.map(el => el.getBoundingClientRect());
+      const hit = rows.every(el => {
+        const r = el.getBoundingClientRect();
+        return [-21, 21].every(dy => el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 + dy)));
+      });
+      return { gap: b.top - a.bottom, hit };
+    });
+    if (metrics.gap > 16 || !metrics.hit) throw new Error(`预算筛选行间距或热区异常：${JSON.stringify(metrics)}`);
+  }
+  if (target === 'desktop' && scene === 'draft') {
+    const offset = await page.locator('.ta-workspace__dock .ta-decision-bar__buttons').evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return (r.left + r.right - innerWidth) / 2;
+    });
+    if (Math.abs(offset) > 1) throw new Error(`草稿操作栏偏离页面中心 ${offset}px`);
+  }
+  if (target === 'desktop' && ['itinerary-place-map', 'draft-place-map'].includes(scene)) {
+    const pins = page.locator(PLACE_MAP_ACTION);
+    const rail = page.locator('.ta-route-stops__rail button[aria-pressed]');
+    // 第二站在多天重复出现。切换入口时，旧卡片和同名站点都不能留框。
+    for (const [source, index] of [[pins, 1], [rail, 0], [rail, 1], [pins, 0]]) {
+      await source.nth(index).click({ timeout: 3000 });
+      await rail.nth(index).and(page.locator('[aria-pressed="true"]')).waitFor({ timeout: 2500 });
+      const state = await pins.evaluateAll((buttons, i) => {
+        const cards = buttons.map(b => b.closest('.nodebody'));
+        const card = cards[i];
+        const gap = card.getBoundingClientRect().right - buttons[i].getBoundingClientRect().right;
+        const marked = cards.filter(c => c.querySelector('.spot.on'));
+        return {
+          gap, single: marked.length === 1 && marked[0] === card,
+          stale: cards.some(c => c !== card && getComputedStyle(c).boxShadow !== 'none'),
+          duplicate: [...card.querySelectorAll('.ta-coord-overlay__btn')].some(b =>
+            b.getClientRects().length && getComputedStyle(b).visibility === 'visible' && getComputedStyle(b).opacity !== '0'),
+        };
+      }, index);
+      if (!state.single || state.stale || state.duplicate || state.gap < 0 || state.gap > 16 ||
+          await rail.and(page.locator('[aria-pressed="true"]')).count() !== 1) {
+        throw new Error(`第 ${index + 1} 站卡片与地图选择异常：${JSON.stringify(state)}`);
+      }
+    }
+  }
   if (!MOBILE_TARGETS.includes(target) ||
       !['itinerary', 'draft-place-map-editing', 'expenses-create-with-undo'].includes(scene)) return;
   async function assertSelectedChipVisible(chip) {
@@ -1640,7 +1689,7 @@ async function run() {
           }
           await runLayoutChecks(page, pageDef, target.name);
           if (options.checkOnly) {
-            await checkTouchActions(page, pageDef.name, target.name);
+            await checkInteractions(page, pageDef.name, target.name);
             results.push({
               ok: true,
               label: `${target.name}/${pageDef.name}`,
@@ -1653,14 +1702,14 @@ async function run() {
           const artifactActual = join(ARTIFACT_DIR, target.name, `${pageDef.name}.actual.png`);
           if (options.update) {
             const screenshot = await page.screenshot({ animations: 'disabled', caret: 'hide' });
-            await checkTouchActions(page, pageDef.name, target.name);
+            await checkInteractions(page, pageDef.name, target.name);
             mkdirSync(dirname(baselineFile), { recursive: true });
             writeFileSync(baselineFile, screenshot);
             results.push({ ok: true, label: `${target.name}/${pageDef.name}`, detail: '已更新基线' });
           } else {
             mkdirSync(dirname(artifactActual), { recursive: true });
             await page.screenshot({ path: artifactActual, animations: 'disabled', caret: 'hide' });
-            await checkTouchActions(page, pageDef.name, target.name);
+            await checkInteractions(page, pageDef.name, target.name);
             if (!existsSync(baselineFile)) {
               results.push({
                 ok: false,

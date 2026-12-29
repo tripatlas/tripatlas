@@ -199,7 +199,9 @@ describe('账单提交防重入', () => {
     await waitFor(() => expect(screen.queryByText('未知成员')).toBeNull());
     fireEvent.click(screen.getByTestId('add-expense'));
     const sheet = await screen.findByRole('dialog', { name: '记一笔' });
-    expect(sheet.querySelector('.ta-expense-sheet__handle')).toBe(screen.getByRole('button', { name: '返回' }));
+    const back = screen.getByRole('button', { name: '返回' }) as HTMLButtonElement;
+    expect(sheet.querySelector('.ta-expense-sheet__handle')).toBe(back);
+    expect(back.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     expect(sheet.querySelector('.MuiDialogTitle-root')).toBeNull();
     const body = sheet.querySelector<HTMLElement>('.ta-expense-form__body')!;
     const point = (clientY: number) => ({ clientX: 30, clientY });
@@ -217,7 +219,8 @@ describe('账单提交防重入', () => {
     fireEvent.touchCancel(body);
     expect(sheet.style.translate).toBeFalsy();
     expect(screen.getByRole('heading', { name: '记一笔' }).classList.contains('ta-sr-only')).toBe(true);
-    const back = screen.getByRole('button', { name: '返回' }) as HTMLButtonElement;
+    fireEvent.click(back, { detail: 1 });
+    expect(screen.getByTestId('expense-form')).toBeTruthy();
     fillAmount();
     fireEvent.click(submitButton());
     expect(back.disabled).toBe(true);

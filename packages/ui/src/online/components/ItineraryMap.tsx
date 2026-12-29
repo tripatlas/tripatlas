@@ -5,12 +5,28 @@ import './ItineraryMap.css';
 export interface StopRef {
   dayNo: number;
   key: string;
+  nodeKey?: string;
 }
 
-/** 日期和地点一起标识一站；同一地点可在多天出现。预览只影响高亮，不改变镜头或返回目标。 */
+/** place_keys 会去重，站序与当天每次到访的标识取自正文时间轴。 */
+export function itineraryStops(days: MapViewProps['itineraryDays']) {
+  return (days ?? []).flatMap(({ day_no: dayNo, place_keys, timeline }) => {
+    const visits = timeline?.filter(item => item.ref.startsWith('place:'));
+    const stops: StopRef[] = visits?.length
+      ? visits.map(item => ({ dayNo, key: item.ref.slice('place:'.length), nodeKey: item.key }))
+      : place_keys.map(key => ({ dayNo, key }));
+    return stops.map((stop, index) => ({ ...stop, number: index + 1 }));
+  });
+}
+
+function matchesStop(stop: StopRef, target?: StopRef) {
+  return stop.dayNo === target?.dayNo && stop.key === target.key && (!target.nodeKey || stop.nodeKey === target.nodeKey);
+}
+
+/** 预览只影响高亮，不改变镜头或返回目标。 */
 export function useItineraryMap({
   payload, itineraryDays, filter, spotKey, picking, onSelectPlace, onViewStop, onReturnToTrip,
-  directory, onClearSpot, onSelectSegment, activeSegmentId, locatedStop,
+  directory, onClearSpot, onSelectSegment, activeSegmentId, locatedStop, onEditStopCoords,
 }: MapViewProps) {
   const enabled = Boolean(itineraryDays && !picking);
   const [selected, setSelected] = useState<StopRef>();
@@ -21,28 +37,25 @@ export function useItineraryMap({
   const stops = useMemo(() => {
     if (!enabled) return [];
     const places = new Map(payload?.places.map((place) => [place.key, place]));
-    return (itineraryDays ?? []).flatMap(({ day_no: dayNo, place_keys }) => {
-      if (day && day !== dayNo) return [];
-      return place_keys.map((key, index) => {
-        const place = places.get(key);
-        return {
-          dayNo, key, number: index + 1, name: place?.name ?? key,
-          located: Number.isFinite(place?.lat) && Number.isFinite(place?.lng),
-        };
-      });
+    return itineraryStops(itineraryDays).filter(stop => !day || day === stop.dayNo).map(stop => {
+      const place = places.get(stop.key);
+      return {
+        ...stop, name: place?.name ?? stop.key,
+        located: Number.isFinite(place?.lat) && Number.isFinite(place?.lng),
+      };
     });
   }, [enabled, itineraryDays, day, payload]);
   const pin = locatedStop ?? directory?.selected ?? selected;
-  const pinned = stops.find((stop) => stop.key === spotKey && stop.dayNo === pin?.dayNo && pin.key === spotKey)
+  const pinned = stops.find((stop) => stop.key === spotKey && matchesStop(stop, pin))
     ?? stops.find((stop) => stop.key === spotKey);
   const hovered = directory?.preview ?? preview;
-  const current = stops.find((stop) => stop.key === hovered?.key && stop.dayNo === hovered.dayNo) ?? pinned;
+  const current = stops.find((stop) => matchesStop(stop, hovered)) ?? pinned;
   const adjacent = useMemo(() => current ? payload?.segments.filter((segment) =>
     segment.day_no === current.dayNo && (segment.from_key === current.key || segment.to_key === current.key),
   ).map((segment) => segment.id) : undefined, [current, payload]);
   useEffect(() => {
     rail.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [pinned?.dayNo, pinned?.key, directory?.expanded]);
+  }, [pinned?.dayNo, pinned?.key, pinned?.nodeKey, directory?.expanded]);
   useEffect(() => { setPreview(undefined); }, [day, enabled]);
 
   const previewKey = (key: string): void => setPreview(stops.find((stop) => stop.key === key));
@@ -52,7 +65,7 @@ export function useItineraryMap({
         <div className="ta-route-stops__rail" ref={rail}>
           {stops.map((stop) => (
             <button
-              key={`${stop.dayNo}:${stop.key}`}
+              key={`${stop.dayNo}:${stop.nodeKey ?? stop.key}`}
               type="button"
               aria-pressed={pinned === stop}
               aria-label={`第${stop.dayNo}天 第${stop.number}站 ${stop.name}${stop.located ? '' : ' 暂无坐标'}`}
@@ -60,7 +73,7 @@ export function useItineraryMap({
               onFocus={() => setPreview(stop)} onBlur={() => setPreview(undefined)}
               onClick={() => {
                 (directory?.select ?? setSelected)(stop);
-                onSelectPlace?.(stop.key);
+                onSelectPlace?.(stop.key, stop.dayNo, stop.nodeKey);
               }}
             >
               <b>{day ? '' : `D${stop.dayNo} · `}{stop.number}</b>
@@ -84,9 +97,12 @@ export function useItineraryMap({
           if (spotKey) onClearSpot?.();
           setReset((value) => value + 1);
         }}>看全程</button>
+        {pinned?.located && onEditStopCoords && (
+          <button type="button" onClick={() => onEditStopCoords(pinned.key)}>修改坐标</button>
+        )}
         {onReturnToTrip && <button type="button" onClick={onReturnToTrip}>{directory ? '返回原位' : '返回原阅读位置'}</button>}
         {pinned && onViewStop && <button type="button" className="ta-route-stops__view"
-          onClick={() => onViewStop(pinned.dayNo, pinned.key)}>跳到 D{pinned.dayNo} · 第 {pinned.number} 站</button>}
+          onClick={() => pinned.nodeKey ? onViewStop(pinned.dayNo, pinned.key, pinned.nodeKey) : onViewStop(pinned.dayNo, pinned.key)}>跳到 D{pinned.dayNo} · 第 {pinned.number} 站</button>}
       </div>
     </section>
   ) : null;

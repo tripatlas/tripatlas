@@ -164,6 +164,8 @@ describe('编辑权限（itinerary:write）', () => {
     expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull();
     const locateButtons = () => screen.getAllByRole('button', { name: '在地图上查看听松客栈' });
     const locate = locateButtons()[0]!;
+    const row = locate.closest('.nodebody')!;
+    expect(row.querySelector('[data-coord-overlay]')).toBeNull();
     fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
     expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull();
     // 无改动时「取消」直接退出编辑态；渲染器重建 DOM 后叠加层异步补回坐标入口。
@@ -172,5 +174,8 @@ describe('编辑权限（itinerary:write）', () => {
     expect(locateButtons()[0]).toBe(locate);
     fireEvent.click(locate);
     expect(screen.getByLabelText('行程站点').textContent).toContain('听松客栈');
+    expect(row.querySelector('[data-coord-overlay]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '修改坐标' }));
+    await waitFor(() => expect(screen.getByText(/修改坐标.*听松客栈/)).toBeTruthy());
   });
 });

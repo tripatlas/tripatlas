@@ -242,6 +242,13 @@ function tripStructureKey(data: TripData): string {
   });
 }
 
+/** 同一天重复到访同一地点时，按时间轴节点精确定位原卡片。 */
+function findStopElement(host: HTMLElement | null, { dayNo, key, nodeKey }: StopRef) {
+  const spots = host?.querySelectorAll<HTMLElement>(`.daycard[data-d="${dayNo}"] .spot[data-key]`);
+  return Array.from(spots ?? []).find(spot => spot.dataset.key === key &&
+    (!nodeKey || spot.closest<HTMLElement>('[data-live-node]')?.dataset.liveNode === nodeKey));
+}
+
 /** 同源渲染宿主。 */
 export function TripSurface({
   data,
@@ -327,7 +334,7 @@ export function TripSurface({
   const openingMapDay = useRef<number | null>(null);
   const [locatedStop, setLocatedStop] = useState<StopRef>();
   const [tripTabActive, setTripTabActive] = useState(true);
-  const pendingStop = useRef<{ dayNo: number; key: string } | null>(null);
+  const pendingStop = useRef<StopRef | null>(null);
 
   /** 坐标编辑会话：桌面内联地图与手机地图抽屉共用同一套状态与确认逻辑。 */
   const coordPick = useCoordinatePick({
@@ -678,16 +685,18 @@ export function TripSurface({
     setTripRuntimeActuals(host, actuals ?? null);
   }, [actuals, targetRef, mountKey]);
 
-  const locatePlace = useCallback((stop: StopRef) => {
-    targetRef.current?.dispatchEvent(new CustomEvent('trip:locate-place', { detail: { place_key: stop.key } }));
+  const locatePlace = useCallback((stop: StopRef, origin: HTMLElement) => {
+    targetRef.current?.dispatchEvent(new CustomEvent('trip:locate-place', {
+      detail: { place_key: stop.key, origin, day_no: stop.dayNo },
+    }));
     setLocatedStop(stop);
   }, [targetRef]);
 
   const openPlaceMap = (stop: StopRef, button: HTMLButtonElement): void => {
     // 同一地点可出现多次。记录实际入口，并让浮层按此还焦。
     readingSpot.current = button;
-    button.focus({ preventScroll: true });
-    locatePlace(stop);
+    if (narrow) button.focus({ preventScroll: true });
+    locatePlace(stop, button);
     if (narrow) {
       openingMapDay.current = stop.dayNo;
       onMapOpen?.();
@@ -825,32 +834,46 @@ export function TripSurface({
     };
   }, [payload, targetRef, renderStateScope, userId]);
 
+  const syncMapSelection = useCallback((place_key: string, segment_id = '', day_no?: number) => {
+    targetRef.current?.dispatchEvent(new CustomEvent('trip:map-selection', {
+      detail: { place_key, segment_id, day_no },
+    }));
+  }, [targetRef]);
+
   /** 点浮层跳转目录的景点条目：单点聚焦并清掉路段选中。 */
-  const handleSelectPlace = useCallback((key: string): void => {
+  const handleSelectPlace = useCallback((key: string, dayNo?: number, nodeKey?: string): void => {
+    if (dayNo && nodeKey) {
+      const origin = findStopElement(targetRef.current, { dayNo, key, nodeKey });
+      if (origin) {
+        locatePlace({ dayNo, key, nodeKey }, origin);
+        return;
+      }
+    }
+    syncMapSelection(key, '', dayNo);
     setActiveSegmentId('');
     setSpotKey(key);
-    setLocatedStop(undefined);
-  }, []);
+    setLocatedStop(dayNo ? { dayNo, key, nodeKey } : undefined);
+  }, [syncMapSelection, targetRef, locatePlace]);
   /** 点交通段（目录 / 地图 / 列表面板）：按段 id 选中；再点同一段或传空串取消。 */
   const handleSelectSegment = useCallback((segmentId: string): void => {
     setSpotKey('');
     setLocatedStop(undefined);
-    if (segmentId === '') {
-      setActiveSegmentId('');
-      return;
-    }
-    setActiveSegmentId((prev) => (prev === segmentId ? '' : segmentId));
-  }, []);
+    const next = activeSegmentId === segmentId ? '' : segmentId;
+    syncMapSelection('', next);
+    setActiveSegmentId(next);
+  }, [activeSegmentId, syncMapSelection]);
   const handleClearSpot = useCallback((): void => {
+    syncMapSelection('');
     setSpotKey('');
     setLocatedStop(undefined);
-  }, []);
+  }, [syncMapSelection]);
 
   // 地图浏览不驱动正文重画。只有「查看这一站」才切换日期、移动阅读位置；
   // 浮层关闭后再定位，避免被对话框还焦覆盖。
-  const viewStop = useCallback((dayNo: number, key: string): void => {
+  const viewStop = useCallback((dayNo: number, key: string, nodeKey?: string): void => {
+    const target = { dayNo, key, nodeKey };
     if (mapOpen) {
-      pendingStop.current = { dayNo, key };
+      pendingStop.current = target;
       return;
     }
     const host = targetRef.current;
@@ -858,18 +881,17 @@ export function TripSurface({
     const tab = host.querySelector<HTMLInputElement>('input[data-tab-key="tab-trip"]');
     if (tab && !tab.checked) tab.click();
     if (stateRef.current.day && stateRef.current.day !== dayNo) applyRendererFilter(host, { day_no: dayNo });
-    const spots = host.querySelectorAll<HTMLElement>(`.daycard[data-d="${dayNo}"] .spot[data-key]`);
-    const spot = Array.from(spots).find(item => item.dataset.key === key);
+    const spot = findStopElement(host, target);
     if (!spot) return;
-    locatePlace({ dayNo, key });
+    locatePlace(target, spot);
     spot.focus({ preventScroll: true });
     spot.scrollIntoView?.({ block: 'center', inline: 'nearest' });
   }, [mapOpen, targetRef, data.days, locatePlace]);
   useEffect(() => {
     if (mapOpen || !pendingStop.current) return;
-    const { dayNo, key } = pendingStop.current;
+    const { dayNo, key, nodeKey } = pendingStop.current;
     pendingStop.current = null;
-    viewStop(dayNo, key);
+    viewStop(dayNo, key, nodeKey);
   }, [mapOpen, viewStop]);
   const navigation = onMapOpen && tripTabActive && !coordPickSession ? {
     itineraryDays: data.days,
@@ -928,6 +950,7 @@ export function TripSurface({
         ? createPortal(
             <MapView
               {...navigation}
+              {...(onSaveCoords && !readOnlyCoords ? { onEditStopCoords: startCoordPick } : {})}
               payload={payload}
               focusKeys={filteredFocusKeys}
               empty={filteredEmpty}

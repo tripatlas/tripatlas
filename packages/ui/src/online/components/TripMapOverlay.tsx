@@ -21,7 +21,7 @@ import {
 import type { PlaceCard } from '@tripatlas/core/renderer';
 import { DAY_SLOT_LABELS } from '@tripatlas/core/constants';
 import type { DaySlotKey, TripData } from '@tripatlas/core/types';
-import type { StopRef } from './ItineraryMap';
+import { itineraryStops, type StopRef } from './ItineraryMap';
 import { MapView, type MapViewProps } from './MapView.js';
 import { getHostPort } from '../host.js';
 import { useCustomModal } from '../hooks/useCustomModal.js';
@@ -55,7 +55,7 @@ export interface TripMapOverlayProps extends Pick<MapViewProps, 'itineraryDays' 
   placeCard?: PlaceCard;
   enableMap: boolean;
   onClose: () => void;
-  onSelectPlace: (key: string) => void;
+  onSelectPlace: (key: string, dayNo?: number, nodeKey?: string) => void;
   onSelectSegment: (segmentId: string) => void;
   onClearSpot: () => void;
   /** 目录条目坐标图标可点击（可编辑时传入）：placeKey 与同一交通段的起终点 key。 */
@@ -163,10 +163,7 @@ export function TripMapOverlay({
     enableDayFilter ? initialDay ?? filter.day_no ?? 0 : 0,
   );
   const itinerary = picking ? undefined : itineraryDays;
-  const pinned = locatedStop ?? selected;
-  const selectedDay = dayFilter || (pinned?.key === spotKey ? pinned.dayNo : itinerary?.find(
-    (day) => day.place_keys.includes(spotKey),
-  )?.day_no);
+  const pinned = itinerary ? locatedStop ?? selected : selected ?? locatedStop;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -215,6 +212,20 @@ export function TripMapOverlay({
 
   /** 列表数据与当前筛选一致，顺序与日卡片一致。 */
   const entries = useMemo(() => mapDirectory(data, effectiveFilter), [data, effectiveFilter]);
+  // 目录按时段分组前，先将同一地点的每次到访对应到独立的时间轴节点。
+  const visits = useMemo(() => {
+    // 坐标拾取目录也需区分重复到访，但不启用行程站序、跳转或未定位站点。
+    const stops = itineraryStops(itinerary ?? data.days);
+    const byEntry = new Map<MapDirectoryEntry, (typeof stops)[number]>();
+    for (const entry of entries) {
+      if (entry.kind !== 'spot') continue;
+      const index = stops.findIndex(stop => stop.dayNo === entry.day_no && stop.key === entry.place_key);
+      if (index >= 0) byEntry.set(entry, stops.splice(index, 1)[0]!);
+    }
+    return byEntry;
+  }, [entries, itinerary, data.days]);
+  const selectedVisit = Array.from(visits.values()).find(stop => stop.key === spotKey &&
+    (pinned?.key !== spotKey || (stop.dayNo === pinned.dayNo && (!pinned.nodeKey || stop.nodeKey === pinned.nodeKey))));
   /** 地点索引：条目坐标图标按地点自身的坐标 / 来源展示。 */
   const placeByKey = useMemo(
     () => new Map(data.places.map((place) => [place.key, place] as const)),
@@ -303,7 +314,7 @@ export function TripMapOverlay({
     if (typeof active.scrollIntoView === 'function') {
       active.scrollIntoView({ block: 'nearest' });
     }
-  }, [effectiveCollapsed, spotKey, activeSegmentId, entries]);
+  }, [effectiveCollapsed, spotKey, activeSegmentId, entries, selectedVisit]);
 
   /** 浮层内切日期：清掉当前选中段与景点，镜头交给新的本地日期范围。 */
   const changeDayFilter = (nextDay: number): void => {
@@ -418,11 +429,9 @@ export function TripMapOverlay({
                 >
                   <div className="ta-map-sheet__slottitle">{slotLabel(slotGroup.slot)}</div>
                   {slotGroup.entries.map((entry) => {
-                const stop = itinerary && entry.kind === 'spot'
-                  ? { key: entry.place_key, dayNo: group.day_no } : undefined;
-                const index = stop ? itinerary?.find((item) => item.day_no === stop.dayNo)?.place_keys.indexOf(stop.key) : undefined;
-                const numbered = index !== undefined && index >= 0;
-                const active = isEntryActive(entry, spotKey, activeSegmentId) && (!stop || selectedDay === stop.dayNo);
+                const stop = visits.get(entry);
+                const numbered = Boolean(itinerary && stop);
+                const active = stop ? stop === selectedVisit : isEntryActive(entry, spotKey, activeSegmentId);
                 const info: CoordinatePickTargetInfo | null =
                   entry.kind === 'spot'
                     ? resolveSpotCoordinateTarget(entry.place_key, placeByKey.get(entry.place_key))
@@ -447,7 +456,8 @@ export function TripMapOverlay({
                         if (!entry.has_coords && !numbered) return;
                         if (entry.kind === 'spot') {
                           setSelected(stop);
-                          onSelectPlace(entry.place_key);
+                          if (itinerary) onSelectPlace(entry.place_key, group.day_no, stop?.nodeKey);
+                          else onSelectPlace(entry.place_key);
                         } else {
                           onSelectSegment(entry.segment_id);
                         }
@@ -456,7 +466,7 @@ export function TripMapOverlay({
                       {entry.kind === 'segment' ? (
                         <span className="ta-map-sheet__tag">{entry.tag}</span>
                       ) : null}
-                      {numbered && <span className="ta-map-sheet__tag">第{index + 1}站</span>}
+                      {numbered && stop && <span className="ta-map-sheet__tag">第{stop.number}站</span>}
                       <span className="ta-map-sheet__label">{entry.label}</span>
                     </button>
                     {info ? (
@@ -489,7 +499,7 @@ export function TripMapOverlay({
                 );
                 return (
                   <div
-                    key={`${group.day_no}:${entry.id}`}
+                    key={`${group.day_no}:${stop?.nodeKey ?? entry.id}`}
                     className={`ta-map-sheet__row${active ? ' is-active' : ''}${extra ? ' has-extra' : ''}`}
                     data-entry-kind={entry.kind}
                     data-entry-id={entry.id}
@@ -538,7 +548,7 @@ export function TripMapOverlay({
           itineraryDays={itinerary}
           {...(locatedStop ? { locatedStop } : {})}
           directory={{ expanded: !effectiveCollapsed, selected, preview, select: setSelected }}
-          onViewStop={onViewStop ? (dayNo, key) => { onViewStop(dayNo, key); requestClose(); } : undefined}
+          onViewStop={onViewStop ? (dayNo, key, nodeKey) => { onViewStop(dayNo, key, nodeKey); requestClose(); } : undefined}
           onReturnToTrip={onReturnToTrip ? () => { onReturnToTrip(); requestClose(); } : undefined}
           payload={payload}
           focusKeys={localView.focusKeys}

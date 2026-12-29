@@ -36,4 +36,4 @@
 .ta-review__item { background: var(--soft); padding: 10px 12px; margin-bottom: 8px; border-radius: 10px; }
 .ta-review__item .ta-review__amounts { margin-bottom: 6px; }
 .ta-review :is(button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ta-review :is(button, summary):hover { color: var(--accent); text-decoration: underline; }
+.ta-review :is(button, summary):hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }

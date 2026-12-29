@@ -890,6 +890,17 @@ export function PlanProfilePage({
   }
 
   const normalizedView = normalizeForm(form);
+  // 旧计划和导入资料可能使用其它选项。保留原值，取消后也能重新选回。
+  const preferences = [...(plan.preferences ?? []), ...form.preferences];
+  const accommodation = [plan.accommodation_standard ?? '', form.accommodation_standard].filter(Boolean);
+  const preferenceOptions = new Set([
+    ...PREFERENCE_TAGS.map(tag => tag === '自然' && preferences.includes('自然风光') ? '自然风光' : tag),
+    ...preferences,
+  ]);
+  const accommodationOptions = new Set([
+    ...ACCOMMODATION_STANDARDS.map(item => accommodation.includes(`${item}型`) ? `${item}型` : item),
+    ...accommodation,
+  ]);
 
   return (
     <>
@@ -1075,7 +1086,7 @@ export function PlanProfilePage({
                 出行偏好
               </div>
               <div className="ta-profile-preferences">
-                {PREFERENCE_TAGS.map((tag) => (
+                {[...preferenceOptions].map((tag) => (
                   <Chip
                     key={tag}
                     label={tag}
@@ -1097,7 +1108,7 @@ export function PlanProfilePage({
               sx={{ maxWidth: 220 }}
             >
               <MenuItem value="">未指定</MenuItem>
-              {ACCOMMODATION_STANDARDS.map((item) => (
+              {[...accommodationOptions].map((item) => (
                 <MenuItem key={item} value={item}>
                   {item}
                 </MenuItem>

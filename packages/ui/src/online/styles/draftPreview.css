@@ -426,7 +426,7 @@
   padding-bottom: 108px !important;
 }
 
-/* 悬浮决策胶囊：只保留打回 / 采纳两个动作，浮在内容之上。 */
+/* 决策栏相对整个工作台居中，不参与两列的高度分配。 */
 .ta-workspace__dock{
   position: absolute;
   left: 50%;
@@ -437,16 +437,10 @@
 }
 
 @media (min-width: 769px){
-  /* 让决策栏在左列拥有自己的空间，不盖住右侧地图站序或正文里的操作。 */
-  .ta-workspace[data-mode="itinerary"]:has(.ta-route-stops) .ta-workspace__dock{
-    position: static;
-    width: min(520px, 52%);
-    min-height: 72px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transform: none;
+  /* 仅在站点滚动区末端避让浮层，左侧正文仍可滚到视口底部。 */
+  .ta-workspace:has(.ta-workspace__dock) .ta-workspace__preview .ta-route-stops{
+    padding-bottom: 72px;
+    scroll-padding-bottom: 72px;
   }
 }
 

@@ -341,12 +341,22 @@ function startInstance(root, options) {
     }
   }
 
-  function markSpot(key) {
+  // 选中行属于当前实例；.on 只是展示结果，不能作为点击切换的状态源。
+  var selectedSpot = null;
+  function markSpot(key, origin, dayNo) {
     if (root === document || typeof root.querySelectorAll !== 'function') return;
     var spots = root.querySelectorAll('#daylist .spot[data-key]');
+    // 同一地点可能跨天或当天重复出现。卡片操作优先选中原行，地图操作按天取首站。
+    selectedSpot = null;
+    var row = origin && origin.closest && origin.closest('.nodebody');
     for (var i = 0; i < spots.length; i += 1) {
-      spots[i].classList.toggle('on', String(spots[i].getAttribute('data-key')) === String(key));
+      var spot = spots[i];
+      spot.classList.remove('on');
+      if (!key || spot.getAttribute('data-key') !== key) continue;
+      if (dayNo && spot.closest('.daycard')?.getAttribute('data-d') !== String(dayNo)) continue;
+      if (!selectedSpot || (row && row.contains(spot))) selectedSpot = spot;
     }
+    if (selectedSpot) selectedSpot.classList.add('on');
   }
 
   function costFilter() {
@@ -522,10 +532,10 @@ function startInstance(root, options) {
   function hostPlaceActions() {
     return typeof root.getAttribute === 'function' && root.getAttribute('data-trip-place-actions') === '1';
   }
-  function focusPlace(key) {
+  function focusPlace(key, origin, dayNo) {
     state.spot = key;
     markSegment('');
-    markSpot(key);
+    markSpot(key, origin, dayNo);
     emit(root, 'trip:focus', { place_key: key });
     notifyHost();
   }
@@ -533,7 +543,15 @@ function startInstance(root, options) {
   listen(root, 'trip:locate-place', function (ev) {
     if (!hostPlaceActions() || ev.target !== root) return;
     var key = ev.detail && ev.detail.place_key;
-    if (typeof key === 'string' && key) focusPlace(key);
+    if (typeof key === 'string' && key) focusPlace(key, ev.detail.origin, ev.detail.day_no);
+  });
+  // 地图已完成选择，只同步正文，不向地图回发聚焦事件或重绘列表。
+  listen(root, 'trip:map-selection', function (ev) {
+    if (!hostPlaceActions() || ev.target !== root || !ev.detail) return;
+    state.spot = ev.detail.place_key || '';
+    markSpot(state.spot, null, ev.detail.day_no);
+    markSegment(ev.detail.segment_id || '');
+    notifyHost();
   });
   function reservedInteraction(el) {
     if (!el.closest) return false;
@@ -563,7 +581,8 @@ function startInstance(root, options) {
     if (spotEl) {
       if (!hostPlaceActions()) {
         var spotKey = spotEl.getAttribute('data-key');
-        focusPlace(state.spot === spotKey ? '' : spotKey);
+        var sameSpot = state.spot === spotKey && (!selectedSpot || selectedSpot === spotEl);
+        focusPlace(sameSpot ? '' : spotKey, spotEl);
       }
       return;
     }

@@ -9,25 +9,31 @@
   flex: none;
   align-self: center;
   width: 100%;
-  height: 32px;
+  height: 44px;
   position: relative;
   padding: 0;
   border: 0;
   border-radius: var(--radius-xl);
   background: transparent;
-  color: var(--line-strong);
+  color: var(--ink);
   cursor: grab;
   touch-action: none;
 }
 
-.ta-expense-sheet__handle::after {
-  content: '';
+.ta-expense-sheet__handle .ta-icon {
   position: absolute;
-  inset: 0 0 -12px;
+  inset-inline-start: 16px;
+  pointer-events: none;
+}
+
+.ta-expense-sheet__handle:disabled {
+  color: var(--muted);
+  cursor: default;
 }
 
 .ta-expense-drawer .ta-bill-detail__body {
   min-height: 0;
+  padding-top: 0;
   overscroll-behavior: contain;
 }
 
@@ -35,7 +41,7 @@
   content: '';
   width: 36px;
   height: 5px;
-  background: currentColor;
+  background: var(--line-strong);
   border-radius: 99px;
 }
 
@@ -44,16 +50,22 @@
   outline-offset: -4px;
 }
 
-.ta-expense-sheet__handle:active {
+.ta-expense-sheet__handle:enabled:active {
   color: var(--accent);
   cursor: grabbing;
+}
+
+.ta-expense-sheet__handle:enabled:active::before {
+  background: currentColor;
 }
 
 .ta-expense-drawer .ta-rec__field .ta-rec__input {
   font-variant-numeric: tabular-nums;
 }
 
-.ta-expense-drawer .ta-expense-form__body {
+.ta-expense-drawer .ta-expense-form .ta-expense-form__body {
+  /* 让原先外扩的 12px 热区留在按钮内，不覆盖滚动后的表单。 */
+  padding-top: 2px;
   align-content: start;
   grid-template-columns: minmax(0, 1fr);
   scroll-padding-block: 16px;

@@ -729,8 +729,9 @@ describe('草稿工作台 · 地图', () => {
     editSlot(await waitEditable(container), '草稿未保存的游览安排');
     const locate = await screen.findByRole('button', { name: '在地图上查看草稿专属古城' });
     const row = locate.closest<HTMLElement>('.nodebody')!;
-    expect(row.querySelector('[data-place-type]')?.nextElementSibling).toBe(locate);
-    expect(within(row).getByRole('button', { name: '编辑地点' })).toBeTruthy();
+    expect(row.querySelector('[data-place-type]')).toBeTruthy();
+    const edit = within(row).getByRole('button', { name: '编辑地点' });
+    expect(locate.parentElement).toBe(edit.closest('.ta-row-actions'));
     fireEvent.click(row.querySelector('.spot')!);
     expect(screen.queryByTestId('trip-map-overlay')).toBeNull();
     fireEvent.click(locate);
