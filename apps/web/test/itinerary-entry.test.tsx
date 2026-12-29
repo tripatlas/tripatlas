@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ItineraryTab } from '@tripatlas/ui/online';
 import { getPlanUiState, patchPlanUiState } from '../../../packages/ui/src/online/lib/planUiStore';
-import { makePermissions, makePlan, makeShell, makeVersion } from './support/editHarness';
+import { buildEditTripV1, makePermissions, makePlan, makeShell, makeVersion } from './support/editHarness';
 import { TestServices } from './support/webHarness';
 
 vi.mock('../src/services/http/onlineApi', () => ({
@@ -23,8 +23,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function open(id: string, search = '', to = '2031-05-02') {
-  const shell = makeShell(makeVersion());
+function mapTrip() {
+  const trip = buildEditTripV1();
+  trip.places.p2!.coords = { lat: 25.69, lng: 100.16, crs: 'gcj02' };
+  trip.places.p3!.coords = { lat: 25.72, lng: 100.18, crs: 'gcj02' };
+  return trip;
+}
+
+function open(id: string, search = '', to = '2031-05-02', trip = mapTrip()) {
+  const shell = makeShell(makeVersion(trip));
   const plan = { ...makePlan(), id, date_to: to };
   const permissions = makePermissions(false, 'participant');
   const page = (active: boolean) => (
@@ -52,7 +59,7 @@ describe('主行程打开意图', () => {
     expect(state()?.day).toBe(1);
   });
 
-  it('窄屏从重复地点打开地图，返回原行并保留交通展开和阅读位置，可再次用键盘打开', async () => {
+  it('窄屏仅用独立按钮打开地图，返回重复地点的原入口并保留展开与阅读位置', async () => {
     vi.stubGlobal('matchMedia', (media: string) => ({
       media, matches: media.includes('max-width'), addEventListener() {}, removeEventListener() {},
       addListener() {}, removeListener() {},
@@ -66,15 +73,21 @@ describe('主行程打开意图', () => {
     expect(screen.queryByTestId('trip-map-overlay')).toBeNull();
     side.scrollTop = 230;
     fireEvent.click(stop);
+    expect(screen.queryByTestId('trip-map-overlay')).toBeNull();
+    expect(state()?.spot).toBe('');
+    const arrow = await within(stop.closest<HTMLElement>('.nodebody')!).findByRole('button', { name: '在地图上查看听松客栈' });
+    expect(stop.getAttribute('role')).toBeNull();
+    expect(stop.tabIndex).toBe(-1);
+    fireEvent.click(arrow);
     expect(await screen.findByTestId('trip-map-overlay')).toBeTruthy();
     expect(state()?.spot).toBe('p2');
     fireEvent.click(screen.getByText('回到行程'));
     await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
     expect(stop.isConnected).toBe(true);
-    expect(document.activeElement).toBe(stop);
+    expect(document.activeElement).toBe(arrow);
     expect(side.scrollTop).toBe(230);
     expect(details.open).toBe(true);
-    fireEvent.keyDown(stop, { key: 'Enter' });
+    fireEvent.click(arrow);
     expect(await screen.findByTestId('trip-map-overlay')).toBeTruthy();
     fireEvent.click(screen.getByTestId('trip-map-days').querySelector('[data-day-no="2"]')!);
     const next = screen.getAllByTestId('map-directory-item').find(item => item.dataset.entryKind === 'spot')!;
@@ -85,6 +98,37 @@ describe('主行程打开意图', () => {
     await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
     expect(state()).toMatchObject({ day: 2, spot: 'p3' });
     expect(document.activeElement).toBe(host.querySelector('#daylist .spot[data-key="p3"]'));
+  });
+
+  it('桌面无坐标的地点无地图按钮，已有坐标的地点只聚焦并排地图', async () => {
+    const { host, state } = open('map-inline');
+    const unlocated = host.querySelector<HTMLElement>('[data-place-key="p1"]')!;
+    const located = host.querySelector<HTMLElement>('[data-place-key="p2"]')!;
+    const arrow = await within(located).findByRole('button', { name: '在地图上查看听松客栈' });
+    expect(within(unlocated).queryByRole('button', { name: /在地图上查看/ })).toBeNull();
+    fireEvent.click(located.querySelector('.spot')!);
+    expect(state()?.spot).toBe('');
+    fireEvent.click(arrow);
+    expect(state()?.spot).toBe('p2');
+    expect(screen.queryByTestId('trip-map-overlay')).toBeNull();
+    expect(within(screen.getByLabelText('行程站点')).getByText('查看这一站')).toBeTruthy();
+  });
+
+  it('从全部日期打开重复站点时，浮层默认显示箭头所在的那天', async () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      media, matches: media.includes('max-width'), addEventListener() {}, removeEventListener() {},
+      addListener() {}, removeListener() {},
+    }));
+    const trip = mapTrip();
+    trip.days[1]!.steps.unshift({ id: 'd2-p2', place: 'p2', slot: 'morning', do: '回客栈取行李' });
+    const { host, chip, state } = open('map-repeated-across-days', '', '2031-05-02', trip);
+    fireEvent.click(chip(0));
+    const day2 = host.querySelector<HTMLElement>('.daycard[data-d="2"]')!;
+    fireEvent.click(await within(day2).findByRole('button', { name: '在地图上查看听松客栈' }));
+    const map = await screen.findByTestId('trip-map-overlay');
+    expect(within(map).getByRole('button', { name: 'D2' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(map).getByLabelText('行程站点').textContent).toContain('第2天');
+    expect(state()?.day).toBe(0);
   });
 
   it('首次打开今天，跨午夜只更新日期栏，点原按钮即可切到新的一天', () => {

@@ -184,7 +184,7 @@ describe('生产构建（压缩）后的运行时脚本', () => {
     page.window.close();
   });
 
-  it('编辑态仅在宿主允许时通过地点名重复定位，非编辑默认仍可取消选中', () => {
+  it('独立 HTML 地点名可选中/取消，宿主独立入口可在编辑态定位却不重画正文', () => {
     const page = boot(mod.renderTripHtml(trip, { layout: 'embedded' }));
     const doc = page.window.document;
     const host = doc.getElementById('app')!.parentElement!;
@@ -196,15 +196,19 @@ describe('生产构建（压缩）后的运行时脚本', () => {
     place.click();
     place.click();
     expect(events).toEqual([key, '']);
+    host.setAttribute('data-trip-place-actions', '1');
+    place.click();
+    place.closest<HTMLElement>('.nodebody')!.click();
     host.setAttribute('data-ta-editing', '1');
     place.click();
-    host.setAttribute('data-trip-map-links', '1');
-    place.closest<HTMLElement>('.nodebody')!.click();
     host.querySelector<HTMLElement>('.mini')!.click();
     expect(events).toEqual([key, '']);
-    place.click();
-    place.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const locate = () => host.dispatchEvent(new page.window.CustomEvent('trip:locate-place', { detail: { place_key: key } }));
+    locate();
+    locate();
     expect(events).toEqual([key, '', key, key]);
+    expect(place.isConnected).toBe(true);
+    expect(place.classList.contains('on')).toBe(true);
     page.window.close();
   });
 

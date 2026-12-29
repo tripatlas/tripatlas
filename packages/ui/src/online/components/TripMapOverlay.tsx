@@ -42,7 +42,7 @@ export interface TripMapOverlayFilter {
 }
 
 /** 全屏地图浮层属性。 */
-export interface TripMapOverlayProps extends Pick<MapViewProps, 'itineraryDays' | 'onViewStop' | 'onReturnToTrip'> {
+export interface TripMapOverlayProps extends Pick<MapViewProps, 'itineraryDays' | 'locatedStop' | 'onViewStop' | 'onReturnToTrip'> {
   data: TripData;
   payload: MapPayload;
   filter: TripMapOverlayFilter;
@@ -85,6 +85,8 @@ export interface TripMapOverlayProps extends Pick<MapViewProps, 'itineraryDays' 
   collapsible?: boolean;
   /** 在浮层内提供「全部 + 各天」日期筛选（仅行程跳转启用；只影响浮层视图）。 */
   enableDayFilter?: boolean;
+  /** 由某一天的地点按钮打开时，优先从来源日期进入浮层。 */
+  initialDay?: number | null;
 }
 
 interface DirectorySlotGroup {
@@ -121,7 +123,7 @@ function isEntryActive(
 
 /** 全屏地图浮层。 */
 export function TripMapOverlay({
-  itineraryDays, onViewStop, onReturnToTrip,
+  itineraryDays, locatedStop, onViewStop, onReturnToTrip,
   data,
   payload,
   filter,
@@ -149,6 +151,7 @@ export function TripMapOverlay({
   desktopSide = false,
   collapsible = true,
   enableDayFilter = false,
+  initialDay,
 }: TripMapOverlayProps): JSX.Element | null {
   const [selected, setSelected] = useState<StopRef>();
   const [preview, setPreview] = useState<StopRef>();
@@ -156,12 +159,11 @@ export function TripMapOverlay({
   const effectiveCollapsed = collapsible && collapsed;
   /** 浮层自己的日期视图：初始继承外层当前日期，切换只影响浮层，不回写外层。 */
   const [dayFilter, setDayFilter] = useState<number>(() =>
-    enableDayFilter && typeof filter.day_no === 'number' && filter.day_no > 0
-      ? filter.day_no
-      : 0,
+    enableDayFilter ? initialDay ?? filter.day_no ?? 0 : 0,
   );
   const itinerary = picking ? undefined : itineraryDays;
-  const selectedDay = dayFilter || (selected?.key === spotKey ? selected.dayNo : itinerary?.find(
+  const pinned = locatedStop ?? selected;
+  const selectedDay = dayFilter || (pinned?.key === spotKey ? pinned.dayNo : itinerary?.find(
     (day) => day.place_keys.includes(spotKey),
   )?.day_no);
   const onCloseRef = useRef(onClose);
@@ -533,6 +535,7 @@ export function TripMapOverlay({
       <div className="ta-map-overlay__stage">
         <MapView
           itineraryDays={itinerary}
+          {...(locatedStop ? { locatedStop } : {})}
           directory={{ expanded: !effectiveCollapsed, selected, preview, select: setSelected }}
           onViewStop={onViewStop ? (dayNo, key) => { onViewStop(dayNo, key); requestClose(); } : undefined}
           onReturnToTrip={onReturnToTrip ? () => { onReturnToTrip(); requestClose(); } : undefined}

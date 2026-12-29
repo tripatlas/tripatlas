@@ -519,14 +519,27 @@ function startInstance(root, options) {
 
   var appEl = nodeOf(root, 'app');
   var clickTarget = (appEl && typeof appEl.addEventListener === 'function') ? appEl : (typeof root.addEventListener === 'function' ? root : null);
-  function mapLinksEnabled() {
-    return typeof root.getAttribute === 'function' && root.getAttribute('data-trip-map-links') === '1';
+  function hostPlaceActions() {
+    return typeof root.getAttribute === 'function' && root.getAttribute('data-trip-place-actions') === '1';
   }
+  function focusPlace(key) {
+    state.spot = key;
+    markSegment('');
+    markSpot(key);
+    emit(root, 'trip:focus', { place_key: key });
+    notifyHost();
+  }
+  // 宿主的独立地图按钮与「查看这一站」可选中地点而不重画正文。
+  listen(root, 'trip:locate-place', function (ev) {
+    if (!hostPlaceActions() || ev.target !== root) return;
+    var key = ev.detail && ev.detail.place_key;
+    if (typeof key === 'string' && key) focusPlace(key);
+  });
   function reservedInteraction(el) {
     if (!el.closest) return false;
     if (el.closest('[data-ti-edit], [data-ta-overlay], summary, a, details')) return true;
     var editing = typeof root.getAttribute === 'function' && root.getAttribute('data-ta-editing') === '1';
-    return editing && el.closest('#daylist') && !(mapLinksEnabled() && el.closest('.spot[data-key]'));
+    return editing && el.closest('#daylist');
   }
   listen(clickTarget, 'click', function (ev) {
     var el = ev.target;
@@ -542,18 +555,16 @@ function startInstance(root, options) {
       notifyHost();
       return;
     }
-    /* 景点整张卡片都是地图入口（点标题 / 空白 / 正文效果一致）。 */
+    /* 独立 HTML 保留卡片与内置地图联动；宿主的地点操作由专用按钮处理。 */
     var spotCard = el.closest ? el.closest('.livenode[data-kind="spot"]') : null;
     var spotEl = spotCard && spotCard.querySelector
       ? spotCard.querySelector('.spot[data-key]')
       : (el.closest ? el.closest('.spot[data-key]') : null);
     if (spotEl) {
-      var spotKey = spotEl.getAttribute('data-key');
-      state.spot = !mapLinksEnabled() && state.spot === spotKey ? '' : spotKey;
-      markSegment('');
-      markSpot(state.spot);
-      emit(root, 'trip:focus', { place_key: state.spot });
-      notifyHost();
+      if (!hostPlaceActions()) {
+        var spotKey = spotEl.getAttribute('data-key');
+        focusPlace(state.spot === spotKey ? '' : spotKey);
+      }
       return;
     }
     /* 当日交通段整张卡片都是地图入口：按段 id 选中/取消并聚焦两端。 */
@@ -626,7 +637,7 @@ function startInstance(root, options) {
         return;
       }
       if (ev.key !== 'Enter' && ev.key !== ' ') return;
-      var hit = target.closest('.spot[data-key]') || target.closest('.mini[data-from][data-to]');
+      var hit = (!hostPlaceActions() && target.closest('.spot[data-key]')) || target.closest('.mini[data-from][data-to]');
       if (!hit) return;
       ev.preventDefault();
       if (typeof hit.click === 'function') hit.click();

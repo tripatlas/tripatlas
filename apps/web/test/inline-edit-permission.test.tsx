@@ -162,10 +162,15 @@ describe('编辑权限（itinerary:write）', () => {
 
     // 仅查看态也显示坐标入口：手机上地图目录是唯一入口，不能因未进编辑态而整行失效。
     expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull();
+    const arrows = () => screen.getAllByRole('button', { name: '在地图上查看听松客栈' });
+    const mapArrow = arrows()[0]!;
     fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
     expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull();
     // 无改动时「取消」直接退出编辑态；渲染器重建 DOM 后叠加层异步补回坐标入口。
     fireEvent.click(screen.getByTestId('itinerary-edit-cancel'));
     await waitFor(() => expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull());
+    expect(arrows()[0]).toBe(mapArrow);
+    fireEvent.click(mapArrow);
+    expect(screen.getByLabelText('行程站点').textContent).toContain('听松客栈');
   });
 });

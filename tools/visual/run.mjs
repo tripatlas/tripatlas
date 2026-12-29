@@ -45,6 +45,12 @@ const MOBILE_TARGETS = ['mobile', 'mobile-360'];
 const KEY_TARGETS = ['desktop', 'mobile', 'mobile-360'];
 
 const DEFAULT_CHECKS = [{ type: 'no-horizontal-overflow' }];
+const PLACE_MAP_ACTION = '#daylist .ta-place-map-action';
+const LOCATED_MAP = {
+  desktop: '.ta-route-stops__view',
+  mobile: '[data-testid="trip-map-days"] [data-day-no="1"][aria-pressed="true"]',
+  'mobile-360': '[data-testid="trip-map-days"] [data-day-no="1"][aria-pressed="true"]',
+};
 
 const workspaceChromeCheck = ({ requireBackdrop = false } = {}) => ({
   type: 'chrome-geometry',
@@ -97,6 +103,17 @@ const PAGES = [
         back: '.ta-plan-back--mobile',
         title: '.ta-plan-topbar__title',
       }),
+    ],
+  },
+  {
+    name: 'itinerary-place-map',
+    path: '/plans/p1/itinerary',
+    ready: PLACE_MAP_ACTION,
+    steps: [{ press: { selector: PLACE_MAP_ACTION, key: 'Enter' } }],
+    readyAfterByTarget: LOCATED_MAP,
+    targets: KEY_TARGETS,
+    checks: [
+      { type: 'visible-within-viewport', selector: '[data-testid="trip-map-overlay"]', targets: MOBILE_TARGETS },
     ],
   },
   {
@@ -219,6 +236,26 @@ const PAGES = [
         title: '.ta-workspace__trip-title',
       }),
     ],
+  },
+  {
+    name: 'draft-place-map',
+    path: '/plans/p1/drafts/draft-visual-1',
+    ready: PLACE_MAP_ACTION,
+    steps: [{ press: { selector: PLACE_MAP_ACTION, key: 'Space' } }],
+    readyAfterByTarget: LOCATED_MAP,
+    targets: KEY_TARGETS,
+    checks: [
+      { type: 'visible-within-viewport', selector: '[data-testid="trip-map-overlay"]', targets: MOBILE_TARGETS },
+    ],
+  },
+  {
+    name: 'draft-place-map-editing',
+    path: '/plans/p1/drafts/draft-visual-1',
+    ready: '[data-testid="draft-edit-toggle"]',
+    steps: [{ click: '[data-testid="draft-edit-toggle"]' }],
+    readyAfter: '[data-ta-editing="1"] .ta-place-map-action',
+    targets: MOBILE_TARGETS,
+    checks: [{ type: 'place-map-touch-target' }],
   },
   {
     name: 'draft-compare',
@@ -922,6 +959,27 @@ async function runLayoutChecks(page, pageDef, targetName) {
       }
       continue;
     }
+    if (check.type === 'place-map-touch-target') {
+      const metrics = await page.locator(PLACE_MAP_ACTION).first().evaluate((button) => {
+        const edit = button.closest('.nodebody')?.querySelector('[data-ta-row-action="edit"]');
+        const box = button.getBoundingClientRect();
+        const hit = getComputedStyle(button, '::after');
+        const top = box.top + Number.parseFloat(hit.top);
+        const right = box.right - Number.parseFloat(hit.right);
+        const bottom = box.bottom - Number.parseFloat(hit.bottom);
+        const centerX = box.left + box.width / 2;
+        return {
+          width: box.width,
+          height: bottom - top,
+          hit: [top + 2, bottom - 2].every((y) => button.contains(document.elementFromPoint(centerX, y))),
+          editClear: Boolean(edit && right < edit.getBoundingClientRect().left),
+        };
+      });
+      if (metrics.width < 44 || metrics.height < 44 || !metrics.hit || !metrics.editClear) {
+        throw new Error(`地点地图按钮热区不足或遮挡编辑按钮：${JSON.stringify(metrics)}`);
+      }
+      continue;
+    }
     if (check.type === 'visible-within-viewport') {
       const rect = await page.evaluate((selector) => {
         for (const element of document.querySelectorAll(selector)) {
@@ -1334,6 +1392,7 @@ async function run() {
             }
             if (step.fill) await page.fill(step.fill.selector, step.fill.value);
             if (step.click) await page.click(step.click);
+            if (step.press) await page.locator(step.press.selector).first().press(step.press.key);
             if (step.advanceClockMs) await page.clock.runFor(step.advanceClockMs);
           }
           const readyAfter =

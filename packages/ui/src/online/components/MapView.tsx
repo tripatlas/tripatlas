@@ -64,6 +64,8 @@ const PLACE_CARD_GROUPS: ReadonlyArray<{ key: PlaceCard['fields'][number]['group
 /** 地图视图属性。 */
 export interface MapViewProps {
   itineraryDays?: { day_no: number; place_keys: string[] }[];
+  /** 地图由每日卡片打开时，记住对应日期上的这一次到访。 */
+  locatedStop?: StopRef;
   onViewStop?: (dayNo: number, key: string) => void;
   onReturnToTrip?: () => void;
   /** 浮层展开时复用跳转目录，不再并排放第二组站点。 */

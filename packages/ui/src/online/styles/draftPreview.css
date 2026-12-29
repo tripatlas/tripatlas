@@ -501,6 +501,20 @@
   pointer-events: none;
 }
 
+@media (min-width: 769px){
+  /* 让决策栏在左列拥有自己的空间，不盖住右侧地图站序或正文里的操作。 */
+  .ta-workspace[data-mode="itinerary"]:has(.ta-route-stops) .ta-workspace__dock{
+    position: static;
+    width: min(520px, 52%);
+    min-height: 72px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transform: none;
+  }
+}
+
 .ta-decision-bar{
   pointer-events: auto;
   display: flex;

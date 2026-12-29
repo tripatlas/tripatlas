@@ -10,7 +10,7 @@ export interface StopRef {
 /** 日期和地点一起标识一站；同一地点可在多天出现。预览只影响高亮，不改变镜头或返回目标。 */
 export function useItineraryMap({
   payload, itineraryDays, filter, spotKey, picking, onSelectPlace, onViewStop, onReturnToTrip,
-  directory, onClearSpot, onSelectSegment, activeSegmentId,
+  directory, onClearSpot, onSelectSegment, activeSegmentId, locatedStop,
 }: MapViewProps) {
   const enabled = Boolean(itineraryDays && !picking);
   const [selected, setSelected] = useState<StopRef>();
@@ -32,7 +32,7 @@ export function useItineraryMap({
       });
     });
   }, [enabled, itineraryDays, day, payload]);
-  const pin = directory?.selected ?? selected;
+  const pin = locatedStop ?? directory?.selected ?? selected;
   const pinned = stops.find((stop) => stop.key === spotKey && stop.dayNo === pin?.dayNo && pin.key === spotKey)
     ?? stops.find((stop) => stop.key === spotKey);
   const hovered = directory?.preview ?? preview;

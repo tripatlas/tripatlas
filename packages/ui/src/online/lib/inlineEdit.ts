@@ -882,7 +882,7 @@ export function attachInlineEdit(
       return;
     }
     // 自己注入的其它 UI（输入框等）不参与分派；拖拽把手轻点不打开详情。
-    if (target.closest(`[${INJECTED_ATTRIBUTE}]`)) return;
+    if (target.closest(`[${INJECTED_ATTRIBUTE}], [data-ta-overlay="place-map"]`)) return;
     if (target.closest(`[${DRAG_HANDLE_ATTRIBUTE}]`)) return;
 
     // 交通方式标签：点一下循环切换（就地编辑，不用进"详情"）。
@@ -898,7 +898,7 @@ export function attachInlineEdit(
       }
     }
 
-    // 地点 chip：点击只做原生定位/查看，不隐式打开编辑栏；编辑由显式铅笔按钮触发。
+    // 地点标题不隐式打开编辑栏；模板上的地图与编辑操作各有独立入口。
     const spot = resolveSpot(target, options.getData);
     if (spot && spot.index >= 0) {
       if (suppressClick || Date.now() < pointerSuppressClickUntil) {
@@ -1278,7 +1278,7 @@ export function attachInlineEdit(
     if (event.isPrimary === false) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
-    if (target.closest(`[${INJECTED_ATTRIBUTE}]`)) return;
+    if (target.closest(`[${INJECTED_ATTRIBUTE}], [data-ta-overlay="place-map"]`)) return;
 
     const handleEl = target.closest(`[${DRAG_HANDLE_ATTRIBUTE}]`);
     let spot: HTMLElement | null = null;
