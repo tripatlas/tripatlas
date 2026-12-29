@@ -7,6 +7,10 @@ import {
   canViewMemberContact,
   type BuildPublicPlanDTOInput,
 } from '../src/index.js';
+import { segmentHtml } from '../src/renderer/content.js';
+import { buildRenderContext } from '../src/renderer/context.js';
+import { compileTrip, normalizeTrip } from '../src/trip/index.js';
+import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from './fixtures/zhangjiajie.js';
 
 function baseInput(overrides: Partial<BuildPublicPlanDTOInput> = {}): BuildPublicPlanDTOInput {
   return {
@@ -107,6 +111,23 @@ function baseInput(overrides: Partial<BuildPublicPlanDTOInput> = {}): BuildPubli
 const TOP_LEVEL_WHITELIST = ['budget_items', 'itinerary', 'plan_public', 'public_meta'];
 
 describe('共享公开分享 DTO 白名单构造器', () => {
+  it.each([false, true])('公开页与工作区均显示高铁而非公路分类（含预算：%s）', (includeBudget) => {
+    const { view } = compileTrip(normalizeTrip(ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN), ZHANGJIAJIE_PLAN);
+    const input = baseInput({ includeBudget });
+    const { itinerary } = buildPublicPlanDTO({
+      ...input,
+      itinerary: { ...input.itinerary, data: { ...view } },
+    });
+    const ctx = buildRenderContext();
+    const rail = view.segments.find((s) => s.from_key === 'zjj-west' && s.to_key === 'changsha-city');
+    const shared = itinerary.segments.find((s) => s.id === rail?.id);
+    if (!rail || !shared) throw new Error('缺少张家界西至长沙的交通段');
+    expect(shared.mode).toBe('road');
+    const label = '<span class="mini-mode">高铁</span>';
+    expect(segmentHtml(ctx, view, rail)).toContain(label);
+    expect(segmentHtml(ctx, { ...view, ...itinerary }, shared)).toContain(label);
+  });
+
   it('仅输出固定顶层键，展示开关与地图开关透传', () => {
     const withBudget = buildPublicPlanDTO(baseInput());
     expect(Object.keys(withBudget).sort()).toEqual(TOP_LEVEL_WHITELIST);
