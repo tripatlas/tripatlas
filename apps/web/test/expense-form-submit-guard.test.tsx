@@ -185,7 +185,7 @@ function submitButton(): HTMLButtonElement {
 }
 
 describe('账单提交防重入', () => {
-  it('手机抽屉显示拖动条与返回标题，保存中返回和 Esc 都不会丢弃表单', async () => {
+  it('手机抽屉保留拖动条、返回按钮和读屏标题，保存中返回和 Esc 都不会丢弃表单', async () => {
     vi.stubGlobal('matchMedia', (media: string) => ({
       matches: media.includes('max-width'), media,
       addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -201,7 +201,7 @@ describe('账单提交防重入', () => {
     const sheet = await screen.findByRole('dialog', { name: '记一笔' });
     expect(sheet.querySelector('.ta-sheet-handle')).not.toBeNull();
     expect(sheet.querySelector('.MuiDialogTitle-root')).toBeNull();
-    expect(screen.getByRole('heading', { name: '记一笔' }).classList.contains('ta-sr-only')).toBe(false);
+    expect(screen.getByRole('heading', { name: '记一笔' }).classList.contains('ta-sr-only')).toBe(true);
     const back = screen.getByRole('button', { name: '返回' }) as HTMLButtonElement;
     fillAmount();
     fireEvent.click(submitButton());

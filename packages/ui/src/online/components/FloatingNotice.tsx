@@ -36,7 +36,7 @@ const TONE_ICONS: Record<FloatingTone, IconName> = {
 };
 
 /** 取得（或创建）全站唯一的悬浮提示层；非浏览器环境返回 null。 */
-function getFloatingLayer(): HTMLElement | null {
+export function getFloatingLayer(): HTMLElement | null {
   if (typeof document === 'undefined' || !document.body) return null;
   let layer = document.getElementById(LAYER_ID);
   if (!layer) {

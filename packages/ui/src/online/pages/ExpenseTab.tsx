@@ -56,6 +56,8 @@ import type { Permissions } from '../hooks/usePermissions.js';
 import type { Plan } from '../types/domain.js';
 import type { Expense, Member } from '@tripatlas/core/types';
 
+const DELETE_UNDO_MS = 5_000;
+
 /** 记账 Tab 属性。 */
 export interface ExpenseTabProps {
   /** 计划 id。 */
@@ -97,8 +99,18 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     setFormOpen(false);
   };
   const [receiptExpense, setReceiptExpense] = useState<Expense | null>(null);
-  const [deletedIds, setDeletedIds] = useState<string[]>([]);
-  const undoExpenseId = deletedIds.at(-1);
+  const [deletionUndo, setDeletionUndo] = useState<{ ids: string[]; deadline: number } | null>(null);
+  const undoExpenseId = deletionUndo?.ids.at(-1);
+  const deletedCount = deletionUndo?.ids.length ?? 0;
+  const undoDeadline = deletionUndo?.deadline;
+  useEffect(() => {
+    if (undoDeadline === undefined) return;
+    // 撤销窗口按实际时间到期，不随提示的悬停、聚焦或逐笔撤销暂停或重置。
+    const timer = setTimeout(() => {
+      setDeletionUndo((undo) => undo?.deadline === undoDeadline ? null : undo);
+    }, Math.max(0, undoDeadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [undoDeadline]);
   const [changingDeletion, setChangingDeletion] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const isMobile = useMediaQuery('(max-width:768px)');
@@ -335,15 +347,19 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
 
   /** 连续删除只显示一条提示，逐笔撤销最近的删除。 */
   const handleDelete = async (expenseId: string): Promise<void> => {
-    if (changingDeletion) return;
+    if (changingDeletion || expensesLoading) return;
     setChangingDeletion(true);
     setActionError(null);
     try {
       await services.expenses.deleteExpense(planId, expenseId);
       setDetailId(null);
       setSaved(null);
-      setDeletedIds((ids) => [...ids, expenseId]);
-      await refreshExpensesAndConflicts();
+      const now = Date.now();
+      setDeletionUndo((undo) => ({
+        ids: undo && now < undo.deadline ? [...undo.ids, expenseId] : [expenseId],
+        deadline: now + DELETE_UNDO_MS,
+      }));
+      void refreshExpensesAndConflicts();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : '删除账单失败');
     } finally {
@@ -353,13 +369,17 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
 
   /** 撤销删除。 */
   const handleUndoDelete = async (): Promise<void> => {
-    if (!undoExpenseId || changingDeletion) return;
+    if (!deletionUndo || !undoExpenseId || changingDeletion || Date.now() >= deletionUndo.deadline) return;
     setChangingDeletion(true);
     setActionError(null);
     try {
       await services.expenses.restoreExpense(planId, undoExpenseId);
-      setDeletedIds((ids) => ids.filter((id) => id !== undoExpenseId));
-      await refreshExpensesAndConflicts();
+      setDeletionUndo((undo) => {
+        if (!undo) return null;
+        const ids = undo.ids.filter((id) => id !== undoExpenseId);
+        return ids.length > 0 ? { ...undo, ids } : null;
+      });
+      void refreshExpensesAndConflicts();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : '撤销删除失败');
     } finally {
@@ -393,7 +413,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
         <Button
           size="small"
           color="error"
-          disabled={changingDeletion}
+          disabled={changingDeletion || expensesLoading}
           onClick={() => void handleDelete(expense.id)}
           data-testid={`delete-expense-${expense.id}`}
         >
@@ -835,11 +855,11 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
 
       <FloatingNotices>
         <FloatingNotice open={active && !!undoExpenseId} testId="expense-undo" tone="success" autoHideMs={0}
-          closeLabel="关闭撤销提示" onClose={() => setDeletedIds([])}
+          closeLabel="关闭撤销提示" onClose={() => setDeletionUndo(null)}
           action={<Button size="small" disabled={changingDeletion} onClick={() => void handleUndoDelete()}>
-            {deletedIds.length > 1 ? '撤销上一笔' : '撤销'}
+            {deletedCount > 1 ? '撤销上一笔' : '撤销'}
           </Button>}>
-          {deletedIds.length > 1 ? `已删除 ${deletedIds.length} 笔账单` : '账单已删除'}
+          {deletedCount > 1 ? `已删除 ${deletedCount} 笔账单` : '账单已删除'}
         </FloatingNotice>
         <FloatingNotice open={active && actionError !== null} tone="danger" testId="expense-action-error"
           onClose={() => setActionError(null)}>{actionError}</FloatingNotice>

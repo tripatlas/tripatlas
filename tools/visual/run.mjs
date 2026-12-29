@@ -362,6 +362,19 @@ const PAGES = [
     checks: [workspaceChromeCheck(), { type: 'visible-within-viewport', selector: '[data-testid="expense-undo"]' }],
   },
   {
+    name: 'expenses-create-with-undo',
+    path: '/plans/p1/expenses',
+    ready: '[data-testid="plan-workspace-header"]',
+    steps: [
+      { waitFor: '[data-testid="expense-card-e1"]', click: '[data-testid="expense-card-e1"]' },
+      { waitFor: '[data-testid="delete-expense-e1"]', click: '[data-testid="delete-expense-e1"]' },
+      { waitFor: '[data-testid="expense-undo"]', click: '[data-testid="add-expense"]' },
+    ],
+    readyAfter: '.ta-expense-drawer [data-testid="expense-undo"]',
+    targets: MOBILE_TARGETS,
+    checks: [{ type: 'expense-sheet-notice' }],
+  },
+  {
     name: 'expenses-create',
     path: '/plans/p1/expenses',
     ready: '[data-testid="plan-workspace-header"]',
@@ -892,6 +905,20 @@ async function runLayoutChecks(page, pageDef, targetName) {
         throw new Error(
           `布局检查失败：页面横向溢出，内容宽 ${metrics.scrollWidth}px，视口 ${metrics.viewportWidth}px`,
         );
+      }
+      continue;
+    }
+    if (check.type === 'expense-sheet-notice') {
+      const dialog = page.getByRole('dialog', { name: '记一笔' });
+      const undo = dialog.getByRole('button', { name: '撤销', exact: true });
+      const save = dialog.getByTestId('expense-submit');
+      await undo.click({ trial: true });
+      await save.click({ trial: true });
+      const notice = await dialog.getByTestId('expense-undo').boundingBox();
+      const button = await save.boundingBox();
+      if (!notice || !button || notice.y < page.viewportSize().height / 2 ||
+          notice.y + notice.height > button.y) {
+        throw new Error('撤销通知应位于抽屉下半部、保存按钮上方');
       }
       continue;
     }

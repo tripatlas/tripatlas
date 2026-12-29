@@ -778,7 +778,7 @@ export function RecordOverlay({
           />
         </div>
         {narrow ? participants : actions}
-        {!narrow && notice && <FloatingNotices>{notice}</FloatingNotices>}
+        {notice && <FloatingNotices>{notice}</FloatingNotices>}
         {message && !message.ok ? (
           <p
             role="alert"
@@ -863,7 +863,6 @@ export function RecordOverlay({
         context={node ? node.text : `第 ${dayNo} 天`}
         panelId={node ? RECORD_PANEL_TESTID : 'record-day-panel'}
         backRef={returnRef}
-        notice={notice}
         backLabel={viewing ? (node ? '返回原地点' : '返回当天') : '返回'}
         busy={busy}
         onBack={back}

@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, type ReactNode, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import IconButton from '@mui/material/IconButton';
 import DialogContent from '@mui/material/DialogContent';
 import { BackDrawer } from './BackOverlays.js';
+import { getFloatingLayer } from './FloatingNotice.js';
 import Icon from './Icon.js';
 import { isTextEntry, isViewportShrunkByKeyboard } from '../lib/keyboard.js';
 import './ExpenseSheet.css';
@@ -12,7 +13,6 @@ interface ExpenseSheetProps {
   busy: boolean;
   onBack: () => void;
   children: ReactNode;
-  notice?: ReactNode;
   context?: string;
   panelId?: string;
   backRef?: Ref<HTMLButtonElement>;
@@ -21,16 +21,25 @@ interface ExpenseSheetProps {
 
 /** 记账与行程共用手机抽屉。表单的 body 是唯一滚动区，操作栏与其平级。 */
 export function ExpenseSheet({
-  open, title, busy, onBack, children, notice, context, panelId, backRef, backLabel,
+  open, title, busy, onBack, children, context, panelId, backRef, backLabel,
 }: ExpenseSheetProps): JSX.Element {
   const heading = useId();
-  const paper = useRef<HTMLDivElement>(null);
+  const [sheet, setSheet] = useState<HTMLDivElement | null>(null);
   const dragStart = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!sheet) return;
+    const layer = getFloatingLayer();
+    if (!layer) return;
+    sheet.appendChild(layer);
+    layer.removeAttribute('aria-hidden');
+    return () => { document.body.appendChild(layer); };
+  }, [sheet]);
+
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!open || !viewport) return;
     const resize = (): void => {
-      const element = paper.current;
+      const element = sheet;
       if (!element) return;
       const keyboard = isViewportShrunkByKeyboard() && viewport.scale === 1;
       element.style.bottom = keyboard ? `${Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)}px` : '';
@@ -47,12 +56,12 @@ export function ExpenseSheet({
       viewport.removeEventListener('resize', resize);
       viewport.removeEventListener('scroll', resize);
     };
-  }, [open]);
+  }, [open, sheet]);
 
   function back(): void {
     if (busy) return;
     const active = document.activeElement;
-    if (isViewportShrunkByKeyboard() && active instanceof HTMLElement && paper.current?.contains(active) && isTextEntry(active)) {
+    if (isViewportShrunkByKeyboard() && active instanceof HTMLElement && sheet?.contains(active) && isTextEntry(active)) {
       active.blur();
       return;
     }
@@ -68,7 +77,7 @@ export function ExpenseSheet({
         },
       }}
       PaperProps={{
-        ref: paper,
+        ref: setSheet,
         className: 'ta-expense-drawer',
         role: 'dialog',
         'aria-modal': true,
@@ -95,9 +104,8 @@ export function ExpenseSheet({
           <Icon name="arrow-left" size={20} />
           {backLabel && <span className="ta-sr-only">{backLabel}</span>}
         </IconButton>
-        <h2 id={heading}>{title}{context && <span className="ta-sr-only">：{context}</span>}</h2>
+        <h2 className="ta-sr-only" id={heading}>{title}{context && `：${context}`}</h2>
       </header>
-      {notice && <div className="ta-expense-sheet__notice">{notice}</div>}
       <DialogContent className="ta-expense-dialog__content">{children}</DialogContent>
     </BackDrawer>
   );

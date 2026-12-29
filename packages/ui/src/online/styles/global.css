@@ -8337,10 +8337,17 @@ body.ti-edit-drag-active{
 }
 
 /* 键盘可能只压缩可视视口；弹层底部通常有固定操作区。 */
-body[data-keyboard-open="true"] .ta-floating-layer,
-body:has(.MuiModal-root:not([aria-hidden="true"]), [role="dialog"][aria-modal="true"]:not([aria-hidden="true"])) .ta-floating-layer{
+body[data-keyboard-open="true"] > .ta-floating-layer,
+body:has(.MuiModal-root:not([aria-hidden="true"]), [role="dialog"][aria-modal="true"]:not([aria-hidden="true"])) > .ta-floating-layer{
   top: calc(var(--ta-header-h) + 12px + env(safe-area-inset-top));
   bottom: auto;
+}
+
+/* Keep page notices near the sheet actions, including when the visual viewport shrinks. */
+body .ta-expense-drawer.MuiDrawer-paper > .ta-floating-layer{
+  position: absolute;
+  top: auto;
+  bottom: calc(76px + env(safe-area-inset-bottom));
 }
 
 @media (max-width: 768px), (pointer: coarse){

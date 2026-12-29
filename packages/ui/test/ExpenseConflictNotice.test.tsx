@@ -18,6 +18,7 @@ import { createStubServices } from './support/serviceStubs.js';
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -278,7 +279,39 @@ describe('ExpenseTab · role-filtered settlement snapshot', () => {
     expectNoConclusion();
   });
 
-  it('手机连续删除逐笔撤销，撤销失败可重试且不自动展开结算', async () => {
+  it('桌面删除一笔后仅可撤销 5 秒，过期账单不会加入下一次撤销', async () => {
+    const harness = makeHarness({ rows: [meal, even], canDelete: true });
+    harness.services.expenses.deleteExpense = vi.fn(async () => undefined);
+    const restore = vi.fn(async () => even);
+    harness.services.expenses.restoreExpense = restore;
+    harness.mount();
+    await screen.findByTestId('expense-row-meal');
+    vi.useFakeTimers();
+
+    harness.listExpensesAll.mockResolvedValueOnce([even]);
+    await act(async () => { fireEvent.click(screen.getByTestId('delete-expense-meal')); });
+    const notice = screen.getByTestId('expense-undo');
+    expect(notice.textContent).toContain('账单已删除');
+    fireEvent.mouseEnter(notice);
+    fireEvent.focus(within(notice).getByRole('button', { name: '撤销' }));
+    act(() => vi.advanceTimersByTime(4_999));
+    expect(within(notice).getByRole('button', { name: '撤销' }).hasAttribute('disabled')).toBe(false);
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByTestId('expense-undo')).toBeNull();
+    expect(screen.queryByTestId('expense-row-meal')).toBeNull();
+
+    const slowRefresh = pending<Expense[]>();
+    harness.listExpensesAll.mockReturnValueOnce(slowRefresh.promise);
+    await act(async () => { fireEvent.click(screen.getByTestId('delete-expense-even')); });
+    harness.listExpensesAll.mockResolvedValueOnce([even]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '撤销' })); });
+    expect(restore.mock.calls).toEqual([[plan.id, 'even']]);
+    await act(async () => slowRefresh.resolve([]));
+    expect(screen.getByTestId('expense-row-even')).toBeTruthy();
+    expect(screen.queryByTestId('expense-undo')).toBeNull();
+  });
+
+  it('手机连续删除重置撤销窗口，逐笔撤销失败可重试且不自动展开结算', async () => {
     vi.stubGlobal('matchMedia', (media: string) => ({
       media, matches: media.includes('max-width:768px'), addEventListener: vi.fn(), removeEventListener: vi.fn(),
       addListener: vi.fn(), removeListener: vi.fn(),
@@ -288,12 +321,15 @@ describe('ExpenseTab · role-filtered settlement snapshot', () => {
     harness.services.expenses.restoreExpense = restore;
     harness.services.expenses.deleteExpense = vi.fn(async () => undefined);
     harness.mount();
+    await screen.findByTestId('expense-card-meal');
+    vi.useFakeTimers();
     for (const [id, remaining] of [['meal', [even]], ['even', []]] as const) {
-      fireEvent.click(await screen.findByTestId(`expense-card-${id}`));
+      fireEvent.click(screen.getByTestId(`expense-card-${id}`));
       harness.listExpensesAll.mockResolvedValueOnce([...remaining]);
       await act(async () => { fireEvent.click(screen.getByTestId(`delete-expense-${id}`)); });
       expect(screen.queryByTestId(`expense-card-${id}`)).toBeNull();
       expect(screen.queryByTestId('settlement-panel')).toBeNull();
+      act(() => vi.advanceTimersByTime(4_000));
     }
     const undo = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
     await undo('撤销上一笔');
