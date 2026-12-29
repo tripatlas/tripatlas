@@ -16,6 +16,7 @@ import type {
   TripData,
 } from '@tripatlas/core/contracts';
 import { diffTrips } from '@tripatlas/core/edit';
+import { settleExpenses } from '@tripatlas/core/split';
 import { compileStoredTrip } from '@tripatlas/core/trip';
 import type { Trip, TripPlaceType } from '@tripatlas/core';
 import type { OnlinePublicPlanDTO, OnlineServices } from '@tripatlas/ui/online';
@@ -346,10 +347,10 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
       payment_method: '微信',
       payer_id: 'm1',
       amount: 26800,
-      amount_cny: 268,
+      amount_cny: 26800,
       currency: 'CNY',
       unit_basis: 'total',
-      unit_price: 268,
+      unit_price: 26800,
       quantity: 1,
       split_mode: 'equal',
       participants: ['m1', 'm2', 'm3'],
@@ -365,10 +366,10 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
       payment_method: '支付宝',
       payer_id: 'm2',
       amount: 16400,
-      amount_cny: 164,
+      amount_cny: 16400,
       currency: 'CNY',
       unit_basis: 'total',
-      unit_price: 164,
+      unit_price: 16400,
       quantity: 1,
       split_mode: 'equal',
       participants: ['m1', 'm2', 'm3'],
@@ -376,6 +377,13 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
       note: '云岭景区接驳',
     },
   ] as unknown as Expense[];
+  const settlement = settleExpenses(expenses);
+  const balances = members.map(({ id }) => ({
+    member_id: id,
+    due: settlement.due[id] ?? 0,
+    paid: settlement.paid[id] ?? 0,
+    net: settlement.net[id] ?? 0,
+  }));
 
   const conflicts: OnlineSyncConflict[] = [
     {
@@ -498,11 +506,13 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
     expenses: {
       listExpenses: async () => ({ items: expenses, total: expenses.length }),
       listExpensesAll: async () => expenses,
-      getSettlementBalances: async () => [
-        { member_id: 'm1', due: 14400, paid: 26800, net: 12400 },
-        { member_id: 'm2', due: 14400, paid: 16400, net: 2000 },
-        { member_id: 'm3', due: 14400, paid: 0, net: -14400 },
-      ],
+      getSettlementBalances: async () => balances,
+      getSettlementSnapshot: async () => ({
+        complete: true,
+        balances,
+        transfers: settlement.transfers,
+        balanced: settlement.balanced,
+      }),
       createExpense: unsupported,
       updateExpense: unsupported,
       deleteExpense: unsupported,

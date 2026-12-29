@@ -81,6 +81,7 @@ export function ImportPage(): JSX.Element {
   const [error, setError] = useState('');
   const [previewDay, setPreviewDay] = useState<number | null>(null);
   const mutationRef = useRef<{ key: string; id: string }>({ key: '', id: '' });
+  const [pendingAdoption, setPendingAdoption] = useState<{ key: string; draftId: string } | null>(null);
 
   useEffect(() => {
     if (!planId) {
@@ -163,38 +164,56 @@ export function ImportPage(): JSX.Element {
     }
   }, []);
 
+  const draftRequest = useMemo(() => {
+    if (!planId || !parsed?.ok || activeStatus !== 'ready') return null;
+    const input = {
+      trip: parsed.trip,
+      source_channel: 'manual' as const,
+      base_version_id: activeVersionId,
+    };
+    return { input, key: JSON.stringify([planId, input]) };
+  }, [activeStatus, activeVersionId, parsed, planId]);
+
   const submit = useCallback(
     async (mode: 'adopt' | 'draft'): Promise<void> => {
       // 未确认当前计划是否有生效版本前，不提交任何导入或草稿写入。
-      if (!planId || !canWrite || !parsed?.ok || activeStatus !== 'ready') return;
+      if (!planId || !canWrite || !draftRequest) return;
       if (mode === 'adopt' && activeVersionId !== null) return;
-      const key = `${planId}:${parsed.trip.title}:${text.length}:${text.slice(0, 64)}`;
+      const { key, input } = draftRequest;
       if (mutationRef.current.key !== key) {
         mutationRef.current = { key, id: makeMutationId() };
       }
       setBusy(true);
       setError('');
       try {
-        const created = await services.drafts.createDraft(planId, {
-          trip: parsed.trip,
-          source_channel: 'manual',
-          base_version_id: activeVersionId,
-          client_mutation_id: mutationRef.current.id,
-        });
+        const draftId = pendingAdoption?.key === key
+          ? pendingAdoption.draftId
+          : (await services.drafts.createDraft(planId, {
+              ...input,
+              client_mutation_id: mutationRef.current.id,
+            })).id;
         if (mode === 'adopt' && !activeVersionId) {
-          await services.drafts.adoptDraft(created.id);
+          try {
+            await services.drafts.adoptDraft(draftId);
+          } catch (cause) {
+            setPendingAdoption({ key, draftId });
+            throw cause;
+          }
+          setPendingAdoption(null);
           completeTo(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`);
           return;
         }
-        navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${created.id}`);
+        navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${draftId}`);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : '导入失败，请稍后重试');
       } finally {
         setBusy(false);
       }
     },
-    [activeStatus, activeVersionId, canWrite, location, navigate, parsed, planId, services, text],
+    [activeVersionId, canWrite, draftRequest, location, navigate, pendingAdoption, planId, services],
   );
+
+  const pendingAdoptionMatches = pendingAdoption && pendingAdoption.key === draftRequest?.key;
 
   return (
     <div className="ta-import-page" data-testid="import-page">
@@ -389,11 +408,32 @@ export function ImportPage(): JSX.Element {
           </Alert>
         ) : null}
 
-          {!canWrite ? (
-            <p className="ta-ai-muted-note">
-              需要行程编辑权限才能导入或保存草稿。
-            </p>
-          ) : null}
+        {pendingAdoptionMatches ? (
+          <Alert
+            severity="warning"
+            role="alert"
+            data-testid="import-pending-adoption"
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                disabled={!canWrite || busy}
+                onClick={() => void submit('adopt')}
+                data-testid="import-adopt-retry"
+              >
+                继续采用
+              </Button>
+            }
+          >
+            草稿已保存，但尚未生效。可以继续采用这份草稿。
+          </Alert>
+        ) : null}
+
+        {!canWrite ? (
+          <p className="ta-ai-muted-note">
+            需要行程编辑权限才能导入或保存草稿。
+          </p>
+        ) : null}
         </div>
       </div>
 
@@ -416,9 +456,11 @@ export function ImportPage(): JSX.Element {
         >
           {busy
             ? '正在保存…'
-            : activeVersionId
-              ? '生成草稿并去确认'
-              : '先存草稿'}
+            : pendingAdoptionMatches
+              ? '查看草稿'
+              : activeVersionId
+                ? '生成草稿并去确认'
+                : '先存草稿'}
         </Button>
       </div>
     </div>

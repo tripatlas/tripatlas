@@ -13,6 +13,7 @@
 
 import { downloadBlob, request, uploadMultipart } from './client';
 import type { Expense } from '@tripatlas/ui/online';
+import type { MyExpenseResponse, SettlementResponse } from '@tripatlas/core/contracts/expenses';
 import {
   COST_CATEGORIES,
   PAYMENT_METHODS as CORE_PAYMENT_METHODS,
@@ -71,21 +72,7 @@ export interface Receipt {
   created_at?: string;
 }
 
-/** 结算结果。 */
-export interface SettlementResponse {
-  balances: Array<{ member_id: string; due: number; paid: number; net: number }>;
-  transfers: Array<{ from: string; to: string; amount: number }>;
-  /** 团队总额（participant 的响应中**不存在**该字段）。 */
-  team_total?: number;
-}
-
-/** 个人账务视图。 */
-export interface MyExpenseResponse {
-  balances: SettlementResponse['balances'];
-  my_expenses: Expense[];
-  to_pay: number;
-  to_receive: number;
-}
+export type { MyExpenseResponse, SettlementResponse };
 
 /** 服务端账单视图（wire 形状）。 */
 interface ExpenseView {

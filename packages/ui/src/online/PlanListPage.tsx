@@ -82,10 +82,12 @@ export function PlanListPage(): JSX.Element {
     plan: OnlinePlanDetail;
     members: Member[];
   } | null>(null);
+  const profileRequestRef = useRef(0);
   const openingWorkspaceRef = useRef<{ to: string } | null>(null);
   useEffect(() => {
     return () => {
       openingWorkspaceRef.current = null;
+      profileRequestRef.current += 1;
     };
   }, []);
   useEffect(() => {
@@ -117,20 +119,29 @@ export function PlanListPage(): JSX.Element {
 
   /** 打开「补充资料」弹窗（就地在列表之上，不离开我的计划）。 */
   const openProfile = (id: string): void => {
+    const request = profileRequestRef.current + 1;
+    profileRequestRef.current = request;
     // 等计划详情 + 成员权限都就绪后再开弹窗，首帧直接是完整表单（不再先闪骨架）。
     void Promise.all([
       services.plans.getPlan(id),
       services.members.listMembers(id),
     ])
       .then(([plan, members]) => {
-        if (!plan) {
-          setProfileSeed(null);
-        } else {
-          setProfileSeed({ planId: id, plan, members });
-        }
+        if (request !== profileRequestRef.current) return;
+        setProfileSeed(plan ? { planId: id, plan, members } : null);
         setProfilePlanId(id);
       })
-      .catch(() => setProfilePlanId(id));
+      .catch(() => {
+        if (request !== profileRequestRef.current) return;
+        setProfileSeed(null);
+        setProfilePlanId(id);
+      });
+  };
+
+  const closeProfile = (): void => {
+    profileRequestRef.current += 1;
+    setProfilePlanId(null);
+    setProfileSeed(null);
   };
 
   /** 从详情页删除后回到列表（replace state 或一次性 intent）时，接续 10 秒撤销提示。 */
@@ -153,7 +164,10 @@ export function PlanListPage(): JSX.Element {
     try {
       await services.plans.deletePlan(planId);
       setUndoId(planId);
-      await reload();
+      const refresh = await reload();
+      if (refresh.status === 'error') {
+        setDeleteError(`计划已删除，但列表更新失败：${refresh.error.message}`);
+      }
     } catch (cause) {
       setDeleteError(cause instanceof Error ? cause.message : '删除计划失败');
     }
@@ -165,7 +179,10 @@ export function PlanListPage(): JSX.Element {
     try {
       await services.plans.restorePlan(undoId);
       setUndoId(null);
-      await reload();
+      const refresh = await reload();
+      if (refresh.status === 'error') {
+        setDeleteError(`已撤销删除，但列表更新失败：${refresh.error.message}`);
+      }
     } catch (cause) {
       setDeleteError(cause instanceof Error ? cause.message : '撤销删除失败');
     }
@@ -181,6 +198,8 @@ export function PlanListPage(): JSX.Element {
           <p className="ta-pagehead__sub">
             {loading && !data
               ? '正在读取…'
+              : error && !data
+                ? '暂时无法读取计划，请重试'
               : count > 0
                 ? `${count} 个计划 · 行程、记账、成员都在这里`
                 : '创建一个计划，开始规划旅程'}
@@ -237,6 +256,20 @@ export function PlanListPage(): JSX.Element {
         </div>
       ) : null}
 
+      {error && data ? (
+        <div
+          className="ta-notice ta-notice--danger ta-notice--stack"
+          data-testid="plan-list-refresh-error"
+        >
+          <div className="ta-notice__body">更新失败，正在显示上次结果：{error.message}</div>
+          <div className="ta-notice__actions">
+            <Button size="small" variant="outlined" onClick={() => void reload()} data-testid="plan-list-refresh-retry">
+              重试
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       {loading && !data && showLoadingSkeleton ? (
         <div className="ta-plangrid" data-testid="plan-list-loading">
           {[0, 1, 2].map((i) => (
@@ -276,12 +309,15 @@ export function PlanListPage(): JSX.Element {
 
       {profilePlanId ? (
         <PlanProfilePage
+          key={profilePlanId}
           planId={profilePlanId}
           embedded
           initialPlan={profileSeed?.planId === profilePlanId ? profileSeed.plan : undefined}
           initialMembers={profileSeed?.planId === profilePlanId ? profileSeed.members : undefined}
-          onClose={() => setProfilePlanId(null)}
-          onSaved={() => reload()}
+          onClose={closeProfile}
+          onSaved={() => {
+            void reload();
+          }}
         />
       ) : null}
 
@@ -299,7 +335,9 @@ export function PlanListPage(): JSX.Element {
       <RecycleBinDialog
         open={recycleOpen}
         onClose={() => setRecycleOpen(false)}
-        onRestored={() => reload()}
+        onRestored={() => {
+          void reload();
+        }}
       />
 
       <Snackbar

@@ -157,12 +157,12 @@ describe('ExpenseForm · 金额精度与分摊回填', () => {
     });
   });
 
-  it('编辑排除成员账单时回填排除勾选并原样保存参与人', () => {
+  it('编辑部分成员均分的账单时回填不参与勾选并原样保存参与人', () => {
     const onSubmit = vi.fn();
     const initial = baseExpense({
       amount: 900,
       unit_price: 900,
-      split_mode: 'exclude_all',
+      split_mode: 'equal',
       participants: ['m1', 'm3'],
       shares: { m1: 450, m2: 0, m3: 450 },
     });
@@ -173,7 +173,7 @@ describe('ExpenseForm · 金额精度与分摊回填', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
       amount: 900,
-      split_mode: 'exclude_all',
+      split_mode: 'equal',
       participants: ['m1', 'm3'],
       shares: { m1: 450, m2: 0, m3: 450 },
     });
@@ -216,15 +216,32 @@ describe('ExpenseForm · 金额精度与分摊回填', () => {
     expect(screen.getByTestId('expense-share-error').textContent).toContain('比例格式不正确');
   });
 
-  it('排除成员全被排除时提示并阻止提交', () => {
+  it('均分时排除全部成员会阻止提交，改为个人支出后按零份额保存', () => {
     const onSubmit = vi.fn();
     render(<ExpenseForm members={members} defaultDate="2027-02-05" onSubmit={onSubmit} />);
     fillPrice('10');
-    chooseOption('expense-split-mode', '排除成员');
+    chooseOption('expense-split-mode', '均分');
     for (const checkbox of screen.getAllByRole('checkbox')) fireEvent.click(checkbox);
     fireEvent.click(screen.getByTestId('expense-submit'));
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByTestId('expense-share-error').textContent).toContain('至少保留一位参与分摊的成员');
+    chooseOption('expense-split-mode', '个人支出');
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.click(screen.getByTestId('expense-submit'));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+      split_mode: 'exclude_all', shares: { m1: 0, m2: 0, m3: 0 },
+    });
+  });
+
+  it('编辑历史个人支出时不沿用残留的共同份额', () => {
+    const onSubmit = vi.fn();
+    const initial = baseExpense({ split_mode: 'exclude_all' });
+    render(<ExpenseForm members={members} initial={initial} onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByTestId('expense-submit'));
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+      amount: 1000, split_mode: 'exclude_all', shares: { m1: 0, m2: 0, m3: 0 },
+    });
   });
 
   it('金额超过两位小数时提示并阻止提交', () => {

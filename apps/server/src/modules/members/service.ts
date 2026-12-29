@@ -20,7 +20,7 @@ import { newId, nowIso } from '../../lib/ids.js';
 import { hasCapability, isRoleHigherThan, type PlanRole } from '../../lib/capabilities.js';
 import type { Logger } from '../../logger.js';
 import type { ExpenseRepository } from '../expenses/repository.js';
-import { getMemberBalance } from '../expenses/service.js';
+import { getMemberBalance, type MemberBalance } from '../expenses/service.js';
 import type { PlanRepository } from '../plans/repository.js';
 import { revokePrivateDrafts } from '../drafts/privateSync.js';
 import { executeBoundCommand } from '../syncLibrary/commandRunner.js';
@@ -495,10 +495,56 @@ export async function updateMemberRole(
   return toView(updated, null, role === 'owner');
 }
 
+function confirmMemberDeparture(
+  target: MemberRow,
+  balance: MemberBalance | null,
+  confirm: boolean,
+  action: '移除' | '退出',
+) {
+  const identity = { member_id: target.member_id, display_name: target.display_name };
+  const beforeSnapshot = { role: target.role, display_name: target.display_name };
+  if (balance && (!balance.complete || !balance.balanced)) {
+    const status = {
+      balanced: balance.balanced,
+      complete: balance.complete,
+      reason: !balance.complete ? 'settlement_incomplete' : 'settlement_unbalanced',
+    };
+    const issue = !balance.complete ? '存在隔离账单，结算数据不完整' : '账单金额未对平';
+    if (!confirm) {
+      throw new AppError(
+        409, 'MEMBER_UNSETTLED_BALANCE', { ...identity, ...status },
+        `${issue}，无法确认余额；${action}后账目仍保留，请二次确认`,
+      );
+    }
+    return {
+      beforeSnapshot: { ...beforeSnapshot, settlement: status },
+      reason: `${issue}，无法确认余额，已二次确认${action}`,
+      auditAfter: { untrusted_settlement_confirmed: true },
+    };
+  }
+  if (balance && balance.net !== 0) {
+    const { net, to_pay, to_receive } = balance;
+    if (!confirm) {
+      const amountText = to_pay > 0 ? `应付 ${formatCents(to_pay)}` : `应收 ${formatCents(to_receive)}`;
+      const subject = action === '退出' ? '你' : `成员「${target.display_name}」`;
+      throw new AppError(
+        409, 'MEMBER_UNSETTLED_BALANCE', { ...identity, net, to_pay, to_receive },
+        `${subject}尚有未结清余额（${amountText}），${action}后账目仍保留，请二次确认`,
+      );
+    }
+    return {
+      beforeSnapshot: { ...beforeSnapshot, balance: { net, to_pay, to_receive } },
+      reason: `成员尚有未结清余额，已二次确认${action}`,
+      auditAfter: { unsettled_balance_confirmed: true },
+    };
+  }
+  return { beforeSnapshot, reason: null, auditAfter: {} };
+}
+
 /**
  * 移除成员。
  *
- * 目标成员有未结清余额时必须带 `confirm`（`?confirm=true`）二次确认；
+ * 目标成员有未结清余额或结算不可信时必须带 `confirm`（`?confirm=true`）二次确认；
  * 未确认直接抛 409 `MEMBER_UNSETTLED_BALANCE`，不改变成员状态。
  *
  * @param deps 依赖。
@@ -506,7 +552,7 @@ export async function updateMemberRole(
  * @param role 当前角色。
  * @param memberId 目标成员 id。
  * @param actor 审计上下文。
- * @param confirm 是否已二次确认未结清余额仍要移除。
+ * @param confirm 是否已确认在当前账务状态下仍要移除。
  */
 export async function removeMember(
   deps: MemberServiceDeps,
@@ -530,30 +576,7 @@ export async function removeMember(
 
   const activeTarget = target.status === 'active';
   const balance = activeTarget ? await getMemberBalance(deps, planId, memberId) : null;
-  const unsettled = balance !== null && balance.net !== 0;
-  if (unsettled && !confirm) {
-    const amountText = balance.to_pay > 0 ? `应付 ${formatCents(balance.to_pay)}` : `应收 ${formatCents(balance.to_receive)}`;
-    throw new AppError(
-      409,
-      'MEMBER_UNSETTLED_BALANCE',
-      {
-        member_id: memberId,
-        display_name: target.display_name,
-        net: balance.net,
-        to_pay: balance.to_pay,
-        to_receive: balance.to_receive,
-      },
-      `成员「${target.display_name}」尚有未结清余额（${amountText}），移除后账目仍保留，请二次确认`,
-    );
-  }
-
-  const beforeSnapshot = unsettled && balance
-    ? {
-        role: target.role,
-        display_name: target.display_name,
-        balance: { net: balance.net, to_pay: balance.to_pay, to_receive: balance.to_receive },
-      }
-    : { role: target.role, display_name: target.display_name };
+  const { beforeSnapshot, reason, auditAfter } = confirmMemberDeparture(target, balance, confirm, '移除');
 
   // 被移除成员在该计划下的私有草稿随移除转为撤回墓碑，仅该成员的设备可拉取到。
   const removedAccount = await deps.db.query<{ user_id: string | null }>(
@@ -590,7 +613,6 @@ export async function removeMember(
         if (!isRoleHigherThan(ctx.memberRole, fresh.role)) {
           throw AppError.forbidden({ reason: 'role_not_higher' }, '不能移除角色不低于自己的成员');
         }
-        const reason = unsettled ? '成员尚有未结清余额，已二次确认移除' : null;
         await writeAudit(ctx.tx, {
           actorUserId: actor.userId,
           actorRole: actor.platformRole,
@@ -599,7 +621,7 @@ export async function removeMember(
           targetId: memberId,
           result: 'success',
           beforeSnapshot,
-          afterSnapshot: { status: 'left' },
+          afterSnapshot: { status: 'left', ...auditAfter },
           reason,
           ip: actor.ip,
           userAgent: actor.userAgent,
@@ -611,7 +633,7 @@ export async function removeMember(
           ],
           result: { member_id: memberId },
           auditBefore: beforeSnapshot,
-          auditAfter: { status: 'left', ...(unsettled ? { unsettled_balance_confirmed: true } : {}) },
+          auditAfter: { status: 'left', ...auditAfter },
           accountLinks: { [memberId]: null },
         };
       },
@@ -648,8 +670,8 @@ export async function removeMember(
       targetId: memberId,
       result: 'success',
       beforeSnapshot,
-      afterSnapshot: { status: 'left' },
-      reason: unsettled ? '成员尚有未结清余额，已二次确认移除' : null,
+      afterSnapshot: { status: 'left', ...auditAfter },
+      reason,
       ip: actor.ip,
       userAgent: actor.userAgent,
       requestId: actor.requestId,
@@ -663,7 +685,7 @@ export async function removeMember(
  * 账号成员主动退出计划。
  *
  * - owner 需先转移所有权，不能直接退出；
- * - 有未结清余额时必须带 `confirm`（否则 409 `MEMBER_UNSETTLED_BALANCE`）；
+ * - 有未结清余额或结算不可信时必须带 `confirm`（否则 409 `MEMBER_UNSETTLED_BALANCE`）；
  * - 退出后成员状态置为 left 并解除账号链接，已绑定计划经 `member.leave` 命令物化。
  */
 export async function leavePlan(
@@ -684,31 +706,7 @@ export async function leavePlan(
   }
 
   const balance = await getMemberBalance(deps, planId, target.member_id);
-  const unsettled = balance.net !== 0;
-  if (unsettled && !confirm) {
-    const amountText = balance.to_pay > 0 ? `应付 ${formatCents(balance.to_pay)}` : `应收 ${formatCents(balance.to_receive)}`;
-    throw new AppError(
-      409,
-      'MEMBER_UNSETTLED_BALANCE',
-      {
-        member_id: target.member_id,
-        display_name: target.display_name,
-        net: balance.net,
-        to_pay: balance.to_pay,
-        to_receive: balance.to_receive,
-      },
-      `你尚有未结清余额（${amountText}），退出后账目仍保留，请二次确认`,
-    );
-  }
-
-  const beforeSnapshot = unsettled
-    ? {
-        role: target.role,
-        display_name: target.display_name,
-        balance: { net: balance.net, to_pay: balance.to_pay, to_receive: balance.to_receive },
-      }
-    : { role: target.role, display_name: target.display_name };
-  const reason = unsettled ? '成员尚有未结清余额，已二次确认退出' : null;
+  const { beforeSnapshot, reason, auditAfter } = confirmMemberDeparture(target, balance, confirm, '退出');
 
   if (await isBoundPlan(deps, planId)) {
     await executeBoundCommand(
@@ -740,7 +738,7 @@ export async function leavePlan(
           targetId: target.member_id,
           result: 'success',
           beforeSnapshot,
-          afterSnapshot: { status: 'left', account_linked: false },
+          afterSnapshot: { status: 'left', account_linked: false, ...auditAfter },
           reason,
           ip: actor.ip,
           userAgent: actor.userAgent,
@@ -755,7 +753,7 @@ export async function leavePlan(
           ],
           result: { member_id: target.member_id, status: 'left' },
           auditBefore: beforeSnapshot,
-          auditAfter: { status: 'left', ...(unsettled ? { unsettled_balance_confirmed: true } : {}) },
+          auditAfter: { status: 'left', ...auditAfter },
           accountLinks: { [target.member_id]: null },
         };
       },
@@ -788,7 +786,7 @@ export async function leavePlan(
       targetId: target.member_id,
       result: 'success',
       beforeSnapshot,
-      afterSnapshot: { status: 'left', account_linked: false },
+      afterSnapshot: { status: 'left', account_linked: false, ...auditAfter },
       reason,
       ip: actor.ip,
       userAgent: actor.userAgent,

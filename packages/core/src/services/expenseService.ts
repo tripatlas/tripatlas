@@ -9,13 +9,14 @@ import {
   computeExpenseShares,
   ExpenseRuleError,
 } from '@tripatlas/core/expenses';
+import { hasCapability } from '@tripatlas/core/permissions';
 import {
   attributeExpensePhase,
   buildDateToDayResolver,
   projectExpensePhase,
   type PhaseAttribution,
 } from '@tripatlas/core/phase';
-import { settle, personalStats, type Share } from '@tripatlas/core/split';
+import { settleExpenses, personalStats } from '@tripatlas/core/split';
 import type {
   Expense,
   Member,
@@ -37,6 +38,7 @@ import type {
 } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
+import type { ExpenseSettlementSnapshot } from '../contracts/services.js';
 import {
   planOperatorCan,
   planOperatorCanActOnExpense,
@@ -58,7 +60,11 @@ export interface ExpenseQuery {
 
 export interface ExpenseSettlementView {
   settlement: Settlement;
+  complete: boolean;
+  /** 所有生效账单的金额总和，包含不参与团队结算的个人支出。 */
   total_cents: number;
+  /** 生效共同支出的人民币分总和，不含 `exclude_all` 个人支出。 */
+  settlement_total_cents: number;
   expense_count: number;
   personal: PersonalStats;
   members: MemberView[];
@@ -87,6 +93,7 @@ export interface ExpenseService {
   delete(planId: string, expenseId: string): Promise<void>;
   restore(planId: string, expenseId: string): Promise<ExpenseWithPhase>;
   settlement(planId: string): Promise<ExpenseSettlementView>;
+  settlementSnapshot(planId: string): Promise<ExpenseSettlementSnapshot>;
   summary(planId: string): Promise<ExpenseSummaryView>;
 }
 
@@ -135,7 +142,7 @@ function normalizeShares(
       order,
       order,
     );
-    return { participants, shares };
+    return { participants: mode === 'exclude_all' ? [] : participants, shares };
   } catch (error) {
     mapSharedExpenseError(error);
   }
@@ -204,7 +211,7 @@ export function createExpenseService(deps: {
     planId: string,
     action?: PlanOperatorAction,
     source: WorkspaceStore = store,
-  ): Promise<{ plan: Plan; access: PlanOperatorAccess }> {
+  ): Promise<{ plan: Plan; access: PlanOperatorAccess; members: MemberView[] }> {
     const plan = await source.plans.findById(planId);
     if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
     const members = await source.members.listByPlan(planId);
@@ -224,7 +231,7 @@ export function createExpenseService(deps: {
         readOnly: access.readOnly,
       });
     }
-    return { plan, access };
+    return { plan, access, members };
   }
 
   function requireExpenseOwnership(
@@ -309,10 +316,38 @@ export function createExpenseService(deps: {
     return expense;
   }
 
+  async function loadSettlementContext(planId: string, teamOnly = false) {
+    const { access, members: accessibleMembers } = await requireAccess(planId);
+    const members = [...accessibleMembers].sort((a, b) => a.seq - b.seq);
+    const role = access.role;
+    const allowed = role !== null && (teamOnly
+      ? hasCapability(role, 'settlement:view')
+      : hasCapability(role, 'settlement:view') || hasCapability(role, 'settlement:self'));
+    if (!allowed) {
+      throw new AppError('FORBIDDEN', teamOnly ? '当前角色不可查看全局结算' : '当前角色不可查看结算', {
+        capability: 'settlement:view',
+        actual_role: role,
+      });
+    }
+    const { records: settlementRecords, complete } = await store.expenses.listSettlementByPlan(planId);
+    const records = settlementRecords.map(buildExpenseBase);
+    const settlement = settleExpenses(records);
+    return {
+      access,
+      members,
+      records,
+      complete,
+      settlement: complete ? settlement : { ...settlement, transfers: [] },
+    };
+  }
+
   return {
     async list(planId: string, query?: ExpenseQuery): Promise<ExpenseWithPhase[]> {
-      await requireAccess(planId);
-      const records = await store.expenses.listByPlan(planId, query?.includeDeleted === true);
+      const { access } = await requireAccess(planId);
+      const records = (await store.expenses.listByPlan(planId, query?.includeDeleted === true))
+        .filter((record) => access.role !== 'participant'
+          || record.payer_id === access.memberId
+          || record.participants.includes(access.memberId ?? ''));
       const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
       const context = activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null;
       return records
@@ -557,22 +592,7 @@ export function createExpenseService(deps: {
     },
 
     async settlement(planId: string): Promise<ExpenseSettlementView> {
-      const plan = await store.plans.findById(planId);
-      if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
-      await requireAccess(planId);
-      const members = (await store.members.listByPlan(planId)).sort((a, b) => a.seq - b.seq);
-      const records = (await store.expenses.listByPlan(planId, false)).map((record) => ({
-        ...buildExpenseBase(record),
-        id: record.id,
-      }));
-      const shareList: Share[] = records.flatMap((expense) =>
-        Object.entries(expense.shares).map(([member_id, amount]) => ({ member_id, amount })),
-      );
-      const payers: Record<string, number> = {};
-      for (const expense of records) {
-        payers[expense.payer_id] = (payers[expense.payer_id] ?? 0) + (expense.amount_cny ?? expense.amount);
-      }
-      const settlement = settle(shareList, payers);
+      const { members, records, settlement, complete } = await loadSettlementContext(planId, true);
       const sharedMembers: Member[] = members
         .filter((member) => member.status === 'active')
         .map((member) => ({
@@ -587,10 +607,40 @@ export function createExpenseService(deps: {
         }));
       return {
         settlement,
+        complete,
+        // 全账本总额含个人支出；共同支出金额单独统计。
         total_cents: records.reduce((sum, expense) => sum + (expense.amount_cny ?? expense.amount), 0),
+        settlement_total_cents: records
+          .filter((expense) => expense.split_mode !== 'exclude_all')
+          .reduce((sum, expense) => sum + (expense.amount_cny ?? expense.amount), 0),
         expense_count: records.length,
         personal: personalStats(records, sharedMembers),
         members,
+      };
+    },
+
+    async settlementSnapshot(planId: string): Promise<ExpenseSettlementSnapshot> {
+      const { access, members, settlement, complete } = await loadSettlementContext(planId);
+      const activeMembers = members.filter((member) => member.status === 'active');
+      const visibleMembers = access.role === 'participant'
+        ? activeMembers.filter((member) => member.id === access.memberId)
+        : [
+            ...activeMembers,
+            ...Object.keys(settlement.net)
+              .filter((memberId) => !activeMembers.some((member) => member.id === memberId))
+              .sort()
+              .map((id) => ({ id })),
+          ];
+      return {
+        balances: visibleMembers.map((member) => ({
+          member_id: member.id,
+          due: settlement.due[member.id] ?? 0,
+          paid: settlement.paid[member.id] ?? 0,
+          net: settlement.net[member.id] ?? 0,
+        })),
+        transfers: access.role === 'participant' ? [] : settlement.transfers,
+        balanced: settlement.balanced,
+        complete,
       };
     },
 

@@ -5,10 +5,10 @@
 import {
   personalStats,
   settle,
+  settleExpenses,
   splitByAmount,
   splitByRatio,
   splitEqual,
-  splitExcludeAll,
   type Share,
 } from '@tripatlas/core/split';
 import {
@@ -32,7 +32,7 @@ export function computeShares(
     case 'by_ratio':
       return splitByRatio(total, extra?.ratios ?? {}, memberIds);
     case 'exclude_all':
-      return splitExcludeAll(total, memberIds, extra?.excluded ?? [], memberIds);
+      return memberIds.map((member_id) => ({ member_id, amount: 0 }));
     case 'equal':
     default:
       return splitEqual(total, memberIds, memberIds);
@@ -46,16 +46,9 @@ export function sharesToRecord(shares: readonly Share[]): Record<string, number>
   return record;
 }
 
-/** 结算（最少转账笔数）。 */
+/** 结算（按余额排序生成转账建议）。 */
 export function computeSettlement(expenses: readonly Expense[]): ReturnType<typeof settle> {
-  const shareList = expenses.flatMap((expense) =>
-    Object.entries(expense.shares).map(([member_id, amount]) => ({ member_id, amount })),
-  );
-  const payers: Record<string, number> = {};
-  for (const expense of expenses) {
-    payers[expense.payer_id] = (payers[expense.payer_id] ?? 0) + (expense.amount_cny ?? expense.amount);
-  }
-  return settle(shareList, payers);
+  return settleExpenses(expenses);
 }
 
 /** 双人均口径统计。 */

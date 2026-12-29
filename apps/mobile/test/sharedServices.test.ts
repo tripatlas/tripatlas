@@ -154,7 +154,7 @@ async function setupSynced(accountId?: string) {
     operatorBinding,
   });
   const services = createLocalUiServices({ app, store });
-  return { app, services };
+  return { app, services, store, driver };
 }
 
 describe('Android 本地共享 UI 服务适配器', () => {
@@ -257,7 +257,7 @@ describe('Android 本地共享 UI 服务适配器', () => {
   });
 
   it('行程版本、账单、结算与票据走核心规则', async () => {
-    const { services, files } = await setup();
+    const { services, files, store, driver } = await setup();
     const { id: planId } = await services.plans.createPlan({
       title: '测试计划',
       origin: '',
@@ -310,10 +310,33 @@ describe('Android 本地共享 UI 服务适配器', () => {
 
     const listed = await services.expenses.listExpensesAll(planId);
     expect(listed).toHaveLength(1);
+    const snapshot = await services.expenses.getSettlementSnapshot(planId);
+    expect(snapshot).toEqual({
+      complete: true,
+      balances: [
+        { member_id: owner.id, due: 6000, paid: 12000, net: 6000 },
+        { member_id: friend.id, due: 6000, paid: 0, net: -6000 },
+      ],
+      transfers: [{ from: friend.id, to: owner.id, amount: 6000 }],
+      balanced: true,
+    });
     const balances = await services.expenses.getSettlementBalances(planId);
     expect(balances.find((b) => b.member_id === owner.id)?.net).toBe(6000);
     expect(balances.find((b) => b.member_id === friend.id)?.net).toBe(-6000);
 
+    const record = (await store.expenses.findById(planId, expense.id))!;
+    await store.expenses.update({ ...record, shares: { [owner.id]: 8000, [friend.id]: 6000 } });
+    const diagnostic = await services.expenses.getSettlementSnapshot(planId);
+    expect(diagnostic.balanced).toBe(false);
+    expect(diagnostic.balances.find((item) => item.member_id === owner.id)?.net).toBe(4000);
+    await expect(services.expenses.getSettlementBalances(planId)).rejects.toMatchObject({
+      details: { reason: 'settlement_unbalanced' },
+    });
+    await driver.execute('UPDATE expenses SET sync_conflict = 1 WHERE id = ?', [expense.id]);
+    await expect(services.expenses.getSettlementBalances(planId)).rejects.toMatchObject({
+      details: { reason: 'settlement_incomplete' },
+    });
+    await driver.execute('UPDATE expenses SET sync_conflict = 0 WHERE id = ?', [expense.id]);
     const updated = await services.expenses.updateExpense(planId, expense.id, { amount: 20000, shares: {} });
     expect(updated.amount).toBe(20000);
     await services.expenses.deleteExpense(planId, expense.id);
@@ -333,6 +356,54 @@ describe('Android 本地共享 UI 服务适配器', () => {
     expect(blob.size).toBe(3);
     await services.expenses.deleteReceipt(planId, expense.id, receipt!.id);
     expect(files.size()).toBe(0);
+  });
+
+  it('结算快照遵守 participant 本人范围，旧团队余额入口拒绝 participant', async () => {
+    const accountId = 'acct-settlement-participant';
+    const { services, driver } = await setupSynced(accountId);
+    const { id: planId } = await services.plans.createPlan({
+      title: '成员结算范围',
+      origin: '',
+      destinations: [],
+      travelers: 2,
+      preferences: [],
+      accommodation_standard: '',
+      member_roles: [],
+      notes: '',
+    });
+    await services.members.addAnonymousMember(planId, { displayName: '小李' });
+    const members = await services.members.listMembers(planId);
+    const owner = members.find((member) => member.role === 'owner')!;
+    const participant = members.find((member) => member.display_name === '小李')!;
+    await driver.execute('DELETE FROM sync_member_links WHERE plan_id = ?', [planId]);
+    await driver.execute(
+      'INSERT INTO sync_member_links (plan_id, member_id, account_id) VALUES (?, ?, ?)',
+      [planId, participant.id, accountId],
+    );
+
+    await services.expenses.createExpense(planId, {
+      id: '',
+      occurred_on: '2026-05-01',
+      phase_auto: true,
+      category: '餐饮',
+      payment_method: '微信',
+      payer_id: owner.id,
+      amount: 12000,
+      currency: 'CNY',
+      unit_basis: 'per_group',
+      split_mode: 'equal',
+      participants: [owner.id, participant.id],
+      shares: {},
+    });
+
+    const snapshot = await services.expenses.getSettlementSnapshot(planId);
+    expect(snapshot).toEqual({
+      complete: true,
+      balances: [{ member_id: participant.id, due: 6000, paid: 0, net: -6000 }],
+      transfers: [],
+      balanced: true,
+    });
+    await expect(services.expenses.getSettlementBalances(planId)).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
   it('草稿：导入草稿创建、查看差异、采纳与放弃', async () => {

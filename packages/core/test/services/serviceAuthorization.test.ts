@@ -206,7 +206,6 @@ describe('core 服务账单 self 作用域授权', () => {
     expect(restored.deletedAt).toBeUndefined();
   });
 });
-
 describe('core 服务附件移除归属校验', () => {
   it('participant 不能移除他人付款账单的附件，可移除自己付款账单的附件', async () => {
     const { store, bind, attachments } = await setup();
@@ -342,6 +341,210 @@ describe('core 服务多币种账单口径', () => {
     expect(created.fx_rate).toBeUndefined();
     expect(created.amount_cny).toBe(10000);
     expect(created.shares).toEqual({ 'm-owner': 5000, 'm-part': 5000 });
+  });
+});
+
+describe('core 服务结算快照授权与金额校验', () => {
+  it('participant 账单列表含付款人本人或本人参与的明细，但结算仍使用全量账单', async () => {
+    const { store, bind, expenses } = await setup();
+    bind('m-owner');
+    const ownerExpense = (await store.expenses.findById('p1', 'e-owner'))!;
+    const unrelated = { ...ownerExpense, id: 'e-unrelated', participants: ['m-owner'], shares: { 'm-part': 10000 } };
+    await store.expenses.insert(unrelated);
+    const payerOnly = await expenses.create('p1', {
+      occurred_on: '2026-05-01',
+      category: '购物',
+      payment_method: '微信',
+      payer_id: 'm-part',
+      amount: 3000,
+      currency: 'CNY',
+      unit_basis: 'per_group',
+      split_mode: 'exclude_all',
+      participants: [],
+    });
+
+    bind('m-part');
+    const visible = await expenses.list('p1');
+    expect(visible.map((expense) => expense.id).sort()).toEqual(['e-owner', 'e-part', payerOnly.id]);
+    expect(visible.some((expense) => expense.id === unrelated.id)).toBe(false);
+
+    const snapshot = await expenses.settlementSnapshot('p1');
+    expect(snapshot).toEqual({
+      complete: true,
+      balances: [{ member_id: 'm-part', due: 20000, paid: 10000, net: -10000 }],
+      transfers: [],
+      balanced: true,
+    });
+  });
+
+  it('participant 仅获本人余额、无转账，但 balanced 反映整个结算', async () => {
+    const { store, bind, expenses } = await setup();
+    const first = (await store.expenses.findById('p1', 'e-owner'))!;
+    await store.expenses.update({ ...first, shares: { 'm-owner': 4000, 'm-part': 5000 } });
+    const second = (await store.expenses.findById('p1', 'e-part'))!;
+    await store.expenses.update({ ...second, shares: { 'm-owner': 6000, 'm-part': 5000 } });
+    bind('m-part');
+
+    const snapshot = await expenses.settlementSnapshot('p1');
+    expect(snapshot.balances).toEqual([
+      { member_id: 'm-part', due: 10000, paid: 10000, net: 0 },
+    ]);
+    expect(snapshot.transfers).toEqual([]);
+    expect(snapshot.balanced).toBe(false);
+  });
+
+  it('owner/admin 获全员余额及正常转账建议', async () => {
+    const { store, bind, expenses } = await setup();
+    const second = (await store.expenses.findById('p1', 'e-part'))!;
+    await store.expenses.update({ ...second, payer_id: 'm-owner' });
+    const expectedBalances = [
+      { member_id: 'm-owner', due: 10000, paid: 20000, net: 10000 },
+      { member_id: 'm-admin', due: 0, paid: 0, net: 0 },
+      { member_id: 'm-part', due: 10000, paid: 0, net: -10000 },
+      { member_id: 'm-other', due: 0, paid: 0, net: 0 },
+    ];
+
+    for (const roleMember of ['m-owner', 'm-admin']) {
+      bind(roleMember);
+      expect(await expenses.settlementSnapshot('p1')).toEqual({
+        complete: true,
+        balances: expectedBalances,
+        transfers: [{ from: 'm-part', to: 'm-owner', amount: 10000 }],
+        balanced: true,
+      });
+    }
+  });
+
+  it('team snapshot 保留 active 成员并补齐非 active 的历史结算成员，participant 仍仅本人', async () => {
+    const { store, bind, expenses } = await setup();
+    await store.members.insert({
+      planId: 'p1',
+      id: 'm-former',
+      displayName: '已退出成员',
+      role: 'participant',
+      contactType: 'none',
+      joinedAt: NOW,
+      status: 'left',
+      seq: 5,
+    });
+    const expense = (await store.expenses.findById('p1', 'e-owner'))!;
+    await store.expenses.update({
+      ...expense,
+      shares: { 'm-owner': 2000, 'm-part': 5000, 'm-former': 3000 },
+    });
+
+    bind('m-owner');
+    expect(await expenses.settlementSnapshot('p1')).toEqual({
+      complete: true,
+      balances: [
+        { member_id: 'm-owner', due: 7000, paid: 10000, net: 3000 },
+        { member_id: 'm-admin', due: 0, paid: 0, net: 0 },
+        { member_id: 'm-part', due: 10000, paid: 10000, net: 0 },
+        { member_id: 'm-other', due: 0, paid: 0, net: 0 },
+        { member_id: 'm-former', due: 3000, paid: 0, net: -3000 },
+      ],
+      transfers: [{ from: 'm-former', to: 'm-owner', amount: 3000 }],
+      balanced: true,
+    });
+
+    bind('m-part');
+    expect(await expenses.settlementSnapshot('p1')).toEqual({
+      complete: true,
+      balances: [{ member_id: 'm-part', due: 10000, paid: 10000, net: 0 }],
+      transfers: [],
+      balanced: true,
+    });
+  });
+
+  it('个人支出保留在全账本 total，不混入共同支出金额；删除恢复更新快照', async () => {
+    const { store, bind, expenses } = await setup();
+    const secondExpense = (await store.expenses.findById('p1', 'e-part'))!;
+    await store.expenses.update({ ...secondExpense, payer_id: 'm-owner' });
+    bind('m-owner');
+    await expenses.create('p1', {
+      occurred_on: '2026-05-01',
+      category: '购物',
+      payment_method: '微信',
+      payer_id: 'm-owner',
+      amount: 7000,
+      currency: 'CNY',
+      unit_basis: 'per_group',
+      split_mode: 'exclude_all',
+      participants: [],
+    });
+
+    const withPersonal = await expenses.settlement('p1');
+    expect(withPersonal.complete).toBe(true);
+    expect(withPersonal.total_cents).toBe(27000);
+    expect(withPersonal.settlement_total_cents).toBe(20000);
+    expect(withPersonal.settlement.paid).toEqual({ 'm-owner': 20000 });
+    expect(Object.values(withPersonal.settlement.due).reduce((sum, value) => sum + value, 0)).toBe(20000);
+    expect(withPersonal.personal.team_total).toBe(27000);
+    expect(withPersonal.personal.share_total).toBe(20000);
+
+    await expenses.update('p1', 'e-owner', { amount: 12000, shares: {} });
+    expect(await expenses.settlementSnapshot('p1')).toEqual({
+      complete: true,
+      balances: [
+        { member_id: 'm-owner', due: 11000, paid: 22000, net: 11000 },
+        { member_id: 'm-admin', due: 0, paid: 0, net: 0 },
+        { member_id: 'm-part', due: 11000, paid: 0, net: -11000 },
+        { member_id: 'm-other', due: 0, paid: 0, net: 0 },
+      ],
+      transfers: [{ from: 'm-part', to: 'm-owner', amount: 11000 }],
+      balanced: true,
+    });
+    await expenses.delete('p1', 'e-owner');
+    const afterDelete = await expenses.settlementSnapshot('p1');
+    expect(afterDelete.balances).toEqual([
+      { member_id: 'm-owner', due: 5000, paid: 10000, net: 5000 },
+      { member_id: 'm-admin', due: 0, paid: 0, net: 0 },
+      { member_id: 'm-part', due: 5000, paid: 0, net: -5000 },
+      { member_id: 'm-other', due: 0, paid: 0, net: 0 },
+    ]);
+    expect(afterDelete.transfers).toEqual([{ from: 'm-part', to: 'm-owner', amount: 5000 }]);
+    expect(afterDelete.balanced).toBe(true);
+    await expenses.restore('p1', 'e-owner');
+    expect(await expenses.settlementSnapshot('p1')).toEqual({
+      complete: true,
+      balances: [
+        { member_id: 'm-owner', due: 11000, paid: 22000, net: 11000 },
+        { member_id: 'm-admin', due: 0, paid: 0, net: 0 },
+        { member_id: 'm-part', due: 11000, paid: 0, net: -11000 },
+        { member_id: 'm-other', due: 0, paid: 0, net: 0 },
+      ],
+      transfers: [{ from: 'm-part', to: 'm-owner', amount: 11000 }],
+      balanced: true,
+    });
+  });
+
+  it('逐笔异常即使总净额可抵消也标为未对平', async () => {
+    const { store, bind, expenses } = await setup();
+    bind('m-owner');
+    const source = (await store.expenses.findById('p1', 'e-owner'))!;
+    await store.expenses.update({ ...source, shares: { 'm-owner': 4000, 'm-part': 5000 } });
+    const second = (await store.expenses.findById('p1', 'e-part'))!;
+    await store.expenses.update({ ...second, shares: { 'm-owner': 6000, 'm-part': 5000 } });
+
+    const snapshot = await expenses.settlementSnapshot('p1');
+    expect(snapshot.balances).toEqual([
+      { member_id: 'm-owner', due: 10000, paid: 10000, net: 0 },
+      { member_id: 'm-admin', due: 0, paid: 0, net: 0 },
+      { member_id: 'm-part', due: 10000, paid: 10000, net: 0 },
+      { member_id: 'm-other', due: 0, paid: 0, net: 0 },
+    ]);
+    expect(snapshot.transfers).toEqual([]);
+    expect(snapshot.balanced).toBe(false);
+    expect(snapshot.complete).toBe(true);
+  });
+
+  it('participant 没有 settlement:view，拒绝全量 settlement 旧入口', async () => {
+    const { bind, expenses } = await setup();
+    bind('m-part');
+    await expect(expenses.settlement('p1')).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      details: { capability: 'settlement:view', actual_role: 'participant' },
+    });
   });
 });
 

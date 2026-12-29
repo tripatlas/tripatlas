@@ -84,7 +84,7 @@ async function setup(transport?: AiTransport) {
 
 describe('local workspace app', () => {
   it('runs the local plan → version → expense → settlement flow and persists across reopen', async () => {
-    const { app, dir, driver } = await setup();
+    const { app, dir, driver, store } = await setup();
     const info = await app.workspace.info();
     expect(info.mode).toBe('local');
     const plan = await app.plans.create({
@@ -122,13 +122,66 @@ describe('local workspace app', () => {
       payer_id: members[0]!.id, amount: 10000, unit_basis: 'per_group', split_mode: 'equal',
       participants: [members[0]!.id, friend.id],
     });
+    const debtExpense = await app.expenses.create(plan.id, {
+      occurred_on: '2026-05-02', category: '餐饮', payment_method: '微信',
+      payer_id: members[0]!.id, amount: 10000, unit_basis: 'per_group', split_mode: 'by_amount',
+      participants: [members[0]!.id, friend.id], shares: { [members[0]!.id]: 0, [friend.id]: 10000 },
+    });
     expect(expense.shares[members[0]!.id]).toBe(5000);
     expect(expense.shares[friend.id]).toBe(5000);
 
+    const conflicts = await store.expenses.listSettlementByPlan(plan.id);
+    expect(conflicts.complete).toBe(true);
+    expect(conflicts.records).toHaveLength(2);
     const settlement = await app.expenses.settlement(plan.id);
-    expect(settlement.total_cents).toBe(10000);
+    expect(settlement.total_cents).toBe(20000);
+    expect(settlement.complete).toBe(true);
     expect(settlement.settlement.balanced).toBe(true);
-    expect(settlement.settlement.transfers[0]).toMatchObject({ from: friend.id, to: members[0]!.id, amount: 5000 });
+    expect(settlement.settlement.transfers[0]).toMatchObject({ from: friend.id, to: members[0]!.id, amount: 15000 });
+    expect(await app.expenses.settlementSnapshot(plan.id)).toMatchObject({
+      complete: true,
+      balanced: true,
+      transfers: [{ from: friend.id, to: members[0]!.id, amount: 15000 }],
+    });
+
+    await driver.execute(
+      'UPDATE expenses SET deleted_at = ?, sync_conflict = 1 WHERE plan_id = ? AND id = ?',
+      ['2026-05-03T00:00:00.000Z', plan.id, expense.id],
+    );
+    const duringConflict = await store.expenses.listSettlementByPlan(plan.id);
+    expect(duringConflict).toEqual({
+      records: [expect.objectContaining({ id: debtExpense.id })],
+      complete: false,
+    });
+    const incompleteSettlement = await app.expenses.settlement(plan.id);
+    expect(incompleteSettlement.complete).toBe(false);
+    expect(incompleteSettlement.settlement.balanced).toBe(true);
+    expect(incompleteSettlement.settlement.net[friend.id]).toBe(-10000);
+    expect(incompleteSettlement.settlement.transfers).toEqual([]);
+    expect(await app.expenses.settlementSnapshot(plan.id)).toEqual({
+      complete: false,
+      balanced: true,
+      transfers: [],
+      balances: [
+        { member_id: members[0]!.id, due: 0, paid: 10000, net: 10000 },
+        { member_id: friend.id, due: 10000, paid: 0, net: -10000 },
+      ],
+    });
+
+    await driver.execute(
+      'UPDATE expenses SET deleted_at = NULL, sync_conflict = 0 WHERE plan_id = ? AND id = ?',
+      [plan.id, expense.id],
+    );
+    const resolved = await app.expenses.settlement(plan.id);
+    expect(resolved.complete).toBe(true);
+    expect(resolved.settlement.transfers).toEqual([
+      { from: friend.id, to: members[0]!.id, amount: 15000 },
+    ]);
+    expect(await app.expenses.settlementSnapshot(plan.id)).toMatchObject({
+      complete: true,
+      balanced: true,
+      transfers: [{ from: friend.id, to: members[0]!.id, amount: 15000 }],
+    });
 
     await driver.close();
     const reopened = createNodeSqliteDriver(join(dir, 'workspace.db'));
@@ -144,7 +197,7 @@ describe('local workspace app', () => {
     const summaries = await reopenedApp.plans.list();
     expect(summaries).toHaveLength(1);
     expect(summaries[0]?.itinerary_version_count).toBe(1);
-    expect(summaries[0]?.expense_total_cents).toBe(10000);
+    expect(summaries[0]?.expense_total_cents).toBe(20000);
     // 预算估算口径：去程高铁 73–100/人 ×2（146–200）+ 3 晚 100–200/组（300–600）
     // + 第 1 天晚餐 50–100/人 ×2（100–200）= 546–1000，估算取 avg(546, 1000) = 773。
     expect(summaries[0]?.budget_estimate_yuan).toBe(773);

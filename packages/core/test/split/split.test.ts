@@ -1,11 +1,12 @@
 /**
- * B2. 分摊与结算：余数确定性、最少转账、双人均口径。
+ * B2. 分摊与结算：余数确定性、按余额排序生成转账建议、双人均口径。
  */
 import { describe, expect, it } from 'vitest';
 
 import {
   personalStats,
   settle,
+  settleExpenses,
   SPLIT_SUM_MISMATCH,
   SplitSumMismatchError,
   splitByAmount,
@@ -132,7 +133,22 @@ describe('B2 · 其他分摊方式', () => {
   });
 });
 
-describe('B2 · 结算最少转账（贪心净额抵消）', () => {
+describe('B2 · 结算按余额排序', () => {
+  const common: Expense = {
+    id: 'common',
+    occurred_on: '2031-05-01',
+    phase_auto: true,
+    category: '餐饮',
+    payment_method: '现金',
+    split_mode: 'equal',
+    payer_id: 'A',
+    amount: 300,
+    currency: 'CNY',
+    unit_basis: 'per_group',
+    participants: ['A', 'B', 'C'],
+    shares: { A: 100, B: 100, C: 100 },
+  };
+
   it('构造需要 2 笔转账的样例，输出恰好 2 笔', () => {
     // 应付：A 100 / B 200 / C 300；已付：A 600 / B 0 / C 0
     const shares = [
@@ -196,8 +212,165 @@ describe('B2 · 结算最少转账（贪心净额抵消）', () => {
 
   it('已结清时无需转账', () => {
     const result = settle([{ member_id: 'A', amount: 100 }], { A: 100 });
+    expect(result.balanced).toBe(true);
     expect(result.transfers).toHaveLength(0);
     expect(result.net['A']).toBe(0);
+  });
+
+  it('逐笔结算只计入共同支出，个人支出不影响付款和份额', () => {
+    const personal: Expense = {
+      ...common,
+      id: 'personal',
+      category: '购物',
+      split_mode: 'exclude_all',
+      payer_id: 'B',
+      amount: 900,
+      participants: [],
+      shares: { A: 0, B: 0, C: 0 },
+    };
+
+    const result = settleExpenses([common, personal]);
+
+    expect(result.due).toEqual({ A: 100, B: 100, C: 100 });
+    expect(result.paid).toEqual({ A: 300 });
+    expect(result.net).toEqual({ A: 200, B: -100, C: -100 });
+    expect(result.balanced).toBe(true);
+  });
+
+  it('聚合入口不按零份额推断个人支出，未对平时保留诊断且禁止转账', () => {
+    const result = settle(
+      [
+        { member_id: 'A', amount: 0 },
+        { member_id: 'B', amount: 100 },
+      ],
+      { A: 900, B: 0 },
+    );
+
+    expect(result.due).toEqual({ A: 0, B: 100 });
+    expect(result.paid).toEqual({ A: 900, B: 0 });
+    expect(result.net).toEqual({ A: 900, B: -100 });
+    expect(result.balanced).toBe(false);
+    expect(result.transfers).toEqual([]);
+  });
+
+  it('单笔共同支出份额不足时保留诊断且禁止转账', () => {
+    const result = settleExpenses([
+      { ...common, amount: 10000, participants: ['B'], shares: { B: 8000 } },
+    ]);
+    expect(result).toEqual({
+      paid: { A: 10000 },
+      due: { B: 8000 },
+      net: { A: 10000, B: -8000 },
+      balanced: false,
+      transfers: [],
+    });
+  });
+
+  it('两笔共同支出的份额误差互抵时仍禁止转账', () => {
+    const result = settleExpenses([
+      { ...common, id: 'under', amount: 10000, participants: ['B'], shares: { B: 8000 } },
+      {
+        ...common, id: 'over', amount: 3000, amount_cny: 10000, currency: 'USD',
+        payer_id: 'B', participants: ['B'], shares: { B: 12000 },
+      },
+    ]);
+    expect(result).toEqual({
+      paid: { A: 10000, B: 10000 },
+      due: { B: 20000 },
+      net: { A: 10000, B: -10000 },
+      balanced: false,
+      transfers: [],
+    });
+  });
+
+  it.each([0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
+    '金额 %s 不是合法的安全整数分，保留诊断但禁止转账',
+    (amount) => {
+      const result = settle(
+        [{ member_id: 'A', amount }, { member_id: 'B', amount: 100 }],
+        { A: amount, C: 100 },
+      );
+      expect(result.paid).toEqual({ A: amount, C: 100 });
+      expect(result.due).toEqual({ A: amount, B: 100 });
+      expect(result.net).toEqual({ A: Number.isFinite(amount) ? 0 : Number.NaN, B: -100, C: 100 });
+      expect(result.balanced).toBe(false);
+      expect(result.transfers).toEqual([]);
+    },
+  );
+
+  it('逐笔共同支出虽可聚合成整数，小数分账单仍禁止转账', () => {
+    const result = settleExpenses([
+      { ...common, id: 'half-1', amount: 0.5, participants: ['B'], shares: { B: 0.5 } },
+      { ...common, id: 'half-2', amount: 0.5, participants: ['B'], shares: { B: 0.5 } },
+    ]);
+    expect(result).toEqual({
+      paid: { A: 1 }, due: { B: 1 }, net: { A: 1, B: -1 }, balanced: false, transfers: [],
+    });
+  });
+
+  it('逐笔金额安全但成员汇总超出安全整数范围时禁止转账', () => {
+    const result = settleExpenses([
+      { ...common, id: 'max', amount: Number.MAX_SAFE_INTEGER, participants: ['B'], shares: { B: Number.MAX_SAFE_INTEGER } },
+      { ...common, id: 'extra', amount: 2, participants: ['B'], shares: { B: 2 } },
+    ]);
+    expect(result.balanced).toBe(false);
+    expect(result.transfers).toEqual([]);
+  });
+
+  it('单人净额均安全时，整本大额汇总也不能吞掉一分差额', () => {
+    const max = Number.MAX_SAFE_INTEGER;
+    const result = settle(
+      [
+        { member_id: 'A', amount: 0 },
+        { member_id: 'B', amount: 0 },
+        { member_id: 'C', amount: max },
+        { member_id: 'D', amount: 1 },
+      ],
+      { A: max, B: 2 },
+    );
+    expect(result.net).toEqual({ A: max, B: 2, C: -max, D: -1 });
+    expect(result.balanced).toBe(false);
+    expect(result.transfers).toEqual([]);
+  });
+
+  it('逐笔按人民币分守恒，执行转账建议后每人净额清零', () => {
+    const result = settleExpenses([
+      { ...common, amount: 101, shares: { A: 34, B: 34, C: 33 } },
+      {
+        ...common, id: 'foreign', amount: 23, amount_cny: 151, currency: 'USD',
+        payer_id: 'C', participants: ['A', 'B'], shares: { A: 76, B: 75 },
+      },
+    ]);
+
+    expect(Object.values(result.due).reduce((sum, value) => sum + value, 0)).toBe(252);
+    expect(Object.values(result.paid).reduce((sum, value) => sum + value, 0)).toBe(252);
+    expect(Object.values(result.net).reduce((sum, value) => sum + value, 0)).toBe(0);
+    expect(result.balanced).toBe(true);
+    expect(result.transfers).toEqual([
+      { from: 'B', to: 'C', amount: 109 },
+      { from: 'A', to: 'C', amount: 9 },
+    ]);
+
+    const after = { ...result.net };
+    for (const { from, to, amount } of result.transfers) {
+      after[from] = (after[from] ?? 0) + amount;
+      after[to] = (after[to] ?? 0) - amount;
+    }
+    expect(after).toEqual({ A: 0, B: 0, C: 0 });
+  });
+
+  it('对平的负整数分退款仍参与结算', () => {
+    const result = settleExpenses([
+      common,
+      { ...common, id: 'refund', amount: -30, shares: { A: -10, B: -10, C: -10 } },
+    ]);
+    expect(result).toEqual({
+      due: { A: 90, B: 90, C: 90 },
+      paid: { A: 270 },
+      net: { A: 180, B: -90, C: -90 },
+      balanced: true,
+      transfers: [{ from: 'B', to: 'A', amount: 90 }, { from: 'C', to: 'A', amount: 90 }],
+    });
   });
 });
 
@@ -252,6 +425,10 @@ describe('B2 · 双人均口径', () => {
     expect(stats.share_per_capita).toBe(10000);
     expect(stats.same).toBe(false);
     expect(stats.team_per_capita).not.toBe(stats.share_per_capita);
+    // 历史个人记录即便残留份额，也不能抬高参与结算的金额。
+    expect(personalStats(expenses.map((expense) => expense.split_mode === 'exclude_all'
+      ? { ...expense, shares: { m1: 20000 } }
+      : expense), members)).toEqual(stats);
   });
 
   it('无排除成员时两个口径相等', () => {

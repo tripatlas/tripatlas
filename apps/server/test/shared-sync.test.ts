@@ -633,6 +633,22 @@ describe('共享计划同步 API', () => {
       ),
     ).toBe(true);
 
+    // 两台设备并行写同一账单：受邀成员没有净额，仍须确认不完整结算下的移除。
+    const register = 'expense/exp_member_removal_conflict/revision';
+    for (const amount of [2000, 3000]) {
+      const pushed = await push(adminDevice, [pushOp(libraryId, 'm_admin', [
+        { register, value: expenseRevision('m_admin', amount, '移除时仍有账单冲突') },
+      ], 'test:member-removal-conflict')]);
+      expect((pushed['results'] as Array<Record<string, unknown>>)[0]?.['status']).toBe('accepted');
+    }
+    const blocked = await api.delete(`/api/plans/${planId}/members/${guestMemberId}`).set(auth(owner.token));
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error).toMatchObject({
+      code: 'MEMBER_UNSETTLED_BALANCE',
+      details: { member_id: guestMemberId, balanced: true, complete: false, reason: 'settlement_incomplete' },
+    });
+    expect(blocked.body.error.details).not.toHaveProperty('net');
+
     const removed = await api
       .delete(`/api/plans/${planId}/members/${guestMemberId}?confirm=true`)
       .set(auth(owner.token));
@@ -648,6 +664,19 @@ describe('共享计划同步 API', () => {
       [planId, guestMemberId],
     );
     expect(memberRow.rows[0]?.status).toBe('left');
+
+    const removalAudit = await harness.db.query<{ reason: string; before_snapshot: string; after_snapshot: string }>(
+      "SELECT reason, before_snapshot, after_snapshot FROM audit_log WHERE action = 'plan.member.remove' AND target_id = ?",
+      [guestMemberId],
+    );
+    expect(removalAudit.rows).toHaveLength(1);
+    expect(removalAudit.rows[0]!.reason).toContain('已二次确认移除');
+    expect(JSON.parse(removalAudit.rows[0]!.before_snapshot)).toMatchObject({
+      settlement: { balanced: true, complete: false, reason: 'settlement_incomplete' },
+    });
+    expect(JSON.parse(removalAudit.rows[0]!.after_snapshot)).toMatchObject({
+      status: 'left', untrusted_settlement_confirmed: true,
+    });
 
     const ops = await harness.db.query<{ op_type: string; actor_member_id: string }>(
       "SELECT op_type, actor_member_id FROM sync_ops WHERE plan_id = ? AND op_type LIKE 'member.%' ORDER BY library_seq DESC",

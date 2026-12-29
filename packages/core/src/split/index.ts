@@ -2,10 +2,10 @@
  * 分摊与结算引擎（纯函数，无 UI / 无 DOM 依赖）。
  * ---------------------------------------------------------------
  * 【核心口径】
- * 1. **Σ 份额 === 总额**（单位：分）：任何分摊方式的输出都必须满足该恒等式。
+ * 1. **Σ 份额 === 总额**（单位：分）：共同支出逐笔守恒，个人支出不参与结算。
  * 2. **余数确定性**：除不尽时按成员列表的**固定顺序**依次 +1 分，
  * 同样的输入永远得到同样的分配（可复现、可对账）。
- * 3. **结算最少转账**：按结算口径给出的贪心净额抵消，先把每个人算成净额，
+ * 3. **结算按余额排序**：先把每个人算成净额，再按余额排序配对债权人与债务人，
  * 再用"债权人首位 ↔ 债务人首位"配对，转账额取两者剩余额较小者。
  * 4. **双人均口径**：团队人均（团队总额 ÷ N）与分摊口径人均（Σ 每人份额 ÷ N）
  * 是两个不同的值，有排除成员时二者不等，两个值都必须能算出来。
@@ -13,6 +13,13 @@
 
 import type { Expense, Member, Settlement, SettlementTransfer } from '../types/index.js';
 import { assertIntegerAmount, perPerson, ratioShares } from '../money/index.js';
+import { AppError } from '../errors.js';
+
+/** 只返回余额的兼容接口无法表达暂计状态，不得把诊断数据作为确定余额返回。 */
+export function requireConfirmedSettlement(complete: boolean, balanced: boolean): void {
+  if (!complete) throw new AppError('CONFLICT', '账单数据不完整，请先解决同步冲突', { reason: 'settlement_incomplete' });
+  if (!balanced) throw new AppError('CONFLICT', '账单金额未对平，请先核对分摊', { reason: 'settlement_unbalanced' });
+}
 
 /** 一份份额（成员 id → 该人份额，单位：分）。 */
 export interface Share {
@@ -196,14 +203,14 @@ export function sumShares(shares: readonly Share[]): number {
 }
 
 /**
- * 结算：算出最少转账笔数（结算口径）。
+ * 结算：按余额排序生成转账建议（结算口径）。
  *
  * 步骤：
  * 1. 应付 `due(m)` = Σ 其份额；
  * 2. 已付 `paid(m)` = Σ 其作为付款人的账单总额（由调用方以 `payers` 传入）；
  * 3. 净额 `net(m)` = paid − due（> 0 应收，< 0 应付，= 0 已结清）；
- * 4. 自检 `Σ net = 0`；
- * 5. 债权人与债务人各自按金额绝对值降序，首位配对，转账额取较小剩余额。
+ * 4. 自检金额均为安全整数分且 `Σ net = 0`；否则仅返回诊断；
+ * 5. 债权人与债务人各自按余额排序，首位配对，转账额取较小剩余额。
  *
  * @param shares 全体份额（每人可有多条，取求和）
  * @param payers 成员 id → 已付金额（分）
@@ -212,45 +219,44 @@ export function settle(
   shares: readonly Share[],
   payers: Record<string, number>,
 ): Settlement {
-  const due: Record<string, number> = {};
-  const paid: Record<string, number> = {};
-  const net: Record<string, number> = {};
-
+  const due = new Map<string, number>();
+  const paid = new Map<string, number>();
+  let valid = true;
   for (const share of shares) {
-    due[share.member_id] = (due[share.member_id] ?? 0) + share.amount;
+    if (!addSettlementAmount(due, share.member_id, share.amount)) valid = false;
   }
   for (const [memberId, amount] of Object.entries(payers)) {
-    paid[memberId] = (paid[memberId] ?? 0) + amount;
+    if (!addSettlementAmount(paid, memberId, amount)) valid = false;
   }
+  return settleBalances(due, paid, valid);
+}
 
-  /**
-   * 【个人私有支出不进入团队结算】（分摊算法「不分摊」/ 数值基线中的「个人私有支出两侧都不计入」条目）
-   *
-   * 判定依据是**成员是否出现在分摊快照里**：
-   * - 出现在快照里、但总份额为 0 → 说明他被**排除**在这笔支出之外
-   * （分摊算法 的 `exclude_all` / 排除成员）。他为此付出的钱属于**个人私有支出**，
-   * 不进入团队结算；否则他会**凭空成为债权人**，让其他成员替他的私有支出买单。
-   * - 根本没出现在快照里 → 他只是**替别人垫付**（如 B 替 A 付了 A 那份），
-   * 这笔钱要通过结算收回，因此照常计入已付。
-   */
-  const shareMembers = new Set<string>();
-  for (const share of shares) {
-    shareMembers.add(share.member_id);
-  }
-  for (const memberId of Object.keys(paid)) {
-    if ((due[memberId] ?? 0) === 0 && shareMembers.has(memberId)) {
-      paid[memberId] = 0;
-    }
-  }
+/** 即使分值无效也继续累计，以便返回诊断。 */
+function addSettlementAmount(totals: Map<string, number>, memberId: string, amount: number): boolean {
+  const total = (totals.get(memberId) ?? 0) + amount;
+  totals.set(memberId, total);
+  return Number.isSafeInteger(amount) && Number.isSafeInteger(total);
+}
 
-  const memberIds = new Set<string>([...Object.keys(due), ...Object.keys(paid)]);
-  let netSum = 0;
+function settleBalances(
+  dueByMember: ReadonlyMap<string, number>,
+  paidByMember: ReadonlyMap<string, number>,
+  valid: boolean,
+): Settlement {
+  const due = Object.fromEntries(dueByMember);
+  const paid = Object.fromEntries(paidByMember);
+  const netByMember = new Map<string, number>();
+  const memberIds = new Set([...dueByMember.keys(), ...paidByMember.keys()]);
+  // 即使每人的净额都安全，中间求和仍可能超过安全整数范围并吞掉一分差额。
+  let netSum = 0n;
   for (const memberId of memberIds) {
-    const value = (paid[memberId] ?? 0) - (due[memberId] ?? 0);
-    net[memberId] = value;
-    netSum += value;
+    const value = (paidByMember.get(memberId) ?? 0) - (dueByMember.get(memberId) ?? 0);
+    netByMember.set(memberId, value);
+    if (Number.isSafeInteger(value)) netSum += BigInt(value);
+    else valid = false;
   }
-  const balanced = netSum === 0;
+  const net = Object.fromEntries(netByMember);
+  if (!valid || netSum !== 0n) return { due, paid, net, transfers: [], balanced: false };
 
   const creditors = Object.entries(net)
     .filter(([, value]) => value > 0)
@@ -278,7 +284,37 @@ export function settle(
     if (debtor.remaining === 0) debtorIndex += 1;
   }
 
-  return { due, paid, net, transfers, balanced };
+  return { due, paid, net, transfers, balanced: true };
+}
+
+/**
+ * 按逐笔账单结算团队共同支出。
+ *
+ * `exclude_all` 表示个人支出：该笔账单的付款和份额都不会进入团队结算。
+ * 其他分摊方式按该笔账单的 `shares` 与 `amount_cny ?? amount` 累计；任一笔份额未对平即不生成转账建议。
+ *
+ * @param expenses 逐笔账单
+ */
+export function settleExpenses(expenses: readonly Expense[]): Settlement {
+  const due = new Map<string, number>();
+  const paid = new Map<string, number>();
+  let valid = true;
+
+  for (const expense of expenses) {
+    if (expense.split_mode === 'exclude_all') continue;
+
+    const amount = expense.amount_cny ?? expense.amount;
+    if (!addSettlementAmount(paid, expense.payer_id, amount)) valid = false;
+    let shareTotal = 0;
+    for (const [memberId, shareAmount] of Object.entries(expense.shares)) {
+      if (!addSettlementAmount(due, memberId, shareAmount)) valid = false;
+      shareTotal += shareAmount;
+      if (!Number.isSafeInteger(shareTotal)) valid = false;
+    }
+    if (shareTotal !== amount) valid = false;
+  }
+
+  return settleBalances(due, paid, valid);
 }
 
 /**
@@ -319,6 +355,7 @@ export function personalStats(
   let shareTotal = 0;
   for (const expense of expenses) {
     teamTotal += expense.amount_cny ?? expense.amount;
+    if (expense.split_mode === 'exclude_all') continue;
     for (const amount of Object.values(expense.shares)) {
       shareTotal += amount;
     }

@@ -194,7 +194,8 @@ function toShareRecord(shares: readonly Share[]): Record<string, number> {
  * 按分摊方式计算份额快照并校验总额。
  *
  * @param input 金额、方式与自定义份额/比例。
- * @param participants 参与分摊的成员（接口层已校验为有效成员）。
+ * @param participants 参与分摊的成员（接口层已校验为有效成员）。`equal` 等共同支出模式
+ *   可以传入成员子集；`exclude_all` 忽略该列表并始终生成全员 0 份额。
  * @param order 成员排序键（为空时退化为成员表顺序）。
  * @param memberIds 全部有效成员 id（`exclude_all` 需要全员 0 份额）。
  */
@@ -308,7 +309,7 @@ export function computeExpenseShares(
         break;
       }
       case 'exclude_all': {
-        // 不分摊：全员 0 份额（该笔为个人私有支出）。
+        // 不分摊：全员 0 份额（该笔为个人私有支出）；participants 不会变成共同支出。
         const allMembers = [...memberIds];
         shares = toShareRecord(splitExcludeAll(total, allMembers, allMembers, memberOrder));
         break;

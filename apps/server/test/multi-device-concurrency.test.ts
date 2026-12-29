@@ -389,7 +389,7 @@ describe('真实多端并发场景', () => {
     expect(listDuring.body).toEqual([]);
     const settlementDuring = await api().get(`/api/plans/${device.planId}/settlement`).set(owner);
     expect(settlementDuring.status).toBe(200);
-    expect(settlementDuring.body['team_total']).toBe(0);
+    expect(settlementDuring.body).toMatchObject({ team_total: 0, balances: [], transfers: [], balanced: true, complete: false });
     const summaryDuring = await api()
       .get(`/api/plans/${device.planId}/expenses/summary?group=category`)
       .set(owner);
@@ -429,7 +429,13 @@ describe('真实多端并发场景', () => {
     expect(listAfter.body[0]).toMatchObject({ id: expenseId, amount: 30000, note: '手机改的 300 元' });
     const settlementAfter = await api().get(`/api/plans/${device.planId}/settlement`).set(owner);
     expect(settlementAfter.status).toBe(200);
-    expect(settlementAfter.body['team_total']).toBe(30000);
+    expect(settlementAfter.body).toMatchObject({
+      team_total: 30000,
+      balances: [{ member_id: device.ownerMemberId, due: 30000, paid: 30000, net: 0 }],
+      transfers: [],
+      balanced: true,
+      complete: true,
+    });
     const rowAfter = await harness.db.query<Record<string, unknown>>(
       'SELECT sync_conflict FROM expenses WHERE id = ?',
       [expenseId],

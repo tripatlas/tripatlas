@@ -158,7 +158,7 @@ export const SPLIT_MODE_LABELS: Readonly<Record<SplitMode, string>> = {
   equal: '均分',
   by_amount: '按金额',
   by_ratio: '按比例',
-  exclude_all: '排除成员',
+  exclude_all: '个人支出',
 };
 
 /** 计划内角色（成员 Member，不含平台级角色）。 */

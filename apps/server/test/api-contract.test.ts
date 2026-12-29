@@ -484,6 +484,8 @@ describe('接口契约（服务端接口清单）', () => {
         .get(`/api/plans/${planId}/settlement`)
         .set('Authorization', `Bearer ${ownerToken}`);
       expect(settlement.status).toBe(200);
+      expect(settlement.body['balanced']).toBe(true);
+      expect(settlement.body['complete']).toBe(true);
       expect(settlement.body['team_total']).toBeDefined();
 
       const mine = await harness
@@ -491,7 +493,7 @@ describe('接口契约（服务端接口清单）', () => {
         .get(`/api/plans/${planId}/expenses/mine`)
         .set('Authorization', `Bearer ${ownerToken}`);
       expect(mine.status).toBe(200);
-      expect(mine.body['balances']).toBeDefined();
+      expect(mine.body).toMatchObject({ balanced: true, complete: true, balances: { member_id: ownerMemberId } });
     });
 
     it('participant 响应里**不存在** team_total', async () => {
@@ -501,6 +503,62 @@ describe('接口契约（服务端接口清单）', () => {
         .set('Authorization', `Bearer ${memberToken}`);
       expect(response.status).toBe(200);
       expect(Object.keys(response.body as Record<string, unknown>)).not.toContain('team_total');
+      expect(response.body).toMatchObject({ balanced: true, transfers: [], balances: [{ member_id: memberMemberId }] });
+    });
+
+    it('历史账单份额不完整时保留诊断、阻止转账，受限成员仍只能读取本人余额', async () => {
+      const base = `/api/plans/${planId}`;
+      const auth = { Authorization: `Bearer ${ownerToken}` };
+      const before = await harness.request().get(`${base}/settlement`).set(auth).expect(200);
+      const ownerNetBefore = (before.body['balances'] as Array<{ member_id: string; net: number }>)
+        .find((balance) => balance.member_id === ownerMemberId)?.net ?? 0;
+      const created = await harness.request().post(`${base}/expenses`).set(auth).send({
+        occurred_on: '2027-02-01', category: '餐饮', payment_method: '现金',
+        payer_id: ownerMemberId, amount: 10000, unit_basis: 'per_group',
+        split_mode: 'equal', participants: [memberMemberId],
+      });
+      expect(created.status).toBe(201);
+      const id = String(created.body['id']);
+      let validId = '';
+      try {
+        // 写入接口拒绝不守恒的份额，直接模拟读取有缺损的历史记录。
+        await harness.db.exec('UPDATE expenses SET shares_json = ? WHERE id = ?', [
+          JSON.stringify({ [memberMemberId]: 8000 }), id,
+        ]);
+        const team = await harness.request().get(`${base}/settlement`).set(auth).expect(200);
+        expect(team.body).toMatchObject({ balanced: false, transfers: [] });
+        expect(team.body.balances.reduce((sum: number, b: { net: number }) => sum + b.net, 0)).toBe(2000);
+        const self = await harness.request().get(`${base}/settlement`)
+          .set('Authorization', `Bearer ${memberToken}`).expect(200);
+        expect(self.body).toMatchObject({ balanced: false, transfers: [], balances: [{ member_id: memberMemberId }] });
+        expect(self.body).not.toHaveProperty('team_total');
+        const mine = await harness.request().get(`${base}/expenses/mine`).set(auth).expect(200);
+        expect(mine.body).toMatchObject({ balanced: false, to_pay: 0, to_receive: 0 });
+        expect(mine.body['balances']).toMatchObject({ member_id: ownerMemberId, net: ownerNetBefore + 10000 });
+
+        // 隔离缺损账单后剩余账本本身平衡，但结算仍不完整：不提供建议。
+        const valid = await harness.request().post(`${base}/expenses`).set(auth).send({
+          occurred_on: '2027-02-02', category: '餐饮', payment_method: '现金',
+          payer_id: ownerMemberId, amount: 2000, unit_basis: 'per_group',
+          split_mode: 'by_amount', participants: [memberMemberId], shares: { [memberMemberId]: 2000 },
+        });
+        expect(valid.status).toBe(201);
+        validId = String(valid.body['id']);
+        await harness.db.exec('UPDATE expenses SET sync_conflict = 1 WHERE id = ?', [id]);
+        const partial = await harness.request().get(`${base}/settlement`).set(auth).expect(200);
+        expect(partial.body).toMatchObject({ complete: false, balanced: true, transfers: [] });
+        const partialMine = await harness.request().get(`${base}/expenses/mine`).set(auth).expect(200);
+        expect(partialMine.body).toMatchObject({ complete: false, balanced: true, to_pay: 0, to_receive: 0 });
+        expect(partialMine.body['balances']).toMatchObject({ member_id: ownerMemberId, net: ownerNetBefore + 2000 });
+        await harness.db.exec('UPDATE expenses SET sync_conflict = 0 WHERE id = ?', [id]);
+      } finally {
+        await harness.db.exec('UPDATE expenses SET sync_conflict = 0 WHERE id = ?', [id]);
+        await harness.request().delete(`${base}/expenses/${id}`).set(auth).expect(204);
+        if (validId) await harness.request().delete(`${base}/expenses/${validId}`).set(auth).expect(204);
+      }
+      const restored = await harness.request().get(`${base}/settlement`).set(auth).expect(200);
+      expect(restored.body.balanced).toBe(true);
+      expect(restored.body.complete).toBe(true);
     });
 
     it('participant 仅可按天查看自己的汇总', async () => {

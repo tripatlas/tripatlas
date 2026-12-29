@@ -46,7 +46,7 @@ import type {
   DraftView,
   InvitationResult,
 } from './drafts.js';
-import type { ExpenseQuery, Receipt } from './expenses.js';
+import type { ExpenseQuery, Receipt, SettlementResponse } from './expenses.js';
 import type {
   AiCatalogAutoRefreshInput,
   AiCatalogView,
@@ -349,11 +349,11 @@ export interface OnlineCollaborationServices {
   acceptInvitation(token: string): Promise<OnlineMember>;
   /** 账号成员角色变更（已绑定/共享计划由服务端命令层处理）。 */
   updateMemberRole?(planId: string, memberId: string, role: MemberRole): Promise<void>;
-  /** 移除账号成员（未结清余额需确认）。 */
+  /** 移除账号成员（有未结清余额或账目无法确认时需二次确认）。 */
   removeMember?(planId: string, memberId: string, confirm?: boolean): Promise<void>;
   /** 转移计划所有权（已绑定/共享计划由在线服务端执行计划库迁移）。 */
   transferOwnership?(planId: string, toMemberId: string): Promise<void>;
-  /** 当前账号成员主动退出计划（未结清余额需确认）。 */
+  /** 当前账号成员主动退出计划（有未结清余额或账目无法确认时需二次确认）。 */
   leavePlan?(planId: string, confirm?: boolean): Promise<void>;
   /** 解除成员的账号链接（保留成员档案转为匿名成员）。 */
   unlinkMember?(planId: string, memberId: string): Promise<void>;
@@ -396,6 +396,9 @@ export interface SharedItineraryServices {
   ): Promise<OnlineItineraryVersionMutationResult>;
 }
 
+/** 全局校验状态和授权可见的结算数据；participant 仅含本人余额，不含转账。 */
+export type ExpenseSettlementSnapshot = Pick<SettlementResponse, 'balances' | 'transfers' | 'balanced' | 'complete'>;
+
 /** 共享账单域端口（票据随账单接口提供，附件元数据见附件端口）。 */
 export interface SharedExpenseServices {
   listExpenses(planId: string, query?: ExpenseQuery): Promise<Expense[]>;
@@ -403,9 +406,12 @@ export interface SharedExpenseServices {
     planId: string,
     query?: Omit<ExpenseQuery, 'page' | 'pageSize'>,
   ): Promise<Expense[]>;
+  /** @deprecated 不携带校验状态，异常账目会拒绝读取。改用 getSettlementSnapshot，最早于 2.0.0 移除。 */
   getSettlementBalances(
     planId: string,
   ): Promise<Array<{ member_id: string; due: number; paid: number; net: number }>>;
+  /** 结算视图的可信状态与角色可见数据。 */
+  getSettlementSnapshot(planId: string): Promise<ExpenseSettlementSnapshot>;
   createExpense(planId: string, expense: Expense): Promise<Expense>;
   updateExpense(planId: string, expenseId: string, patch: Partial<Expense>): Promise<Expense>;
   deleteExpense(planId: string, expenseId: string): Promise<void>;

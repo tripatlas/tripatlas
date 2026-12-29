@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Trip } from '@tripatlas/core';
@@ -104,34 +104,57 @@ function makeServices(): OnlineServices {
     },
     drafts: {
       ...base.drafts,
-      createDraft: vi.fn(async () => ({
-        id: 'draft-1', plan_id: 'plan-1', base_version_id: null, base_version_no: 0, status: 'pending' as const,
-        source_channel: 'manual' as const, created_at: '2031-01-01T00:00:00.000Z',
-        expires_at: '2031-01-02T00:00:00.000Z', expired: false, adopted_version_id: null, issues_count: 0,
-        conflict: null,
-      })),
+      createDraft: vi.fn(async () => draft('draft-1')),
       adoptDraft: vi.fn(async () => ({}) as never),
     },
   };
 }
 
+function draft(id: string) {
+  return {
+    id,
+    plan_id: 'plan-1',
+    base_version_id: null,
+    base_version_no: 0,
+    status: 'pending' as const,
+    source_channel: 'manual' as const,
+    created_at: '2031-01-01T00:00:00.000Z',
+    expires_at: '2031-01-02T00:00:00.000Z',
+    expired: false,
+    adopted_version_id: null,
+    issues_count: 0,
+    conflict: null,
+  };
+}
+
+function renderImport(services: OnlineServices): void {
+  render(
+    <OnlineAuthProvider auth={auth}>
+      <SessionProvider>
+        <OnlineServicesProvider services={services}>
+          <MemoryRouter initialEntries={['/plans/plan-1/import']}>
+            <Routes>
+              <Route path="/plans/:planId/import" element={<ImportPage />} />
+              <Route path="/plans/:planId/itinerary" element={<div>行程页落点</div>} />
+              <Route path="/plans/plan-1/drafts/draft-1" element={<div>现有草稿落点</div>} />
+            </Routes>
+          </MemoryRouter>
+        </OnlineServicesProvider>
+      </SessionProvider>
+    </OnlineAuthProvider>,
+  );
+}
+
+async function confirmImport(): Promise<void> {
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: '确认导入' });
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+}
+
 describe('共享在线页面 · 行程 JSON 导入', () => {
   it('只通过注入服务读取计划、以行程作者态创建并采纳草稿后跳转行程页', async () => {
     const services = makeServices();
-    render(
-      <OnlineAuthProvider auth={auth}>
-        <SessionProvider>
-          <OnlineServicesProvider services={services}>
-            <MemoryRouter initialEntries={['/plans/plan-1/import']}>
-              <Routes>
-                <Route path="/plans/:planId/import" element={<ImportPage />} />
-                <Route path="/plans/:planId/itinerary" element={<div>行程页落点</div>} />
-              </Routes>
-            </MemoryRouter>
-          </OnlineServicesProvider>
-        </SessionProvider>
-      </OnlineAuthProvider>,
-    );
+    renderImport(services);
 
     const textarea = await screen.findByPlaceholderText(/粘贴完整行程 JSON/);
     fireEvent.change(textarea, { target: { value: JSON.stringify({ trip: TRIP }) } });
@@ -155,5 +178,109 @@ describe('共享在线页面 · 行程 JSON 导入', () => {
       }),
     );
     expect(await screen.findByText('行程页落点')).toBeTruthy();
+  });
+
+  it('无生效版本时采纳失败显示待采用提示，继续采用只重试 adoptDraft', async () => {
+    const services = makeServices();
+    const adoptDraft = vi
+      .fn<OnlineServices['drafts']['adoptDraft']>()
+      .mockRejectedValueOnce(new Error('采纳暂不可用'))
+      .mockResolvedValueOnce({} as never);
+    services.drafts.adoptDraft = adoptDraft;
+
+    renderImport(services);
+    const textarea = await screen.findByPlaceholderText(/粘贴完整行程 JSON/);
+    fireEvent.change(textarea, { target: { value: JSON.stringify({ trip: TRIP }) } });
+    await confirmImport();
+
+    const pendingAdoption = await screen.findByTestId('import-pending-adoption');
+    expect(pendingAdoption.textContent).toContain('草稿已保存，但尚未生效');
+    expect(services.drafts.createDraft).toHaveBeenCalledTimes(1);
+    expect(adoptDraft).toHaveBeenCalledTimes(1);
+    expect(adoptDraft).toHaveBeenCalledWith('draft-1');
+
+    fireEvent.click(within(pendingAdoption).getByRole('button', { name: '继续采用' }));
+    expect(await screen.findByText('行程页落点')).toBeTruthy();
+    expect(services.drafts.createDraft).toHaveBeenCalledTimes(1);
+    expect(adoptDraft).toHaveBeenCalledTimes(2);
+    expect(adoptDraft).toHaveBeenLastCalledWith('draft-1');
+  });
+
+  it('创建回包丢失后原样重试复用创建编号', async () => {
+    const services = makeServices();
+    const createDraft = vi.fn<OnlineServices['drafts']['createDraft']>()
+      .mockRejectedValueOnce(new Error('未收到创建回包'))
+      .mockResolvedValueOnce(draft('draft-1'));
+    services.drafts.createDraft = createDraft;
+    renderImport(services);
+    const textarea = await screen.findByPlaceholderText(/粘贴完整行程 JSON/);
+    fireEvent.change(textarea, { target: { value: JSON.stringify({ trip: TRIP }) } });
+    await confirmImport();
+    await screen.findByText('未收到创建回包');
+    expect(services.drafts.adoptDraft).not.toHaveBeenCalled();
+    await confirmImport();
+    await screen.findByText('行程页落点');
+    const id = createDraft.mock.calls[0]![1].client_mutation_id;
+    expect(id).toBeTruthy();
+    expect(createDraft.mock.calls[1]![1].client_mutation_id).toBe(id);
+    expect(services.drafts.adoptDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('采用失败后查看草稿直接打开现有草稿，不再创建或采用', async () => {
+    const services = makeServices();
+    services.drafts.adoptDraft = vi.fn<OnlineServices['drafts']['adoptDraft']>()
+      .mockRejectedValueOnce(new Error('采纳暂不可用'));
+
+    renderImport(services);
+    const textarea = await screen.findByPlaceholderText(/粘贴完整行程 JSON/);
+    fireEvent.change(textarea, { target: { value: JSON.stringify({ trip: TRIP }) } });
+    await confirmImport();
+    await screen.findByTestId('import-pending-adoption');
+
+    const viewDraft = screen.getByRole('button', { name: '查看草稿' });
+    expect(viewDraft).toBe(screen.getByTestId('import-save-draft'));
+    fireEvent.click(viewDraft);
+
+    expect(await screen.findByText('现有草稿落点')).toBeTruthy();
+    expect(services.drafts.createDraft).toHaveBeenCalledTimes(1);
+    expect(services.drafts.adoptDraft).toHaveBeenCalledTimes(1);
+    expect(services.drafts.adoptDraft).toHaveBeenCalledWith('draft-1');
+  });
+
+  it('完整行程正文变化会生成新的 client_mutation_id 与 createDraft 请求', async () => {
+    const services = makeServices();
+    const createDraft = vi
+      .fn<OnlineServices['drafts']['createDraft']>()
+      .mockResolvedValueOnce(draft('draft-1'))
+      .mockResolvedValueOnce(draft('draft-2'));
+    const adoptDraft = vi
+      .fn<OnlineServices['drafts']['adoptDraft']>()
+      .mockRejectedValueOnce(new Error('采纳暂不可用'))
+      .mockResolvedValueOnce({} as never);
+    services.drafts.createDraft = createDraft;
+    services.drafts.adoptDraft = adoptDraft;
+
+    renderImport(services);
+    const textarea = await screen.findByPlaceholderText(/粘贴完整行程 JSON/);
+    const original = JSON.stringify({ trip: TRIP });
+    fireEvent.change(textarea, { target: { value: original } });
+    await confirmImport();
+    await screen.findByTestId('import-pending-adoption');
+
+    // 只替换第三天最后一步的活动，标题、JSON 前缀和总长度不变。
+    const changed = original.replace('"do":"返回昆明"', '"do":"抵达昆明"');
+    fireEvent.change(textarea, { target: { value: changed } });
+    expect(screen.queryByTestId('import-pending-adoption')).toBeNull();
+    await confirmImport();
+
+    expect(await screen.findByText('行程页落点')).toBeTruthy();
+    expect(createDraft).toHaveBeenCalledTimes(2);
+    expect(adoptDraft).toHaveBeenNthCalledWith(2, 'draft-2');
+    const firstPayload = createDraft.mock.calls[0]![1];
+    const secondPayload = createDraft.mock.calls[1]![1];
+    expect(firstPayload.client_mutation_id).toEqual(expect.stringMatching(/\S/));
+    expect(secondPayload.client_mutation_id).toEqual(expect.stringMatching(/\S/));
+    expect(secondPayload.client_mutation_id).not.toBe(firstPayload.client_mutation_id);
+    expect(secondPayload.trip.days[2]!.steps[1]!.do).toBe('抵达昆明');
   });
 });

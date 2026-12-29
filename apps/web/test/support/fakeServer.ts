@@ -31,6 +31,8 @@ import {
 } from '@tripatlas/core';
 import { diffTrips } from '@tripatlas/core/edit';
 import { avgOf } from '@tripatlas/core/money';
+import type { Expense } from '@tripatlas/core/contracts';
+import { settleExpenses } from '@tripatlas/core/split';
 
 /* ── 状态类型（服务端行 / 视图） ───────────────────────────────── */
 
@@ -1352,10 +1354,31 @@ async function route(ctx: Ctx): Promise<Response> {
  const expSummary = /^\/api\/plans\/([^/]+)\/expenses\/summary$/.exec(path);
  if (expSummary && method === 'GET') return json({ groups: [] });
  const expMine = /^\/api\/plans\/([^/]+)\/expenses\/mine$/.exec(path);
- if (expMine && method === 'GET') return json({ balances: [], my_expenses: [], to_pay: 0, to_receive: 0 });
  const settlement = /^\/api\/plans\/([^/]+)\/settlement$/.exec(path);
- if (settlement && method === 'GET') {
- return json({ balances: [], transfers: [], member_count: 0 });
+ if ((settlement || expMine) && method === 'GET') {
+    const planId = (settlement ?? expMine)![1]!;
+    const self = memberOf(planId, userId);
+    if (!self) return json({ code: 'FORBIDDEN' }, 403);
+    const rows = state.expenses.filter((e) => e.plan_id === planId && !e.deleted_at);
+    const { due, paid, net, transfers, balanced } = settleExpenses(rows as Expense[]);
+    const balance = (member_id: string) => ({
+      member_id, due: due[member_id] ?? 0, paid: paid[member_id] ?? 0, net: net[member_id] ?? 0,
+    });
+    if (expMine) {
+      const balances = balance(self.id);
+      return json({
+        balances, balanced, complete: true,
+        my_expenses: rows.filter((e) => e.payer_id === self.id).map(expenseView),
+        to_pay: balanced ? Math.max(0, -balances.net) : 0,
+        to_receive: balanced ? Math.max(0, balances.net) : 0,
+      });
+    }
+    const limited = self.role === 'participant';
+    return json({
+      balances: Object.keys(net).filter((id) => !limited || id === self.id).map(balance),
+      transfers: limited ? [] : transfers, balanced, complete: true,
+      member_count: state.members.filter((m) => m.plan_id === planId).length,
+    });
  }
  const expRestore = /^\/api\/plans\/([^/]+)\/expenses\/([^/]+)\/restore$/.exec(path);
  if (expRestore && method === 'POST') {

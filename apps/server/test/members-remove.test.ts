@@ -135,4 +135,52 @@ describe('移除成员（未结清余额二次确认）', () => {
     const after = await listMembers(planId);
     expect(after.some((item) => item.id === memberId)).toBe(false);
   });
+
+  it.each([
+    { balanced: false, complete: true, reason: 'settlement_unbalanced', message: '账单金额未对平' },
+    { balanced: true, complete: false, reason: 'settlement_incomplete', message: '结算数据不完整' },
+  ])('目标净额为 0 但 $reason：移除须确认并审计', async ({ balanced, complete, reason, message }) => {
+    const { planId, ownerMemberId, memberId } = await planWithParticipant(reason);
+    const api = harness.request();
+    const expense = await api.post(`/api/plans/${planId}/expenses`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        occurred_on: '2027-02-01', category: '住宿', payment_method: '微信', payer_id: ownerMemberId,
+        amount: 10000, unit_basis: 'per_group', split_mode: 'equal', participants: [ownerMemberId],
+      });
+    expect(expense.status).toBe(201);
+    if (complete) {
+      await harness.db.exec('UPDATE expenses SET shares_json = ? WHERE plan_id = ? AND id = ?', [
+        JSON.stringify({ [ownerMemberId]: 8000 }), planId, expense.body.id,
+      ]);
+    } else {
+      await harness.db.exec('UPDATE expenses SET sync_conflict = 1, deleted_at = ? WHERE plan_id = ? AND id = ?', [
+        '2027-02-02T00:00:00.000Z', planId, expense.body.id,
+      ]);
+    }
+
+    const path = `/api/plans/${planId}/members/${memberId}`;
+    const blocked = await api.delete(path).set('Authorization', `Bearer ${ownerToken}`);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.code).toBe('MEMBER_UNSETTLED_BALANCE');
+    expect(blocked.body.error.details).toEqual({ member_id: memberId, display_name: '参与人', balanced, complete, reason });
+    expect(blocked.body.error.message).toContain(message);
+    expect(blocked.body.error.message).toContain('请二次确认');
+    expect(await listMembers(planId)).toContainEqual(expect.objectContaining({ id: memberId, status: 'active' }));
+
+    const confirmed = await api.delete(`${path}?confirm=true`).set('Authorization', `Bearer ${ownerToken}`);
+    expect(confirmed.status).toBe(204);
+    expect((await listMembers(planId)).some((item) => item.id === memberId)).toBe(false);
+    const { rows } = await harness.db.query<{ reason: string; before_snapshot: string; after_snapshot: string }>(
+      "SELECT reason, before_snapshot, after_snapshot FROM audit_log WHERE action = 'plan.member.remove' AND target_id = ?",
+      [memberId],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.reason).toContain(message);
+    expect(rows[0]!.reason).toContain('已二次确认移除');
+    expect(JSON.parse(rows[0]!.before_snapshot)).toEqual({
+      role: 'participant', display_name: '参与人', settlement: { balanced, complete, reason },
+    });
+    expect(JSON.parse(rows[0]!.after_snapshot)).toEqual({ status: 'left', untrusted_settlement_confirmed: true });
+  });
 });

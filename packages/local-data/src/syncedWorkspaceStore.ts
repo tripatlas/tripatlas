@@ -216,6 +216,7 @@ function createTxStore(base: WorkspaceStore, hooks: TxHooks): WorkspaceStore {
 
     expenses: {
       listByPlan: (planId, includeDeleted) => base.expenses.listByPlan(planId, includeDeleted),
+      listSettlementByPlan: (planId) => base.expenses.listSettlementByPlan(planId),
       findById: (planId, expenseId) => base.expenses.findById(planId, expenseId),
       async insert(expense): Promise<void> {
         await hooks.beforeMutation(expense.planId);
@@ -337,6 +338,7 @@ export function createSqliteSyncedWorkspaceStore(
 
     expenses: {
       listByPlan: (planId, includeDeleted) => rootBase.expenses.listByPlan(planId, includeDeleted),
+      listSettlementByPlan: (planId) => rootBase.expenses.listSettlementByPlan(planId),
       findById: (planId, expenseId) => rootBase.expenses.findById(planId, expenseId),
       insert: (expense) => runInBoundTx((tx) => tx.expenses.insert(expense)),
       update: (expense) => runInBoundTx((tx) => tx.expenses.update(expense)),

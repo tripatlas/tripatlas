@@ -310,6 +310,7 @@ describe('同步冲突解决页', () => {
       ),
     );
     const otherCard = await screen.findByTestId('sync-conflict-conf-other-expense');
+    expect(listSyncConflicts).toHaveBeenCalledTimes(2);
     expect(otherCard.querySelector('[data-testid^="sync-conflict-candidate-"]')).toBeNull();
     expect(screen.getByTestId('sync-conflict-unresolvable').textContent).toContain('其他成员付款');
   });

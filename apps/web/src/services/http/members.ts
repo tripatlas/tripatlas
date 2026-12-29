@@ -109,7 +109,7 @@ export const memberApi = {
       `/api/plans/${encodeURIComponent(planId)}/members/${encodeURIComponent(memberId)}`,
       { method: 'PATCH', body },
     ).then(fromMemberWire),
-  /** 移除成员（服务端软删除，成员状态置为 exited；有未结清余额需 confirm 二次确认）。 */
+  /** 移除成员（软删除；有未结清余额或账目无法确认时需 confirm）。 */
   remove: (planId: string, memberId: string, confirm = false) =>
     request<void>(
       `/api/plans/${encodeURIComponent(planId)}/members/${encodeURIComponent(memberId)}${confirm ? '?confirm=true' : ''}`,
@@ -121,7 +121,7 @@ export const memberApi = {
       `/api/plans/${encodeURIComponent(planId)}/members/${encodeURIComponent(memberId)}/unlink`,
       { method: 'POST' },
     ).then(fromMemberWire),
-  /** 当前账号成员退出计划（未结清余额需 confirm）。 */
+  /** 当前账号成员退出计划（有未结清余额或账目无法确认时需 confirm）。 */
   leavePlan: (planId: string, confirm = false) =>
     request<void>(`/api/plans/${encodeURIComponent(planId)}/leave`, {
       method: 'POST',

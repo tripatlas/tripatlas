@@ -120,6 +120,24 @@ describe('expenses rules', () => {
     });
   });
 
+  it('equal 允许调用方传入参与人子集，部分成员排除且金额守恒', () => {
+    const shares = computeExpenseShares({ amount: 101, split_mode: 'equal' }, ['a', 'c'], [], ['a', 'b', 'c']);
+
+    expect(shares).toEqual({ a: 51, c: 50 });
+    expect(Object.values(shares).reduce((sum, value) => sum + value, 0)).toBe(101);
+    expect(shares.b).toBeUndefined();
+  });
+
+  it('共同支出模式的空参与人报错，exclude_all 仍生成全员 0 份额', () => {
+    const none = catchRuleError(() => computeExpenseShares({ amount: 100, split_mode: 'equal' }, [], [], ['a', 'b']));
+    expect(none.code).toBe('SPLIT_NO_PARTICIPANTS');
+
+    expect(computeExpenseShares({ amount: 100, split_mode: 'exclude_all' }, [], [], ['a', 'b'])).toEqual({
+      a: 0,
+      b: 0,
+    });
+  });
+
   it('分摊错误映射为领域错误码：无参与者、份额不符、不支持的方式', () => {
     const members = ['a', 'b'];
     const none = catchRuleError(() => computeExpenseShares({ amount: 100, split_mode: 'equal' }, [], members, members));

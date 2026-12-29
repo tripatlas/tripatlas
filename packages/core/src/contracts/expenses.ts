@@ -31,15 +31,24 @@ export interface Receipt {
 
 /** 结算结果。 */
 export interface SettlementResponse {
+  /** 已包含全部未删除账单；存在同步冲突隔离账单时为 false。 */
+  complete: boolean;
+  /** 参与结算的每笔账单及整本均有效、守恒。 */
+  balanced: boolean;
   balances: Array<{ member_id: string; due: number; paid: number; net: number }>;
   transfers: Array<{ from: string; to: string; amount: number }>;
+  /** 参与结算的共同支出总额（分）；受限成员不可见。 */
   team_total?: number;
 }
 
 /** 个人账务视图。 */
 export interface MyExpenseResponse {
-  balances: SettlementResponse['balances'];
+  balances: SettlementResponse['balances'][number];
   my_expenses: ExpenseEntity[];
+  /** 结算输入整体是否有效且对平；无效时 balances 仅为诊断，不代表个人已结清。 */
+  balanced: boolean;
+  /** 已包含全部未删除账单；存在同步冲突隔离账单时为 false。 */
+  complete: boolean;
   to_pay: number;
   to_receive: number;
 }

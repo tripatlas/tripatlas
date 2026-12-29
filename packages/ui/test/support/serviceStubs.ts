@@ -47,6 +47,7 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
       listExpenses: fn,
       listExpensesAll: fn,
       getSettlementBalances: fn,
+      getSettlementSnapshot: fn,
       createExpense: fn,
       updateExpense: fn,
       deleteExpense: fn,

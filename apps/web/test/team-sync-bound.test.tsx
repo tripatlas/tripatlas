@@ -3,14 +3,14 @@
  * 已绑定计划团队页：账号成员协作与所有权转移入口可用（所有权转移由服务端执行计划库迁移），保留匿名成员命令管理入口。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 import { TeamTab as SharedTeamTab } from '@tripatlas/ui/online';
 const TeamTab = withTestServices(SharedTeamTab);
 import {
   addAnonymousMember,
-  getSettlementBalances,
+  getSettlementSnapshot,
   listMembers,
   listShareLinks,
   removeAnonymousMember,
@@ -30,7 +30,7 @@ vi.mock('../src/services/http/onlineApi', () => ({
   createExpense: vi.fn(async () => undefined),
   sharesToRecord: vi.fn(() => ({})),
   createShareLink: vi.fn(),
-  getSettlementBalances: vi.fn(),
+  getSettlementSnapshot: vi.fn(),
   inviteMember: vi.fn(),
   listMembers: vi.fn(),
   listShareLinks: vi.fn(async () => []),
@@ -88,7 +88,7 @@ describe('TeamTab 已绑定计划成员写入口', () => {
   beforeEach(() => {
     vi.mocked(listMembers).mockResolvedValue(MEMBERS);
     vi.mocked(listShareLinks).mockResolvedValue([]);
-    vi.mocked(getSettlementBalances).mockResolvedValue([]);
+    vi.mocked(getSettlementSnapshot).mockResolvedValue({ balances: [], transfers: [], balanced: true, complete: true });
     vi.mocked(removeMember).mockResolvedValue(undefined);
     vi.mocked(addAnonymousMember).mockResolvedValue(undefined);
     vi.mocked(updateAnonymousMember).mockResolvedValue(undefined);
@@ -109,6 +109,82 @@ describe('TeamTab 已绑定计划成员写入口', () => {
       </MemoryRouter>,
     );
   }
+
+  async function openLeave(): Promise<void> {
+    const permissions = { ...makePermissions(), myMemberId: 'mem_part', isOwner: false, isParticipant: true, role: 'participant' as const };
+    render(
+      <MemoryRouter>
+        <TeamTab planId={PLAN_ID} permissions={permissions} syncBound />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByTestId('leave-plan'));
+  }
+
+  it.each([
+    [false, true, 0, '账单金额未对平'],
+    [true, false, 0, '尚未包含全部账单'],
+    [false, false, 5000, '尚未包含全部账单'],
+  ] as const)('余额无法确认仍可明确退出：balanced=%s complete=%s net=%i', async (balanced, complete, net, reason) => {
+    vi.mocked(getSettlementSnapshot).mockResolvedValue({ balanced, complete, transfers: [], balances: [
+      { member_id: 'mem_part', due: 0, paid: net, net },
+    ] });
+    await openLeave();
+    const warning = await screen.findByTestId('leave-balance-warning');
+    expect(warning.textContent).toContain(reason);
+    expect(warning.textContent).toContain('无法确认');
+    expect(warning.textContent).toContain('退出后账目仍保留');
+    expect(warning.textContent).not.toMatch(/应付|应收|结清|¥/);
+    expect(leavePlan).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('leave-confirm'));
+    await waitFor(() => expect(leavePlan).toHaveBeenCalledWith(PLAN_ID, true));
+  });
+
+  it('退出时余额请求失败禁止提交，重试后显示可信余额并带确认退出', async () => {
+    vi.mocked(getSettlementSnapshot).mockRejectedValueOnce(new Error('网络不可用')).mockResolvedValueOnce({
+      balanced: true, complete: true, transfers: [], balances: [{ member_id: 'mem_part', paid: 0, due: 2500, net: -2500 }],
+    });
+    await openLeave();
+    expect((await screen.findByTestId('leave-balance-error')).textContent).toContain('网络不可用');
+    expect((screen.getByTestId('leave-confirm') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('leave-confirm'));
+    expect(leavePlan).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('leave-balance-retry'));
+    expect((await screen.findByTestId('leave-balance-warning')).textContent).toContain('应付 ¥25');
+    fireEvent.click(screen.getByTestId('leave-confirm'));
+    await waitFor(() => expect(leavePlan).toHaveBeenCalledWith(PLAN_ID, true));
+  });
+
+  it('关闭再打开退出确认后，旧请求的迟到错误不覆盖新结果', async () => {
+    let rejectOld!: (error: Error) => void;
+    vi.mocked(getSettlementSnapshot).mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject; }));
+    await openLeave();
+    expect((screen.getByTestId('leave-confirm') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('leave-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('leave-plan-dialog')).toBeNull());
+    fireEvent.click(screen.getByTestId('leave-plan'));
+    await screen.findByTestId('leave-plan-plain');
+    await act(async () => rejectOld(new Error('过期的读取失败')));
+    expect(screen.queryByTestId('leave-balance-error')).toBeNull();
+    expect(screen.getByTestId('leave-plan-plain')).toBeTruthy();
+    expect(leavePlan).not.toHaveBeenCalled();
+  });
+
+  it('匿名成员即使净额为零也提示冲突隔离风险，明确确认后才移除', async () => {
+    vi.mocked(getSettlementSnapshot).mockResolvedValue({ balanced: true, complete: false, transfers: [], balances: [
+      { member_id: 'mem_anon', due: 0, paid: 0, net: 0 },
+    ] });
+    renderBound();
+    fireEvent.click(await screen.findByTestId('member-remove-mem_anon'));
+    const warning = await screen.findByTestId('remove-balance-warning');
+    expect(warning.textContent).toContain('尚未包含全部账单');
+    expect(warning.textContent).toContain('匿名甲');
+    expect(warning.textContent).toContain('账目仍保留');
+    expect(warning.textContent).not.toMatch(/应付|应收|结清|¥/);
+    expect(removeAnonymousMember).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('remove-confirm'));
+    await waitFor(() => expect(removeAnonymousMember).toHaveBeenCalledWith(PLAN_ID, 'mem_anon'));
+    expect(removeMember).not.toHaveBeenCalled();
+  });
 
   it('在线协作入口可用、所有权转移入口可用，并显示匿名成员命令编辑入口', async () => {
     renderBound();

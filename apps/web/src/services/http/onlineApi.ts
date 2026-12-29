@@ -9,7 +9,8 @@
  */
 
 import type { Expense, Member, Phase, TripData } from '@tripatlas/core/types';
-import type { Trip, TripOp } from '@tripatlas/core';
+import type { ExpenseSettlementSnapshot } from '@tripatlas/core/contracts';
+import { requireConfirmedSettlement, type Trip, type TripOp } from '@tripatlas/core';
 
 import { ApiError, downloadBlob, request, uploadOctets } from './client';
 import { adminApi, type AdminPlanDetail, type AdminQuery } from './admin';
@@ -712,7 +713,7 @@ export async function updateMemberRole(
   await memberApi.updateRole(planId, memberId, { role });
 }
 
-/** 移除成员（服务端软删除：成员状态置为 exited；未结清余额需 confirm 二次确认）。 */
+/** 移除成员（软删除；有未结清余额或账目无法确认时需 confirm）。 */
 export async function removeMember(planId: string, memberId: string, confirm = false): Promise<void> {
   await memberApi.remove(planId, memberId, confirm);
 }
@@ -722,7 +723,7 @@ export async function unlinkMember(planId: string, memberId: string): Promise<vo
   await memberApi.unlinkAccount(planId, memberId);
 }
 
-/** 当前账号成员退出计划（未结清余额需 confirm）。 */
+/** 当前账号成员退出计划（有未结清余额或账目无法确认时需 confirm）。 */
 export async function leavePlan(planId: string, confirm = false): Promise<void> {
   await memberApi.leavePlan(planId, confirm);
 }
@@ -861,12 +862,29 @@ export async function listExpensesAll(planId: string, query: Omit<ListExpensesQu
   }
 }
 
-/** 读取结算余额（服务端按角色裁剪；participant 只拿到自己的那条）。 */
+/** @deprecated 不携带校验状态，改用 getSettlementSnapshot，最早于 2.0.0 移除。 */
 export async function getSettlementBalances(
   planId: string,
 ): Promise<Array<{ member_id: string; due: number; paid: number; net: number }>> {
-  const settlement = await expenseApi.settlement(planId);
-  return Array.isArray(settlement.balances) ? settlement.balances : [];
+  const snapshot = await getSettlementSnapshot(planId);
+  requireConfirmedSettlement(snapshot.complete, snapshot.balanced);
+  return snapshot.balances;
+}
+
+/** 读取按角色裁剪的结算输入状态、余额与可见转账建议。 */
+export async function getSettlementSnapshot(planId: string): Promise<ExpenseSettlementSnapshot> {
+  const response: unknown = await expenseApi.settlement(planId);
+  if (
+    typeof response !== 'object' || response === null || Array.isArray(response) ||
+    typeof (response as Record<string, unknown>)['balanced'] !== 'boolean' ||
+    typeof (response as Record<string, unknown>)['complete'] !== 'boolean' ||
+    !Array.isArray((response as Record<string, unknown>)['balances']) ||
+    !Array.isArray((response as Record<string, unknown>)['transfers'])
+  ) {
+    throw new Error('结算响应不完整，请检查服务端版本');
+  }
+  const { balanced, complete, balances, transfers } = response as ExpenseSettlementSnapshot;
+  return { balanced, complete, balances, transfers: balanced && complete ? transfers : [] };
 }
 
 function expenseFromCommandResult(planId: string, result: Record<string, unknown>): Expense {

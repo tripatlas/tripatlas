@@ -618,6 +618,14 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
         );
         return rows.map(mapExpense);
       },
+      async listSettlementByPlan(planId: string): Promise<{ records: ExpenseRecord[]; complete: boolean }> {
+        const rows = await executor.query<Row>(
+          'SELECT * FROM expenses WHERE plan_id = ? AND (deleted_at IS NULL OR sync_conflict <> 0) ORDER BY occurred_on DESC, created_at DESC',
+          [planId],
+        );
+        const cleanRows = rows.filter((row) => Number(row['sync_conflict']) === 0);
+        return { records: cleanRows.map(mapExpense), complete: cleanRows.length === rows.length };
+      },
       async findById(planId: string, expenseId: string): Promise<ExpenseRecord | undefined> {
         const rows = await executor.query<Row>(
           'SELECT * FROM expenses WHERE plan_id = ? AND id = ?',

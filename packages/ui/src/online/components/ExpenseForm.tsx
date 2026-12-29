@@ -109,7 +109,7 @@ function activeMembersOf(members: readonly Member[]): Member[] {
 
 /** 编辑回填：排除成员 id。 */
 function initialExcludedIds(members: readonly Member[], initial: Expense | null): string[] {
-  if (!initial || initial.split_mode !== 'exclude_all') return [];
+  if (!initial || initial.split_mode !== 'equal') return [];
   const participants = new Set(initial.participants);
   return activeMembersOf(members)
     .filter((member) => !participants.has(member.id))
@@ -185,7 +185,6 @@ export function ExpenseForm({
     () => members.filter((member) => member.status === 'active'),
     [members],
   );
-  const initialExcluded = useMemo(() => initialExcludedIds(members, initial), [members, initial]);
   const initialRatios = useMemo(() => initialRatioTexts(members, initial), [members, initial]);
 
   const priceInput = useMemo((): { cents: number; error: string | null } => {
@@ -212,18 +211,17 @@ export function ExpenseForm({
 
   /** 参与分摊的成员 id。 */
   const participantIds = useMemo(() => {
-    if (splitMode === 'exclude_all') {
-      return activeMembers.map((member) => member.id);
-    }
-    return activeMembers.map((member) => member.id);
-  }, [activeMembers, splitMode]);
+    return activeMembers
+      .map((member) => member.id)
+      .filter((id) => splitMode !== 'equal' || !excluded.includes(id));
+  }, [activeMembers, excluded, splitMode]);
 
   /**
    * 编辑原样保存：输入未改变分摊配置且总额与成员集合未变时，直接沿用已有 shares，
    * 避免比例百分比回填后的四舍五入造成 1 分钱漂移。
    */
   const pristineShares = useMemo((): Record<string, number> | null => {
-    if (!initial || initial.split_mode !== splitMode) return null;
+    if (!initial || initial.split_mode !== splitMode || splitMode === 'exclude_all') return null;
     if (initial.amount !== totalCents) return null;
     if (activeMembers.length === 0) return null;
     const activeIdSet = new Set(activeMembers.map((member) => member.id));
@@ -250,15 +248,15 @@ export function ExpenseForm({
         const initialWeight = parseRatioWeight(initialRatios[member.id] ?? '');
         if (weight === null || initialWeight === null || weight !== initialWeight) return null;
       }
-    } else if (splitMode === 'exclude_all') {
-      const expected = [...initialExcluded].sort();
-      const current = [...excluded].sort();
+    } else if (splitMode === 'equal') {
+      const expected = [...initial.participants].sort();
+      const current = [...participantIds].sort();
       if (expected.length !== current.length || expected.some((id, index) => id !== current[index])) {
         return null;
       }
     }
     return initial.shares;
-  }, [activeMembers, amounts, excluded, initial, initialExcluded, initialRatios, ratios, splitMode, totalCents]);
+  }, [activeMembers, amounts, initial, initialRatios, participantIds, ratios, splitMode, totalCents]);
 
   /**
    * 份额预览。
@@ -268,6 +266,9 @@ export function ExpenseForm({
    */
   const sharesResult = useMemo((): { shares: Record<string, number>; error: string | null } => {
     if (activeMembers.length === 0) return { shares: {}, error: '暂无可用成员' };
+    if (splitMode === 'equal' && participantIds.length === 0) {
+      return { shares: {}, error: '至少保留一位参与分摊的成员，或改为个人支出' };
+    }
     if (pristineShares) return { shares: pristineShares, error: null };
     try {
       if (splitMode === 'by_amount') {
@@ -313,13 +314,8 @@ export function ExpenseForm({
         };
       }
       if (splitMode === 'exclude_all') {
-        if (participantIds.every((id) => excluded.includes(id))) {
-          return { shares: {}, error: '至少保留一位参与分摊的成员' };
-        }
         return {
-          shares: sharesToRecord(
-            computeShares(totalCents, 'exclude_all', participantIds, { excluded }),
-          ),
+          shares: sharesToRecord(computeShares(totalCents, 'exclude_all', participantIds)),
           error: null,
         };
       }
@@ -333,7 +329,7 @@ export function ExpenseForm({
       }
       return { shares: {}, error: error instanceof Error ? error.message : '分摊金额无效' };
     }
-  }, [activeMembers, amounts, excluded, participantIds, pristineShares, ratios, splitMode, totalCents]);
+  }, [activeMembers, amounts, participantIds, pristineShares, ratios, splitMode, totalCents]);
 
   const shares = sharesResult.shares;
   const shareError = sharesResult.error;
@@ -342,7 +338,7 @@ export function ExpenseForm({
       ? activeMembers.some((member) => (amounts[member.id] ?? '').trim() !== '')
       : splitMode === 'by_ratio'
         ? activeMembers.some((member) => (ratios[member.id] ?? '').trim() !== '')
-        : splitMode === 'exclude_all'
+          : splitMode === 'equal'
           ? excluded.length > 0
           : false;
   const visibleShareError = shareError && (submitted || hasShareInput) ? shareError : null;
@@ -370,7 +366,7 @@ export function ExpenseForm({
     }
     const effectiveParticipants =
       splitMode === 'exclude_all'
-        ? participantIds.filter((id) => !excluded.includes(id))
+        ? activeMembers.map((member) => member.id)
         : participantIds;
     const expense: Expense = {
       id: initial?.id ?? newId('exp'),
@@ -568,13 +564,18 @@ export function ExpenseForm({
           </div>
           <div className="ta-expense-form__splits">
             <div className="ta-muted ta-small ta-expense-form__splits-title">分摊明细</div>
+            {splitMode === 'exclude_all' ? (
+              <div className="ta-muted ta-small" role="note">
+                个人支出：不参与团队结算，也不会产生其他成员的应收应付。
+              </div>
+            ) : null}
             <div className="ta-expense-form__split-list">
               {activeMembers.map((member) => {
                 const excludedHere = excluded.includes(member.id);
                 return (
                   <div key={member.id} className="ta-expense-splitrow">
                     <span className="ta-expense-splitrow__name">{member.display_name}</span>
-                    {splitMode === 'exclude_all' ? (
+                    {splitMode === 'equal' ? (
                       <label className="ta-expense-splitrow__exclude">
                         <input
                           type="checkbox"
@@ -587,7 +588,7 @@ export function ExpenseForm({
                             )
                           }
                         />
-                        排除
+                        不参与
                       </label>
                     ) : null}
                     {splitMode === 'by_amount' ? (

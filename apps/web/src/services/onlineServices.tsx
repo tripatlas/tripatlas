@@ -127,6 +127,8 @@ export const webOnlineServices: OnlineServices = {
     listExpensesAll: (planId, query) => guarded(() => onlineApi.listExpensesAll(planId, query)),
     getSettlementBalances: (planId: string) =>
       guarded(() => onlineApi.getSettlementBalances(planId)),
+    getSettlementSnapshot: (planId: string) =>
+      guarded(() => onlineApi.getSettlementSnapshot(planId)),
     createExpense: (planId, expense) => guarded(() => onlineApi.createExpense(planId, expense)),
     updateExpense: (planId, expenseId, patch) =>
       guarded(() => onlineApi.updateExpense(planId, expenseId, patch)),

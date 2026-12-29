@@ -14,7 +14,7 @@ import {
   type PhaseAttribution,
 } from '@tripatlas/core/phase';
 import {
-  settle,
+  settleExpenses,
   splitEqual,
   splitByRatio,
   type Share,
@@ -183,18 +183,25 @@ describe('共享算法薄透传 · 口径一致性', () => {
     expect(Object.values(record).reduce((sum, value) => sum + value, 0)).toBe(total);
   });
 
-  it('computeSettlement 与共享包 settle 逐位相等且结算平衡', () => {
-    const shareList = EXPENSES.flatMap((expense) =>
-      Object.entries(expense.shares).map(([member_id, amount]) => ({ member_id, amount })),
-    );
-    const payers: Record<string, number> = {};
-    for (const expense of EXPENSES) {
-      payers[expense.payer_id] = (payers[expense.payer_id] ?? 0) + (expense.amount_cny ?? expense.amount);
-    }
+  it('computeSettlement 与共享包 settleExpenses 逐位相等且结算平衡', () => {
     const settlement = computeSettlement(EXPENSES);
-    expect(settlement).toEqual(settle(shareList, payers));
+    expect(settlement).toEqual(settleExpenses(EXPENSES));
     expect(settlement.balanced).toBe(true);
     expect(Object.values(settlement.net).reduce((sum, value) => sum + value, 0)).toBe(0);
+  });
+
+  it('computeSettlement 不把个人支出计入团队结算', () => {
+    const personal: Expense = {
+      ...(EXPENSES[0] as Expense),
+      id: 'personal',
+      payer_id: 'c',
+      amount: 90000,
+      split_mode: 'exclude_all',
+      participants: [],
+      shares: { a: 0, b: 0, c: 0 },
+    };
+    const settlement = computeSettlement([...EXPENSES, personal]);
+    expect(settlement).toEqual(computeSettlement(EXPENSES));
   });
 
   it('非 CNY 账单按人民币份额结算与人均统计保持平衡', () => {

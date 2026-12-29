@@ -13,7 +13,7 @@ import { MemoryRouter } from 'react-router-dom';
 
 import { TeamTab as SharedTeamTab } from '@tripatlas/ui/online';
 const TeamTab = withTestServices(SharedTeamTab);
-import { getSettlementBalances, listMembers, listShareLinks, removeMember } from '../src/services/http/onlineApi';
+import { getSettlementSnapshot, listMembers, listShareLinks, removeMember } from '../src/services/http/onlineApi';
 import type { Permissions } from '@tripatlas/ui/online';
 import type { Member } from '@tripatlas/core/types';
 
@@ -25,7 +25,7 @@ vi.mock('../src/services/http/onlineApi', () => ({
   createExpense: vi.fn(async () => undefined),
   sharesToRecord: vi.fn(() => ({})),
   createShareLink: vi.fn(),
-  getSettlementBalances: vi.fn(),
+  getSettlementSnapshot: vi.fn(),
   inviteMember: vi.fn(),
   listMembers: vi.fn(),
   listShareLinks: vi.fn(async () => []),
@@ -98,7 +98,7 @@ describe('TeamTab 移除成员确认', () => {
   beforeEach(() => {
     vi.mocked(listMembers).mockResolvedValue(MEMBERS);
     vi.mocked(listShareLinks).mockResolvedValue([]);
-    vi.mocked(getSettlementBalances).mockResolvedValue([]);
+    vi.mocked(getSettlementSnapshot).mockResolvedValue({ balances: [], transfers: [], balanced: true, complete: true });
     vi.mocked(removeMember).mockResolvedValue(undefined);
   });
 
@@ -118,9 +118,9 @@ describe('TeamTab 移除成员确认', () => {
   }
 
   it('有未结清余额：显示强提示，确认时带 confirm=true', async () => {
-    vi.mocked(getSettlementBalances).mockResolvedValue([
+    vi.mocked(getSettlementSnapshot).mockResolvedValue({ balances: [
       { member_id: 'mem_part', due: 5000, paid: 0, net: -5000 },
-    ]);
+    ], transfers: [], balanced: true, complete: true });
     await renderTeam();
 
     fireEvent.click(screen.getByTestId('member-remove-mem_part'));
@@ -134,9 +134,9 @@ describe('TeamTab 移除成员确认', () => {
   });
 
   it('成员垫付（应收方向）：强提示显示「应收」金额', async () => {
-    vi.mocked(getSettlementBalances).mockResolvedValue([
+    vi.mocked(getSettlementSnapshot).mockResolvedValue({ balances: [
       { member_id: 'mem_part', due: 0, paid: 5000, net: 5000 },
-    ]);
+    ], transfers: [], balanced: true, complete: true });
     await renderTeam();
 
     fireEvent.click(screen.getByTestId('member-remove-mem_part'));
@@ -151,9 +151,9 @@ describe('TeamTab 移除成员确认', () => {
   });
 
   it('余额为 0：显示普通确认文案，确认仍带 confirm=true', async () => {
-    vi.mocked(getSettlementBalances).mockResolvedValue([
+    vi.mocked(getSettlementSnapshot).mockResolvedValue({ balances: [
       { member_id: 'mem_part', due: 5000, paid: 5000, net: 0 },
-    ]);
+    ], transfers: [], balanced: true, complete: true });
     await renderTeam();
 
     fireEvent.click(screen.getByTestId('member-remove-mem_part'));
@@ -164,19 +164,39 @@ describe('TeamTab 移除成员确认', () => {
     await waitFor(() => expect(removeMember).toHaveBeenCalledWith(PLAN_ID, 'mem_part', true));
   });
 
+  it.each([
+    [false, true, 0, '账单金额未对平'],
+    [true, false, 0, '尚未包含全部账单'],
+    [false, false, -5000, '账单金额未对平'],
+  ] as const)('余额无法确认时须告知原因再移除：balanced=%s complete=%s net=%i', async (balanced, complete, net, reason) => {
+    vi.mocked(getSettlementSnapshot).mockResolvedValue({ balanced, complete, transfers: [], balances: [
+      { member_id: 'mem_part', due: 5000, paid: 5000 + net, net },
+    ] });
+    await renderTeam();
+    fireEvent.click(screen.getByTestId('member-remove-mem_part'));
+    const warning = await screen.findByTestId('remove-balance-warning');
+    expect(warning.textContent).toContain(reason);
+    expect(warning.textContent).toContain('无法确认');
+    expect(warning.textContent).toContain('移除后账目仍保留');
+    expect(warning.textContent).not.toMatch(/应付|应收|结清|¥/);
+    expect(removeMember).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('remove-confirm'));
+    await waitFor(() => expect(removeMember).toHaveBeenCalledWith(PLAN_ID, 'mem_part', true));
+  });
+
   it('慢请求竞态：A 的余额后返回时不会显示到 B 的弹窗上', async () => {
     /** 手动控制第一次慢请求何时返回。 */
     const deferredA: {
-      resolve?: (value: Array<{ member_id: string; due: number; paid: number; net: number }>) => void;
+      resolve?: (value: Awaited<ReturnType<typeof getSettlementSnapshot>>) => void;
     } = {};
-    vi.mocked(getSettlementBalances)
+    vi.mocked(getSettlementSnapshot)
       .mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             deferredA.resolve = resolve;
           }),
       )
-      .mockResolvedValueOnce([{ member_id: 'mem_part2', due: 7000, paid: 0, net: -7000 }]);
+      .mockResolvedValueOnce({ balances: [{ member_id: 'mem_part2', due: 7000, paid: 0, net: -7000 }], transfers: [], balanced: true, complete: true });
     await renderTeam();
 
     fireEvent.click(screen.getByTestId('member-remove-mem_part'));
@@ -188,16 +208,16 @@ describe('TeamTab 移除成员确认', () => {
     const warning = await screen.findByTestId('remove-balance-warning');
     expect(warning.textContent).toContain('¥70');
 
-    deferredA.resolve?.([{ member_id: 'mem_part', due: 5000, paid: 0, net: -5000 }]);
+    deferredA.resolve?.({ balances: [{ member_id: 'mem_part', due: 5000, paid: 0, net: -5000 }], transfers: [], balanced: true, complete: true });
     await Promise.resolve();
     expect(screen.getByTestId('remove-balance-warning').textContent).toContain('¥70');
     expect(screen.getByTestId('remove-balance-warning').textContent).not.toContain('¥50');
   });
 
   it('余额读取失败时禁止强制移除，重试成功后才可确认', async () => {
-    vi.mocked(getSettlementBalances)
+    vi.mocked(getSettlementSnapshot)
       .mockRejectedValueOnce(new Error('网络不可用'))
-      .mockResolvedValueOnce([{ member_id: 'mem_part', due: 5000, paid: 0, net: -5000 }]);
+      .mockResolvedValueOnce({ balances: [{ member_id: 'mem_part', due: 5000, paid: 0, net: -5000 }], transfers: [], balanced: true, complete: true });
     await renderTeam();
 
     fireEvent.click(screen.getByTestId('member-remove-mem_part'));

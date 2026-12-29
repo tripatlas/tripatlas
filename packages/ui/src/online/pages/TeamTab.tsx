@@ -77,6 +77,83 @@ export interface TeamTabProps {
   active?: boolean;
 }
 
+type BalanceCheck =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'uncertain'; message: string }
+  | { status: 'ready'; net: number };
+
+/** 只有成功读取快照后才允许确认；不完整快照可以明确告知风险，但不能引用其金额。 */
+function useBalanceCheck(planId: string) {
+  const services = useOnlineServices();
+  const request = useRef(0);
+  const [check, setCheck] = useState<BalanceCheck>({ status: 'loading' });
+  const cancel = (): void => { request.current += 1; };
+  const read = async (memberId: string | undefined): Promise<void> => {
+    const current = ++request.current;
+    setCheck({ status: 'loading' });
+    try {
+      const snapshot = await services.expenses.getSettlementSnapshot(planId);
+      if (current !== request.current) return;
+      if (!snapshot.complete || !snapshot.balanced) {
+        const reasons = [
+          !snapshot.complete && '结算尚未包含全部账单',
+          !snapshot.balanced && '账单金额未对平',
+        ].filter(Boolean);
+        setCheck({ status: 'uncertain', message: reasons.join('，') });
+      } else {
+        const balance = snapshot.balances.find((item) => item.member_id === memberId);
+        setCheck({ status: 'ready', net: balance?.net ?? 0 });
+      }
+    } catch (cause) {
+      if (current !== request.current) return;
+      setCheck({ status: 'error', message: cause instanceof Error ? cause.message : '读取余额失败' });
+    }
+  };
+  return { check, read, cancel, blocked: check.status === 'loading' || check.status === 'error' };
+}
+
+function BalanceNotice({ action, check, name, retry }: {
+  action: 'remove' | 'leave'; check: BalanceCheck; name?: string; retry: () => void;
+}): JSX.Element {
+  const removing = action === 'remove';
+  const subject = removing ? `成员「${name}」` : '你';
+  const operation = removing ? '移除' : '退出';
+  const account = removing ? '成员账目' : '自己的账目';
+  if (check.status === 'loading') {
+    return <div data-testid={`${action}-balance-loading`} style={{ marginTop: 8 }}>正在核对{account}…</div>;
+  }
+  if (check.status === 'error') {
+    return (
+      <div className="ta-notice ta-notice--danger" data-testid={`${action}-balance-error`} style={{ marginTop: 8 }}>
+        <div>无法核对{account}：{check.message}</div>
+        <Button size="small" variant="outlined" sx={{ mt: 1 }} onClick={retry} data-testid={`${action}-balance-retry`}>
+          重试
+        </Button>
+      </div>
+    );
+  }
+  if (check.status === 'ready' && check.net === 0) {
+    return removing ? (
+      <div data-testid="remove-member-plain" style={{ marginTop: 8 }}>
+        确认将「{name}」移出本计划？移除后对方不再出现在成员列表。
+      </div>
+    ) : (
+      <div data-testid="leave-plan-plain" style={{ marginTop: 8 }}>
+        确认退出该计划？退出后将解除账号链接，本机共享副本会在下次同步时清理。
+      </div>
+    );
+  }
+  return (
+    <div className="ta-notice ta-notice--danger" data-testid={`${action}-balance-warning`} style={{ fontWeight: 600, marginTop: 8 }}>
+      {check.status === 'uncertain'
+        ? `${check.message}，暂时无法确认${subject}的余额。`
+        : `${subject}尚有未结清余额（${check.net < 0 ? `应付 ${money(-check.net)}` : `应收 ${money(check.net)}`}）。`}
+      {operation}后账目仍保留，仍可继续结算。
+    </div>
+  );
+}
+
 /** 团队 Tab。 */
 export function TeamTab({ planId, permissions, syncBound = false, active = true }: TeamTabProps): JSX.Element {
   const services = useOnlineServices();
@@ -141,23 +218,11 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [leaveBusy, setLeaveBusy] = useState(false);
   const [leaveError, setLeaveError] = useState<string | null>(null);
-  const [leaveBalance, setLeaveBalance] = useState<{
-    net: number;
-    to_pay: number;
-    to_receive: number;
-  } | null>(null);
-  const [leaveBalanceLoading, setLeaveBalanceLoading] = useState(false);
+  const leaveBalance = useBalanceCheck(planId);
   /** 待移除的成员（打开确认弹窗）；`null` = 关闭。 */
   const [removeTarget, setRemoveTarget] = useState<Member | null>(null);
-  /** 目标成员的未结清余额摘要（`null` = 无余额信息或净额为 0）。 */
-  const [removeBalance, setRemoveBalance] = useState<{
-    net: number;
-    to_pay: number;
-    to_receive: number;
-  } | null>(null);
+  const removeBalance = useBalanceCheck(planId);
   const [removeBusy, setRemoveBusy] = useState(false);
-  const [removeBalanceLoading, setRemoveBalanceLoading] = useState(false);
-  const [removeBalanceError, setRemoveBalanceError] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
   /** 已同步计划的匿名成员新增/编辑弹窗。 */
   const [anonymousForm, setAnonymousForm] = useState<{
@@ -169,11 +234,6 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
     busy: boolean;
     error: string | null;
   } | null>(null);
-  /** 余额请求序号 + 目标：每次打开 / 关闭弹窗递增，过期请求回来时据此丢弃。 */
-  const removeRequestRef = useRef<{ seq: number; memberId: string | null }>({
-    seq: 0,
-    memberId: null,
-  });
 
   const rows = members ?? [];
   // 撤销的链接记录保留在服务端，但不出现在「可用分享链接」列表里。
@@ -217,50 +277,20 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
     }
   };
 
-  /** 关闭移除确认弹窗并让尚未返回的余额请求失效。 */
   const closeRemove = (): void => {
-    removeRequestRef.current = { seq: removeRequestRef.current.seq + 1, memberId: null };
+    removeBalance.cancel();
     setRemoveTarget(null);
   };
 
-  /** 打开移除确认弹窗并读取目标成员余额；余额未知时禁止强制移除。 */
-  const openRemove = async (member: Member): Promise<void> => {
-    const seq = removeRequestRef.current.seq + 1;
-    removeRequestRef.current = { seq, memberId: member.id };
+  const openRemove = (member: Member): void => {
     setRemoveTarget(member);
-    setRemoveBalance(null);
-    setRemoveBalanceLoading(true);
-    setRemoveBalanceError(null);
     setRemoveError(null);
-    try {
-      const balances = await services.expenses.getSettlementBalances(planId);
-      // 目标已切换或弹窗已关闭时丢弃过期响应，避免把 A 的余额显示到 B 的弹窗上。
-      if (removeRequestRef.current.seq !== seq || removeRequestRef.current.memberId !== member.id) {
-        return;
-      }
-      const targetBalance = balances.find((item) => item.member_id === member.id);
-      if (targetBalance && targetBalance.net !== 0) {
-        setRemoveBalance({
-          net: targetBalance.net,
-          to_pay: targetBalance.net < 0 ? -targetBalance.net : 0,
-          to_receive: targetBalance.net > 0 ? targetBalance.net : 0,
-        });
-      }
-    } catch (cause) {
-      if (removeRequestRef.current.seq !== seq || removeRequestRef.current.memberId !== member.id) {
-        return;
-      }
-      setRemoveBalanceError(cause instanceof Error ? cause.message : '读取成员余额失败');
-    } finally {
-      if (removeRequestRef.current.seq === seq && removeRequestRef.current.memberId === member.id) {
-        setRemoveBalanceLoading(false);
-      }
-    }
+    void removeBalance.read(member.id);
   };
 
   /** 确认移除成员（仅在已读取余额后允许带 confirm=true 提交）。 */
   const handleRemoveConfirm = async (): Promise<void> => {
-    if (!removeTarget || removeBalanceLoading || removeBalanceError) return;
+    if (!removeTarget || removeBusy || removeBalance.blocked) return;
     setRemoveBusy(true);
     setRemoveError(null);
     try {
@@ -362,37 +392,26 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
     }
   };
 
-  /** 打开退出计划确认并读取自己的未结清余额。 */
-  const openLeave = async (): Promise<void> => {
+  const closeLeave = (): void => {
+    leaveBalance.cancel();
+    setLeaveOpen(false);
+  };
+
+  const openLeave = (): void => {
     setLeaveOpen(true);
     setLeaveError(null);
-    setLeaveBalance(null);
-    setLeaveBalanceLoading(true);
-    try {
-      const balances = await services.expenses.getSettlementBalances(planId);
-      const mine = balances.find((item) => item.member_id === permissions.myMemberId);
-      if (mine && mine.net !== 0) {
-        setLeaveBalance({
-          net: mine.net,
-          to_pay: mine.net < 0 ? -mine.net : 0,
-          to_receive: mine.net > 0 ? mine.net : 0,
-        });
-      }
-    } catch {
-      // 余额读取失败时不阻断退出确认，由服务端在提交时强制校验未结清余额。
-    } finally {
-      setLeaveBalanceLoading(false);
-    }
+    void leaveBalance.read(permissions.myMemberId);
   };
 
   /** 确认退出计划。 */
   const handleLeaveConfirm = async (): Promise<void> => {
-    if (!services.members.leavePlan) return;
+    if (!services.members.leavePlan || !leaveOpen || leaveBusy || leaveBalance.blocked) return;
     setLeaveBusy(true);
     setLeaveError(null);
     try {
-      await services.members.leavePlan(planId, leaveBalance !== null);
-      setLeaveOpen(false);
+      const check = leaveBalance.check;
+      await services.members.leavePlan(planId, check.status === 'uncertain' || (check.status === 'ready' && check.net !== 0));
+      closeLeave();
       completeTo(navigate, location, '/plans');
       return;
     } catch (cause) {
@@ -970,46 +989,12 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
       >
         <DialogTitle>移除成员</DialogTitle>
         <DialogContent>
-          {removeBalanceLoading ? (
-            <div data-testid="remove-balance-loading" style={{ marginTop: 8 }}>
-              正在核对成员账目…
-            </div>
-          ) : removeBalanceError ? (
-            <div
-              className="ta-notice ta-notice--danger"
-              data-testid="remove-balance-error"
-              style={{ marginTop: 8 }}
-            >
-              <div>无法核对成员账目：{removeBalanceError}</div>
-              <Button
-                size="small"
-                variant="outlined"
-                sx={{ mt: 1 }}
-                onClick={() => {
-                  if (removeTarget) void openRemove(removeTarget);
-                }}
-                data-testid="remove-balance-retry"
-              >
-                重试
-              </Button>
-            </div>
-          ) : removeBalance ? (
-            <div
-              className="ta-notice ta-notice--danger"
-              data-testid="remove-balance-warning"
-              style={{ fontWeight: 600, marginTop: 8 }}
-            >
-              成员「{removeTarget?.display_name}」尚有未结清余额（
-              {removeBalance.to_pay > 0
-                ? `应付 ${money(removeBalance.to_pay)}`
-                : `应收 ${money(removeBalance.to_receive)}`}
-              ）。移除后账目仍保留，仍可继续结算。
-            </div>
-          ) : (
-            <div data-testid="remove-member-plain" style={{ marginTop: 8 }}>
-              确认将「{removeTarget?.display_name}」移出本计划？移除后对方不再出现在成员列表。
-            </div>
-          )}
+          <BalanceNotice
+            action="remove"
+            check={removeBalance.check}
+            name={removeTarget?.display_name}
+            retry={() => { if (removeTarget) openRemove(removeTarget); }}
+          />
           {removeError ? (
             <div
               className="ta-notice ta-notice--danger"
@@ -1032,7 +1017,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
             variant="contained"
             color="error"
             onClick={() => void handleRemoveConfirm()}
-            disabled={removeBusy || removeBalanceLoading || removeBalanceError !== null}
+            disabled={removeBusy || removeBalance.blocked}
             data-testid="remove-confirm"
           >
             {removeBusy ? '移除中…' : '确认移除'}
@@ -1086,7 +1071,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
       <Dialog
         open={leaveOpen}
         onClose={() => {
-          if (!leaveBusy) setLeaveOpen(false);
+          if (!leaveBusy) closeLeave();
         }}
         maxWidth="xs"
         fullWidth
@@ -1094,25 +1079,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
       >
         <DialogTitle>退出计划</DialogTitle>
         <DialogContent>
-          {leaveBalanceLoading ? (
-            <div style={{ marginTop: 8 }}>正在核对自己的账目…</div>
-          ) : leaveBalance ? (
-            <div
-              className="ta-notice ta-notice--danger"
-              data-testid="leave-balance-warning"
-              style={{ fontWeight: 600, marginTop: 8 }}
-            >
-              你尚有未结清余额（
-              {leaveBalance.to_pay > 0
-                ? `应付 ${money(leaveBalance.to_pay)}`
-                : `应收 ${money(leaveBalance.to_receive)}`}
-              ）。退出后账目仍保留，仍可继续结算。
-            </div>
-          ) : (
-            <div data-testid="leave-plan-plain" style={{ marginTop: 8 }}>
-              确认退出该计划？退出后将解除账号链接，本机共享副本会在下次同步时清理。
-            </div>
-          )}
+          <BalanceNotice action="leave" check={leaveBalance.check} retry={openLeave} />
           {leaveError ? (
             <div className="ta-notice ta-notice--danger" data-testid="leave-plan-error" style={{ marginTop: 10 }}>
               {leaveError}
@@ -1121,7 +1088,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
         </DialogContent>
         <DialogActions>
           <Button
-            onClick={() => setLeaveOpen(false)}
+            onClick={closeLeave}
             disabled={leaveBusy}
             data-testid="leave-cancel"
           >
@@ -1131,7 +1098,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
             variant="contained"
             color="error"
             onClick={() => void handleLeaveConfirm()}
-            disabled={leaveBusy || leaveBalanceLoading}
+            disabled={leaveBusy || leaveBalance.blocked}
             data-testid="leave-confirm"
           >
             {leaveBusy ? '退出中…' : '确认退出'}

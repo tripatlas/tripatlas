@@ -2,7 +2,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { OnlineServicesProvider, PlanListPage, type OnlineServices } from '../src/online/index.js';
+import {
+  OnlineAuthProvider,
+  OnlineServicesProvider,
+  PlanListPage,
+  SessionProvider,
+  createLocalAuthPort,
+  type OnlinePlanDetail,
+  type OnlineServices,
+} from '../src/online/index.js';
 import { createStubServices } from './support/serviceStubs.js';
 
 interface Pending {
@@ -58,15 +66,55 @@ function LocationProbe() {
 
 function renderList(services: OnlineServices) {
   return render(
-    <OnlineServicesProvider services={services}>
-      <MemoryRouter initialEntries={['/plans']}>
-        <Routes>
-          <Route path="/plans" element={<PlanListPage />} />
-          <Route path="*" element={<LocationProbe />} />
-        </Routes>
-      </MemoryRouter>
-    </OnlineServicesProvider>,
+    <OnlineAuthProvider auth={createLocalAuthPort()}>
+      <SessionProvider>
+        <OnlineServicesProvider services={services}>
+          <MemoryRouter initialEntries={['/plans']}>
+            <Routes>
+              <Route path="/plans" element={<PlanListPage />} />
+              <Route path="*" element={<LocationProbe />} />
+            </Routes>
+          </MemoryRouter>
+        </OnlineServicesProvider>
+      </SessionProvider>
+    </OnlineAuthProvider>,
   );
+}
+
+function planDetail(id: string, title: string): OnlinePlanDetail {
+  return {
+    id,
+    title,
+    origin: '上海',
+    destinations: ['成都'],
+    travelers: 2,
+    date_from: '2026-05-01',
+    date_to: '2026-05-04',
+    preferences: [],
+    accommodation_standard: '',
+    member_roles: [],
+    notes: '',
+    revision: 1,
+  };
+}
+
+function memberFor(planId: string) {
+  return [{
+    id: `${planId}-member`,
+    plan_id: planId,
+    user_id: 'local-owner',
+    display_name: '测试用户',
+    role: 'owner' as const,
+    contact: 'none' as const,
+    joined_at: '2026-04-01T00:00:00.000Z',
+    status: 'active' as const,
+  }];
+}
+
+function openProfile(planId: string): void {
+  const card = screen.getByTestId(`plan-card-${planId}`);
+  fireEvent.click(within(card).getByTestId('plan-more'));
+  fireEvent.click(within(screen.getByRole('menu')).getByTestId('plan-edit-profile'));
 }
 
 function deferredByPlan() {
@@ -260,5 +308,56 @@ describe('PlanListPage 预取与导航', () => {
     await waitFor(() => {
       expect(screen.getByTestId('location').textContent).toBe('/plans/plan-a/itinerary');
     });
+  });
+});
+
+describe('PlanListPage 计划资料弹窗', () => {
+  async function openTwoProfiles() {
+    const services = makeServices();
+    const planA = pending();
+    const planB = pending();
+    services.plans.listPlans = vi.fn(async () => [
+      planSummary('plan-a', '成都四日'),
+      planSummary('plan-b', '大理五日'),
+    ]);
+    services.plans.getPlan = vi.fn((planId: string) => planId === 'plan-a' ? planA.promise : planB.promise);
+    services.members.listMembers = vi.fn(async (planId: string) => memberFor(planId));
+
+    renderList(services);
+    await screen.findByTestId('plan-card-plan-b');
+    openProfile('plan-a');
+    expect(screen.queryByTestId('profile-dialog')).toBeNull();
+    openProfile('plan-b');
+    expect(screen.queryByTestId('profile-dialog')).toBeNull();
+    expect(services.plans.getPlan).toHaveBeenNthCalledWith(1, 'plan-a');
+    expect(services.plans.getPlan).toHaveBeenNthCalledWith(2, 'plan-b');
+
+    await act(async () => planB.resolve(planDetail('plan-b', '大理五日资料')));
+    expect(profileTitle()).toBe('大理五日资料');
+    return planA;
+  }
+
+  function profileTitle(): string {
+    const dialog = screen.getByRole('dialog', { name: /^计划资料/ });
+    return within(dialog).getByRole<HTMLInputElement>('textbox', { name: '计划名称' }).value;
+  }
+
+  it.each(['成功', '失败'])('B 先打开，A 迟到%s时不会覆盖 B 的资料', async (outcome) => {
+    const planA = await openTwoProfiles();
+    await act(async () => {
+      if (outcome === '成功') planA.resolve(planDetail('plan-a', '成都四日资料'));
+      else planA.reject(new Error('计划 A 加载失败'));
+    });
+    expect(profileTitle()).toBe('大理五日资料');
+  });
+
+  it('A 仍在加载时关闭已打开的 B，A 迟到的响应不会重新打开弹窗', async () => {
+    const planA = await openTwoProfiles();
+    const dialog = screen.getByRole('dialog', { name: /^计划资料/ });
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭计划资料' }));
+    expect(screen.queryByTestId('profile-dialog')).toBeNull();
+
+    await act(async () => planA.resolve(planDetail('plan-a', '成都四日资料')));
+    expect(screen.queryByTestId('profile-dialog')).toBeNull();
   });
 });

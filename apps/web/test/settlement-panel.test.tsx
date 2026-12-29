@@ -1,7 +1,7 @@
 ﻿/**
  * 结算面板测试。
  * ---------------------------------------------------------------
- * 结算数值全部来自 `@tripatlas/core/split` 的 `settle`，
+ * 结算数值全部来自 `@tripatlas/core/split` 的结算入口，
  * 本测试只验证**展示口径**与**participant 只看自己**的可见性规则。
  */
 
@@ -44,7 +44,7 @@ function buildSettlement(): ReturnType<typeof settle> {
 }
 
 describe('SettlementPanel', () => {
-  it('展示净额表与最少转账清单', () => {
+  it('展示净额表与转账建议', () => {
     const settlement = buildSettlement();
     render(<SettlementPanel settlement={settlement} members={MEMBERS} />);
     const text = screen.getByTestId('settlement-panel').textContent ?? '';
@@ -73,7 +73,7 @@ describe('SettlementPanel', () => {
 
   it('所有人已结清时提示无需转账', () => {
     const shares = splitEqual(20000, ['a', 'b'], ['a', 'b']);
-    const settlement = settle(shares, { a: 20000, b: 20000 });
+    const settlement = settle(shares, { a: 10000, b: 10000 });
     render(<SettlementPanel settlement={settlement} members={MEMBERS} />);
     expect(screen.getByTestId('settlement-panel').textContent).toContain('已结清');
   });

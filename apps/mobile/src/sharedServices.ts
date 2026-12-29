@@ -13,6 +13,7 @@ import {
   planDayCount,
   mergeTripIssues,
   prepareStoredTrip,
+  requireConfirmedSettlement,
   type AttachmentMeta,
   type DraftIssue,
   type DraftRecord,
@@ -687,6 +688,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
     },
     async getSettlementBalances(planId) {
       const view = await app.expenses.settlement(planId);
+      requireConfirmedSettlement(view.complete, view.settlement.balanced);
       return view.members
         .filter((member) => member.status === 'active')
         .map((member) => ({
@@ -695,6 +697,9 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
           paid: view.settlement.paid[member.id] ?? 0,
           net: view.settlement.net[member.id] ?? 0,
         }));
+    },
+    async getSettlementSnapshot(planId) {
+      return app.expenses.settlementSnapshot(planId);
     },
     async createExpense(planId, expense) {
       const created = await app.expenses.create(planId, toExpenseInput(expense));

@@ -134,6 +134,16 @@ export class ExpenseRepository {
     return rows;
   }
 
+  /** 同一次读取判定账本是否完整；生命周期冲突可能隔离已标记删除的行。 */
+  async listSettlementByPlan(planId: string): Promise<{ records: ExpenseRow[]; complete: boolean }> {
+    const { rows } = await this.db.query<ExpenseRow>(
+      'SELECT * FROM expenses WHERE plan_id = ? AND (deleted_at IS NULL OR sync_conflict <> 0) ORDER BY occurred_on ASC, id ASC',
+      [planId],
+    );
+    const records = rows.filter((row) => Number(row.sync_conflict) === 0);
+    return { records, complete: records.length === rows.length };
+  }
+
   /** 按 id 查账单。 */
   async findByPlanAndId(planId: string, expenseId: string): Promise<ExpenseRow | undefined> {
     const { rows } = await this.db.query<ExpenseRow>('SELECT * FROM expenses WHERE plan_id = ? AND id = ?', [

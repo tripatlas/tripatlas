@@ -226,6 +226,80 @@ describe('在线共享页面通过注入服务完成用例', () => {
     expect(screen.queryByTestId('plan-list-loading')).toBeNull();
   });
 
+  it('首次读取失败时不显示新建空态，并可重试成功', async () => {
+    const plan = {
+      id: 'p1',
+      title: '成都四日',
+      origin: '上海',
+      destinations: ['成都'],
+      date_from: '2026-05-01',
+      date_to: '2026-05-04',
+      travelers: 2,
+      my_role: 'owner' as const,
+      latest_version_no: 1,
+      expense_total_cents: 0,
+      budget_estimate_yuan: 0,
+    };
+    const listPlans = vi.fn()
+      .mockRejectedValueOnce(new Error('网络暂不可用'))
+      .mockResolvedValueOnce([plan]);
+    const services = makeServices({ plans: { listPlans } });
+    render(
+      <OnlineServicesProvider services={services}>
+        <MemoryRouter initialEntries={['/plans']}>
+          <Routes>
+            <Route path="/plans" element={<PlanListPage />} />
+          </Routes>
+        </MemoryRouter>
+      </OnlineServicesProvider>,
+    );
+
+    expect(await screen.findByTestId('plan-list-error')).toBeTruthy();
+    expect(screen.queryByText('还没有旅行计划')).toBeNull();
+    expect(screen.queryByText('创建一个计划，开始规划旅程')).toBeNull();
+    fireEvent.click(screen.getByTestId('plan-list-retry'));
+    expect(await screen.findByTestId('plan-card-p1')).toBeTruthy();
+    expect(listPlans).toHaveBeenCalledTimes(2);
+  });
+
+  it('后台刷新失败时保留旧列表并提供重试', async () => {
+    const plan = {
+      id: 'p1',
+      title: '成都四日',
+      origin: '上海',
+      destinations: ['成都'],
+      date_from: '2026-05-01',
+      date_to: '2026-05-04',
+      travelers: 2,
+      my_role: 'owner' as const,
+      latest_version_no: 1,
+      expense_total_cents: 0,
+      budget_estimate_yuan: 0,
+    };
+    const listPlans = vi.fn()
+      .mockResolvedValueOnce([plan])
+      .mockRejectedValueOnce(new Error('刷新失败'))
+      .mockResolvedValueOnce([]);
+    const services = makeServices({ plans: { listPlans } });
+    render(
+      <OnlineServicesProvider services={services}>
+        <MemoryRouter initialEntries={['/plans']}>
+          <Routes>
+            <Route path="/plans" element={<PlanListPage />} />
+          </Routes>
+        </MemoryRouter>
+      </OnlineServicesProvider>,
+    );
+
+    expect(await screen.findByTestId('plan-card-p1')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('plan-sort'), { target: { value: 'start_date' } });
+    const refreshButton = await screen.findByTestId('plan-list-refresh-retry');
+    expect(refreshButton).toBeTruthy();
+    expect(screen.getByTestId('plan-card-p1')).toBeTruthy();
+    fireEvent.click(refreshButton);
+    expect(await screen.findByText('还没有旅行计划')).toBeTruthy();
+  });
+
   it('删除撤销提示条在 10 秒后自动收起且不自动恢复', async () => {
     vi.useFakeTimers();
     try {

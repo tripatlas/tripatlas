@@ -18,9 +18,15 @@ export interface AsyncDataState<T> {
   loading: boolean;
   /** 错误。 */
   error: Error | null;
-  /** 重新加载。 */
-  reload: () => void;
+  /** 重新加载，并在本次读取完成后返回结果。 */
+  reload: () => Promise<AsyncReloadResult>;
 }
+
+/** 一次主动刷新相对于调用方的结果。 */
+export type AsyncReloadResult =
+  | { status: 'success' }
+  | { status: 'error'; error: Error }
+  | { status: 'stale' };
 
 /**
  * 执行一次异步加载，并在依赖变化时重跑。
@@ -39,34 +45,51 @@ export function useAsyncData<T>(
   const [data, setData] = useState<T | null>(initialData ?? null);
   const [loading, setLoading] = useState(enabled && initialData === undefined);
   const [error, setError] = useState<Error | null>(null);
-  const [nonce, setNonce] = useState(0);
   const loaderRef = useRef(loader);
+  const requestRef = useRef(0);
+  const mountedRef = useRef(true);
   loaderRef.current = loader;
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestRef.current += 1;
+    };
+  }, []);
+
+  const runLoad = useCallback(async (): Promise<AsyncReloadResult> => {
+    const request = requestRef.current + 1;
+    requestRef.current = request;
+    if (mountedRef.current) {
+      setLoading(true);
+      setError(null);
+    }
+    try {
+      const result = await loaderRef.current();
+      if (!mountedRef.current || request !== requestRef.current) return { status: 'stale' };
+      setData(result);
+      return { status: 'success' };
+    } catch (cause: unknown) {
+      const error = cause instanceof Error ? cause : new Error(String(cause));
+      if (!mountedRef.current || request !== requestRef.current) return { status: 'stale' };
+      setError(error);
+      return { status: 'error', error };
+    } finally {
+      if (mountedRef.current && request === requestRef.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
     if (!enabled) {
+      requestRef.current += 1;
       setLoading(false);
       return undefined;
     }
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    void loaderRef
-      .current()
-      .then((result) => {
-        if (!cancelled) setData(result);
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) setError(cause instanceof Error ? cause : new Error(String(cause)));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [...deps, nonce, enabled]);
+    void runLoad();
+    return undefined;
+  }, [...deps, enabled, runLoad]);
 
-  const reload = useCallback(() => setNonce((value) => value + 1), []);
+  const reload = useCallback(() => runLoad(), [runLoad]);
   return { data, loading, error, reload };
 }

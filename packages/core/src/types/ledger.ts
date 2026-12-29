@@ -177,9 +177,9 @@ export interface Settlement {
   paid: Record<string, number>;
   /** 每人净额 = paid − due；> 0 应收，< 0 应付，= 0 已结清。单位：分。 */
   net: Record<string, number>;
-  /** 最少转账建议（贪心净额抵消）。 */
+  /** 按余额排序生成的转账建议。 */
   transfers: SettlementTransfer[];
-  /** 自检：Σ net 必须为 0。 */
+  /** 自检：金额为安全整数分、Σ net 为 0，且逐笔输入时每笔共同支出均对平；否则不提供转账建议。 */
   balanced: boolean;
 }
 

@@ -17,7 +17,7 @@ import {
   isValidExpenseDate,
   sanitizeExpensePatch as sanitizeExpensePatchRule,
 } from '@tripatlas/core/expenses';
-import { settle, type Share } from '@tripatlas/core';
+import { settleExpenses, type Expense } from '@tripatlas/core';
 
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';
@@ -93,6 +93,10 @@ export interface SummaryGroupResult {
 export interface SettlementView {
   balances: { member_id: string; due: number; paid: number; net: number }[];
   transfers: { from: string; to: string; amount: number }[];
+  /** 账单分摊逐笔及整本均有效、守恒时才为 true。 */
+  balanced: boolean;
+  /** 正常读模型是否涵盖所有未删除账单。 */
+  complete: boolean;
   team_total?: number;
   team_per_capita?: number;
   share_per_capita?: number;
@@ -509,6 +513,7 @@ export async function summarize(
 
   const buckets = new Map<string, { total: number; count: number; label: string }>();
   for (const row of visible) {
+    if (row.split_mode === 'exclude_all') continue;
     const { key, label } = groupKey(row, group);
     const bucket = buckets.get(key) ?? { total: 0, count: 0, label };
     bucket.total += row.amount_cny;
@@ -548,10 +553,9 @@ export async function getSettlement(
     throw AppError.forbidden({ capability: 'settlement:view', actual_role: role }, '当前角色不可查看结算');
   }
   const memberRows = await deps.members.listByPlan(planId);
-  const all = await deps.expenses.listAllByPlan(planId);
-  const { shares, payers, teamTotal } = aggregate(all, memberRows);
-
-  const result = settle(shares, payers);
+  const { records: all, complete } = await deps.expenses.listSettlementByPlan(planId);
+  const teamTotal = aggregateTeamTotal(all);
+  const result = settleExpenses(all.map(toSettlementExpense));
   const memberIds = Object.keys(result.net);
   const balances = memberIds
     .map((id) => ({ member_id: id, due: result.due[id] ?? 0, paid: result.paid[id] ?? 0, net: result.net[id] ?? 0 }))
@@ -559,7 +563,9 @@ export async function getSettlement(
 
   const view: SettlementView = {
     balances: role === 'participant' ? balances.filter((item) => item.member_id === memberId) : balances,
-    transfers: role === 'participant' ? [] : result.transfers,
+    transfers: role === 'participant' || !complete ? [] : result.transfers,
+    balanced: result.balanced,
+    complete,
     member_count: memberRows.length,
   };
 
@@ -588,13 +594,14 @@ export async function getMine(
 ): Promise<{
   balances: { member_id: string; due: number; paid: number; net: number };
   my_expenses: ExpenseView[];
+  /** 无效时余额仅为诊断，不可视为已结清。 */
+  balanced: boolean;
+  complete: boolean;
   to_pay: number;
   to_receive: number;
 }> {
-  const memberRows = await deps.members.listByPlan(planId);
-  const all = await deps.expenses.listAllByPlan(planId);
-  const { shares, payers } = aggregate(all, memberRows);
-  const result = settle(shares, payers);
+  const { records: all, complete } = await deps.expenses.listSettlementByPlan(planId);
+  const result = settleExpenses(all.map(toSettlementExpense));
 
   const myExpenses = all
     .filter((row) => row.payer_id === memberId)
@@ -607,13 +614,15 @@ export async function getMine(
   return {
     balances: { member_id: memberId, due, paid, net },
     my_expenses: myExpenses,
-    to_pay: net < 0 ? -net : 0,
-    to_receive: net > 0 ? net : 0,
+    balanced: result.balanced,
+    complete,
+    to_pay: result.balanced && complete && net < 0 ? -net : 0,
+    to_receive: result.balanced && complete && net > 0 ? net : 0,
   };
 }
 
-/** 单成员结算余额摘要（移除成员前的未结清校验用）。 */
-export interface MemberBalance {
+/** 单成员结算余额诊断；只有完整且对平时才提供应付、应收金额。 */
+export type MemberBalance = {
   /** 成员 id。 */
   member_id: string;
   /** 应承担份额合计（分）。 */
@@ -622,37 +631,40 @@ export interface MemberBalance {
   paid: number;
   /** 净额（分）：应收为正 / 应付为负。 */
   net: number;
-  /** 应付金额（分）。 */
-  to_pay: number;
-  /** 应收金额（分）。 */
-  to_receive: number;
-}
+} & (
+  | { balanced: true; complete: true; to_pay: number; to_receive: number }
+  | { balanced: false; complete: boolean }
+  | { balanced: boolean; complete: false }
+);
 
 /**
- * 复算单个成员的当前余额（复用本文件 `aggregate` 与共享包 `settle`，不另写算法）。
+ * 从同一份账本读取结果复算成员余额并判断完整性。
  *
- * @param deps 依赖（只需要账单与成员仓储）。
+ * @param deps 依赖（仅需账单仓储）。
  * @param planId 计划 id。
  * @param memberId 目标成员 id。
  * @returns 余额摘要（`net` 应收为正 / 应付为负）。
  */
 export async function getMemberBalance(
-  deps: Pick<ExpenseServiceDeps, 'expenses' | 'members'>,
+  deps: Pick<ExpenseServiceDeps, 'expenses'>,
   planId: string,
   memberId: string,
 ): Promise<MemberBalance> {
-  const memberRows = await deps.members.listByPlan(planId);
-  const all = await deps.expenses.listAllByPlan(planId);
-  const { shares, payers } = aggregate(all, memberRows);
-  const result = settle(shares, payers);
-  const due = result.due[memberId] ?? 0;
-  const paid = result.paid[memberId] ?? 0;
+  const { records: all, complete } = await deps.expenses.listSettlementByPlan(planId);
+  const result = settleExpenses(all.map(toSettlementExpense));
   const net = result.net[memberId] ?? 0;
-  return {
+  const balance = {
     member_id: memberId,
-    due,
-    paid,
+    due: result.due[memberId] ?? 0,
+    paid: result.paid[memberId] ?? 0,
     net,
+  };
+  if (!result.balanced) return { ...balance, balanced: false, complete };
+  if (!complete) return { ...balance, balanced: true, complete: false };
+  return {
+    ...balance,
+    balanced: true,
+    complete: true,
     to_pay: net < 0 ? -net : 0,
     to_receive: net > 0 ? net : 0,
   };
@@ -739,32 +751,33 @@ function groupKey(row: ExpenseRow, group: SummaryGroup): { key: string; label: s
   }
 }
 
-/** 聚合份额与付款。 */
-function aggregate(
-  rows: ExpenseRow[],
-  memberRows: MemberRow[],
-): { shares: Share[]; payers: Record<string, number>; teamTotal: number } {
-  const shares: Share[] = [];
-  const payers: Record<string, number> = {};
-  let teamTotal = 0;
+/** 团队共同支出总额（个人支出不计入）。 */
+function aggregateTeamTotal(rows: ExpenseRow[]): number {
+  return rows
+    .filter((row) => row.split_mode !== 'exclude_all')
+    .reduce((total, row) => total + row.amount_cny, 0);
+}
 
-  for (const row of rows) {
-    const snapshot = safeParseObject<Record<string, number>>(row.shares_json);
-    if (row.split_mode !== 'exclude_all') {
-      for (const [memberId, amount] of Object.entries(snapshot)) {
-        shares.push({ member_id: memberId, amount });
-      }
-      teamTotal += row.amount_cny;
-    } else {
-      // 个人私有支出：全员 0 份额快照（共享包的 settle 会据此把该人的「已付」清零）
-      for (const member of memberRows) {
-        shares.push({ member_id: member.member_id, amount: 0 });
-      }
-    }
-    payers[row.payer_id] = (payers[row.payer_id] ?? 0) + row.amount_cny;
-  }
-
-  return { shares, payers, teamTotal };
+/** 将数据库行转换为核心逐笔结算所需的账单视图。 */
+function toSettlementExpense(row: ExpenseRow): Expense {
+  return {
+    id: row.id,
+    occurred_on: row.occurred_on,
+    phase_auto: row.phase_auto === 1,
+    category: row.category as Expense['category'],
+    payment_method: row.payment_method as Expense['payment_method'],
+    payer_id: row.payer_id,
+    amount: row.amount,
+    amount_cny: row.amount_cny,
+    currency: row.currency,
+    fx_rate: row.fx_rate ?? undefined,
+    unit_basis: row.unit_basis as Expense['unit_basis'],
+    unit_price: row.unit_price ?? undefined,
+    quantity: row.quantity ?? undefined,
+    split_mode: row.split_mode as Expense['split_mode'],
+    participants: safeParseArray<string>(row.participants_json),
+    shares: safeParseObject<Record<string, number>>(row.shares_json),
+  };
 }
 
 /** 安全解析 JSON 数组。 */

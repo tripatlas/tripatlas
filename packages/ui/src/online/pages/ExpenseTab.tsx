@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------
  * 【口径来源】所有金额与汇总**全部**来自 `@tripatlas/core`：
  * - 份额：`splitEqual` / `splitByAmount` / `splitByRatio` / `splitExcludeAll`；
- * - 结算：`settle`（最少转账笔数）；
+ * - 结算：`settleExpenses`（按逐笔共同支出生成转账建议）；
  * - 双人均：`personalStats`（团队人均 vs 分摊口径人均，**两个值都要能算出来**）；
  * - 预算估算：`summarizeBudget`（与实际支出**永不合并**，只并列展示）。
  *
@@ -40,7 +40,6 @@ import { buildReturnState } from '../lib/navigation.js';
 import {
   OUT_OF_TRIP_PHASE_KEY,
   computePersonalStats,
-  computeSettlement,
   projectExpensePhaseView,
   safeTravelers,
 } from '../lib/expenseShares.js';
@@ -87,17 +86,21 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   /** 手机端「记一笔」用全屏弹窗，底部保存/取消固定可见。 */
   const isMobile = useMediaQuery('(max-width:768px)');
 
-  const { data: expenses, reload, error: expensesError } = useAsyncData<Expense[]>(
+  const { data: expenses, reload, error: expensesError, loading: expensesLoading } = useAsyncData<Expense[]>(
     () => services.expenses.listExpensesAll(planId),
     [planId, services],
   );
   /** 账单并发冲突数：冲突账单已被服务端/本地读模型排除，不计入列表、统计与结算，这里只做提示。 */
+  const conflictsEnabled = plan.sync_bound === true;
   const expenseConflicts = useAsyncData(
-    () =>
-      typeof services.plans.listSyncConflicts === 'function'
-        ? services.plans.listSyncConflicts(planId)
-        : Promise.resolve([]),
-    [planId, services],
+    async () => {
+      if (!conflictsEnabled) return [];
+      if (typeof services.plans.listSyncConflicts === 'function') {
+        return services.plans.listSyncConflicts(planId);
+      }
+      throw new Error('无法读取账单冲突信息');
+    },
+    [planId, services, conflictsEnabled],
   );
   const conflictedExpenseCount = useMemo(() => {
     // revision 与 lifecycle 冲突都会让账单从读模型隔离；按账单 id 去重计数。
@@ -108,20 +111,22 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     }
     return ids.size;
   }, [expenseConflicts.data]);
-  const refreshExpensesAndConflicts = (): void => {
-    reload();
-    expenseConflicts.reload();
+  const settlementSnapshot = useAsyncData(
+    () => services.expenses.getSettlementSnapshot(planId),
+    [planId, services, permissions.role, permissions.myMemberId],
+  );
+  const refreshExpensesAndConflicts = async (): Promise<void> => {
+    await Promise.all([reload(), settlementSnapshot.reload(), expenseConflicts.reload()]);
   };
-  const conflictsEnabled = plan.sync_bound === true;
   useRefreshOnFocus(refreshExpensesAndConflicts, conflictsEnabled);
   useSyncPortRefresh(refreshExpensesAndConflicts, conflictsEnabled);
   // 保活面板从其它分区切回时重新校验（在行程里「记一笔」后切到记账页也能看到最新数据）。
   useActiveRefresh(active, refreshExpensesAndConflicts);
-  const { data: members, error: membersError } = useAsyncData<Member[]>(
+  const { data: members, reload: reloadMembers, error: membersError, loading: membersLoading } = useAsyncData<Member[]>(
     () => services.members.listMembers(planId),
     [planId, services],
   );
-  const { data: version, error: versionError } = useAsyncData(
+  const { data: version, reload: reloadVersion, error: versionError, loading: versionLoading } = useAsyncData(
     () => services.itinerary.getActiveItinerary(planId),
     [planId, services],
   );
@@ -141,8 +146,12 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     return dayDates.includes(today) ? today : dayDates[0];
   }, [dayDates]);
 
-  /** 读取错误（任一数据源失败都提示，可重试）。 */
-  const loadError = expensesError ?? membersError ?? versionError;
+  /** 账单、快照和冲突一起重试，避免用过期的余额解释新账单。 */
+  const loadError = expensesError ?? membersError ?? settlementSnapshot.error ?? expenseConflicts.error;
+  const retrySettlementData = (): void => {
+    void refreshExpensesAndConflicts();
+    if (membersError) void reloadMembers();
+  };
 
   const rows = expenses ?? [];
   const teamMembers = members ?? [];
@@ -150,14 +159,44 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
 
   /** 双人均口径统计。 */
   const stats = useMemo(() => computePersonalStats(rows, teamMembers), [rows, teamMembers]);
-  /** 结算。 */
-  const settlement = useMemo(() => computeSettlement(rows), [rows]);
+  /** 结算金额只由服务端或本地领域用例返回的角色裁剪快照提供。 */
+  const snapshotSettlement = settlementSnapshot.data;
+  const settlement = useMemo(() => {
+    if (!snapshotSettlement) return { due: {}, paid: {}, net: {}, transfers: [], balanced: false };
+    const due: Record<string, number> = {};
+    const paid: Record<string, number> = {};
+    const net: Record<string, number> = {};
+    for (const balance of snapshotSettlement.balances) {
+      due[balance.member_id] = balance.due;
+      paid[balance.member_id] = balance.paid;
+      net[balance.member_id] = balance.net;
+    }
+    return { due, paid, net, transfers: snapshotSettlement.transfers, balanced: snapshotSettlement.balanced };
+  }, [snapshotSettlement]);
+  const settlementStatus =
+    loadError
+      ? 'unavailable'
+      : expenses === null || members === null || settlementSnapshot.data === null || expenseConflicts.data === null ||
+          expensesLoading || membersLoading || settlementSnapshot.loading || expenseConflicts.loading
+        ? 'loading'
+        : conflictedExpenseCount > 0
+          ? 'conflicted'
+          : snapshotSettlement && !snapshotSettlement.complete
+            ? 'incomplete'
+            : 'ready';
+  const confirmed = settlementStatus === 'ready' && settlement.balanced;
+  const hasSharedExpenses = useMemo(
+    () => rows.some((expense) => expense.split_mode !== 'exclude_all'),
+    [rows],
+  );
   /** 我自己的净额（参与角色唯一可见的结算口径）。 */
   const myNet = useMemo(() => {
     const id = permissions.myMemberId;
-    if (!id) return null;
-    return settlement.net[id] ?? 0;
-  }, [settlement, permissions.myMemberId]);
+    if (!id || !confirmed) return null;
+    const net = settlement.net[id];
+    if (!hasSharedExpenses && net === 0 && !settlement.due[id] && !settlement.paid[id]) return null;
+    return net ?? null;
+  }, [settlement, permissions.myMemberId, confirmed, hasSharedExpenses]);
   /** 预算估算（与实际支出永不合并）。 */
   const budget = useMemo(
     () => summarizeBudget(version?.data.budget_items ?? [], safeTravelers(plan.travelers)),
@@ -249,7 +288,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
       }
       setEditing(null);
       setFormOpen(false);
-      await reload();
+      await refreshExpensesAndConflicts();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : '保存账单失败');
     } finally {
@@ -263,7 +302,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     try {
       await services.expenses.deleteExpense(planId, expenseId);
       setUndoExpenseId(expenseId);
-      await reload();
+      await refreshExpensesAndConflicts();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : '删除账单失败');
     }
@@ -275,7 +314,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     try {
       await services.expenses.restoreExpense(planId, undoExpenseId);
       setUndoExpenseId(null);
-      await reload();
+      await refreshExpensesAndConflicts();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : '撤销删除失败');
     }
@@ -319,7 +358,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   return (
     <div className="ta-grid2 ta-expense-page">
       <div className="ta-expense-page__main">
-        {conflictedExpenseCount > 0 ? (
+        {settlementStatus === 'conflicted' ? (
           <div
             className="ta-notice ta-notice--warning ta-notice--stack"
             data-testid="expense-sync-conflict-notice"
@@ -327,7 +366,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
           >
             <div className="ta-notice__body">
               有 {conflictedExpenseCount} 笔账单因多端并发修改处于冲突状态，已暂不计入账单列表、统计与结算。
-              请先到冲突页选择要保留的内容。
+              以下为暂计金额，请先到冲突页选择要保留的内容。
             </div>
             <div className="ta-notice__actions">
               <Button
@@ -343,6 +382,17 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
             </div>
           </div>
         ) : null}
+        {settlementStatus === 'incomplete' ? (
+          <div
+            className="ta-notice ta-notice--warning ta-notice--stack"
+            data-testid="expense-settlement-incomplete"
+            style={{ marginBottom: 12 }}
+          >
+            <div className="ta-notice__body">
+              结算尚未包含全部账单，以下为暂计金额，暂不提供最终结清结论或转账建议。请稍后刷新或核对账单。
+            </div>
+          </div>
+        ) : null}
         {loadError ? (
           <div
             className="ta-notice ta-notice--danger ta-notice--stack"
@@ -351,20 +401,30 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
           >
             <div className="ta-notice__body">加载失败：{loadError.message}</div>
             <div className="ta-notice__actions">
-              <Button size="small" variant="outlined" onClick={() => reload()} data-testid="expense-load-retry">
+              <Button size="small" variant="outlined" onClick={retrySettlementData} data-testid="expense-load-retry">
                 重试
               </Button>
             </div>
           </div>
         ) : null}
-        {/* 团队优先：先看结算（每人净额 / 最少转账），再看逐笔账单 */}
+        {versionError ? (
+          <div className="ta-notice ta-notice--warning ta-notice--stack" style={{ marginBottom: 12 }}>
+            <div className="ta-notice__body">行程分类加载失败：{versionError.message}</div>
+            <div className="ta-notice__actions">
+              <Button size="small" variant="outlined" onClick={() => void reloadVersion()}>重试行程分类</Button>
+            </div>
+          </div>
+        ) : null}
+        {/* 团队优先：先看结算（每人净额 / 转账建议），再看逐笔账单 */}
         <Paper variant="outlined" sx={{ p: 2, mb: 2 }} className="ta-expense-page__settle">
           <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>结算清单</div>
           <SettlementPanel
             settlement={settlement}
             members={teamMembers}
-            selfOnly={!permissions.can('settlement:view')}
+            selfOnly={!canSeeTeam}
             currentMemberId={permissions.myMemberId}
+            status={settlementStatus}
+            hasSharedExpenses={hasSharedExpenses}
           />
         </Paper>
 
@@ -393,6 +453,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
             select
             size="small"
             label="阶段"
+            disabled={versionLoading || !!versionError}
             value={phaseFilter}
             onChange={(event) => setPhaseFilter(event.target.value)}
             inputProps={{ 'data-testid': 'expense-phase-filter' }}
@@ -423,13 +484,13 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
         </div>
 
         <div className={`ta-expense-page__list ${listSlideClass}`}>
-        {visibleExpenses.length === 0 ? (
+        {visibleExpenses.length === 0 ? confirmed ? (
           <EmptyState
             compact
             title="还没有账单"
-            description="记录第一笔支出，App 会按均分 / 指定金额 / 比例 / 排除成员自动分摊。"
+            description="共同支出可按人数、金额或比例分摊，个人支出不参与结算。"
           />
-        ) : isMobile ? (
+        ) : null : isMobile ? (
           <Paper variant="outlined" sx={{ p: 1.5 }} data-testid="expense-cards">
             <div className="ta-expense-cards">
               {visibleExpenses.map((expense) => (
@@ -500,15 +561,19 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
         {/*
           「团队总支出 / 人均 / 预算进度」属于**团队级汇总**，
           只有拥有该能力的角色可见；参与角色只看自己的应付/已付/净额，
-          以及**不含金额**的团队账单数。
+          以及本人可见的账单数。
         */}
-        {permissions.can('expense:team_summary') ? (
+        {confirmed && canSeeTeam ? (
           <Paper variant="outlined" sx={{ p: 2 }} className="ta-expense-page__summary">
-            <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>团队总支出</div>
+            <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>
+              团队总支出（全部记录金额）
+            </div>
             <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--accent)' }}>
               {money(stats.team_total)}
             </div>
-            <div className="ta-small ta-muted">人均（÷{stats.member_count}）</div>
+            <div className="ta-small ta-muted">共同支出（参与结算金额）</div>
+            <div style={{ fontSize: 16, fontWeight: 600 }}>{money(stats.share_total)}</div>
+            <div className="ta-small ta-muted">全部记录人均（÷{stats.member_count}）</div>
             <div style={{ fontSize: 16, fontWeight: 600 }}>{money(stats.team_per_capita)}</div>
             {!stats.same ? (
               <>
@@ -548,14 +613,14 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
               </div>
             ) : null}
           </Paper>
-        ) : (
+        ) : confirmed ? (
           <Paper variant="outlined" sx={{ p: 2 }} className="ta-expense-page__summary">
-            <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>我的账务</div>
-            {myNet === null ? (
-              <div className="ta-small ta-muted">尚未参与任何分摊。</div>
-            ) : (
+            <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>
+              我的账务
+            </div>
+            {myNet !== null && (
               <>
-                <div className="ta-small ta-muted">应付</div>
+                <div className="ta-small ta-muted">应付（个人份额）</div>
                 <div style={{ fontSize: 16, fontWeight: 600 }}>
                   {money(settlement.due[permissions.myMemberId ?? ''] ?? 0)}
                 </div>
@@ -580,17 +645,17 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
                           : 'var(--muted)',
                   }}
                 >
-                  {myNet > 0 ? `应收 ${money(myNet)}` : myNet < 0 ? `应付 ${money(-myNet)}` : '已结清'}
+                  {myNet > 0 ? `应收 ${money(myNet)}` : myNet < 0 ? `应付 ${money(-myNet)}` : hasSharedExpenses ? '已结清' : money(myNet)}
                 </div>
               </>
             )}
             <div className="ta-small ta-muted" style={{ marginTop: 10 }}>
-              团队账单数 {rows.length} 笔（不含金额）
+              本人可见账单 {rows.length} 笔
             </div>
           </Paper>
-        )}
+        ) : null}
 
-        {canSeeTeam ? (
+        {canSeeTeam && confirmed && !versionError && !versionLoading ? (
           <Paper variant="outlined" sx={{ p: 2 }} className="ta-expense-page__phases">
             <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>按阶段汇总</div>
             {phaseSummary.buckets.length === 0 ? (
@@ -668,9 +733,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
         expense={receiptExpense}
         canUpload={permissions.can('expense:create')}
         onClose={() => setReceiptExpense(null)}
-        onUploaded={async () => {
-          await reload();
-        }}
+        onUploaded={refreshExpensesAndConflicts}
       />
 
       {isMobile ? (

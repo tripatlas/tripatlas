@@ -47,6 +47,7 @@ export interface ItineraryRepository {
 
 export interface ExpenseRepository {
   listByPlan(planId: string, includeDeleted?: boolean): Promise<ExpenseRecord[]>;
+  listSettlementByPlan(planId: string): Promise<{ records: ExpenseRecord[]; complete: boolean }>;
   findById(planId: string, expenseId: string): Promise<ExpenseRecord | undefined>;
   insert(expense: ExpenseRecord): Promise<void>;
   update(expense: ExpenseRecord): Promise<void>;

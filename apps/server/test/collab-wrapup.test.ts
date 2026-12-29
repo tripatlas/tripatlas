@@ -211,6 +211,57 @@ describe('多人协作收尾', () => {
     );
   });
 
+  it.each([
+    { balanced: false, complete: true, reason: 'settlement_unbalanced', message: '账单金额未对平' },
+    { balanced: true, complete: false, reason: 'settlement_incomplete', message: '结算数据不完整' },
+  ])('本人净额为 0 但 $reason：退出须确认并审计', async ({ balanced, complete, reason, message }) => {
+    const harness = await setup();
+    const owner = await registerUser(harness, 'leave-owner@example.com', 'password-123', '所有者');
+    const member = await registerUser(harness, 'leave-member@example.com', 'password-123', '参与成员');
+    const { planId, ownerMemberId } = await createPlan(harness, owner.token, reason);
+    const memberId = await inviteAndAccept(harness, planId, owner.token, member.token, 'participant');
+    const api = harness.request();
+    const expense = await api.post(`/api/plans/${planId}/expenses`).set(auth(owner.token)).send({
+      occurred_on: '2027-03-01', category: '住宿', payment_method: '微信', payer_id: ownerMemberId,
+      amount: 10000, unit_basis: 'per_group', split_mode: 'equal', participants: [ownerMemberId],
+    });
+    expect(expense.status).toBe(201);
+    if (complete) {
+      await harness.db.exec('UPDATE expenses SET shares_json = ? WHERE plan_id = ? AND id = ?', [
+        JSON.stringify({ [ownerMemberId]: 8000 }), planId, expense.body.id,
+      ]);
+    } else {
+      await harness.db.exec('UPDATE expenses SET sync_conflict = 1 WHERE plan_id = ? AND id = ?', [planId, expense.body.id]);
+    }
+
+    const path = `/api/plans/${planId}/leave`;
+    const blocked = await api.post(path).set(auth(member.token)).send({ confirm: false });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.code).toBe('MEMBER_UNSETTLED_BALANCE');
+    expect(blocked.body.error.details).toEqual({
+      member_id: memberId, display_name: '参与成员', balanced, complete, reason,
+    });
+    expect(blocked.body.error.message).toContain(message);
+    expect(blocked.body.error.message).toContain('请二次确认');
+    expect((await api.get(`/api/plans/${planId}/members`).set(auth(member.token))).status).toBe(200);
+
+    expect((await api.post(path).set(auth(member.token)).send({ confirm: true })).status).toBe(204);
+    expect((await api.get(`/api/plans/${planId}/members`).set(auth(member.token))).status).toBe(403);
+    const { rows } = await harness.db.query<{ reason: string; before_snapshot: string; after_snapshot: string }>(
+      "SELECT reason, before_snapshot, after_snapshot FROM audit_log WHERE action = 'plan.member.leave' AND target_id = ?",
+      [memberId],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.reason).toContain(message);
+    expect(rows[0]!.reason).toContain('已二次确认退出');
+    expect(JSON.parse(rows[0]!.before_snapshot)).toEqual({
+      role: 'participant', display_name: '参与成员', settlement: { balanced, complete, reason },
+    });
+    expect(JSON.parse(rows[0]!.after_snapshot)).toEqual({
+      status: 'left', account_linked: false, untrusted_settlement_confirmed: true,
+    });
+  });
+
   it('已绑定计划多设备：角色降级即时生效、越权操作被拒绝；退出/解绑走命令层并撤销所有设备共享访问', async () => {
     const harness = await setup();
     const owner = await registerUser(harness, 'bound-owner@example.com', 'password-123', '绑定所有者');

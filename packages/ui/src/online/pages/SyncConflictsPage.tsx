@@ -187,7 +187,7 @@ export function SyncConflictsPage(): JSX.Element {
         { candidateId },
         newId('mut'),
       );
-      state.reload();
+      // 本页也通过 useRefreshOnFocus 订阅此通知，只发起一次刷新。
       notifySyncConflictsChanged();
     } catch (err) {
       setError(describeSyncErrorFromUnknown(err));

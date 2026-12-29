@@ -14,6 +14,9 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
   const itineraries = new Map<string, ItineraryVersionDetail>();
   const expenses = new Map<string, ExpenseRecord>();
   const attachments = new Map<string, AttachmentMeta>();
+  const listExpensesByPlan = (planId: string, includeDeleted = false) => [...expenses.values()].filter(
+    (expense) => expense.planId === planId && (includeDeleted || !expense.deletedAt),
+  );
 
   const store: WorkspaceStore = {
     meta: {
@@ -115,9 +118,10 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
     },
     expenses: {
       async listByPlan(planId, includeDeleted = false) {
-        return [...expenses.values()].filter(
-          (expense) => expense.planId === planId && (includeDeleted || !expense.deletedAt),
-        );
+        return listExpensesByPlan(planId, includeDeleted);
+      },
+      async listSettlementByPlan(planId) {
+        return { records: listExpensesByPlan(planId), complete: true };
       },
       async findById(planId, expenseId) {
         const expense = expenses.get(expenseId);
