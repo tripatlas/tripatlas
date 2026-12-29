@@ -134,6 +134,9 @@ function Harness({
         trip={trip}
         nodes={live.nodes}
         canRecord={canRecord}
+        canReadOthersDetail
+        canEditBill={() => true}
+        canDeleteBill={() => true}
         expenseMembers={live.expenseMembers}
         expenseSelfMemberId={live.expenseSelfMemberId}
         expenseRecordBlockedReason={live.expenseRecordBlockedReason}

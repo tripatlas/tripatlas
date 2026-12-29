@@ -96,6 +96,76 @@ it('选择小林付款和两位参与者后提交金额原文、日期、节点�
   expect(result.current.billsOfNode(node.key).map((item) => item.id)).toEqual([expense.id]);
 });
 
+it('受限参与者替他人记账时以提交总额确认，不把脱敏份额或原始草稿变成可查看的账单', async () => {
+  const { services, options, create, saved } = setup();
+  // 普通参与者创建及刷新列表时只读到本人折算份额，付款人为空，节点与预算关联均已清空。
+  const visibleShare: Expense = {
+    id: 'exp_server',
+    occurred_on: '2031-05-01',
+    phase_auto: true,
+    category: '餐饮',
+    payment_method: '未指定',
+    payer_id: '',
+    amount: 13400,
+    amount_cny: 13400,
+    currency: 'CNY',
+    unit_basis: 'per_group',
+    split_mode: 'equal',
+    participants: ['self'],
+    shares: { self: 13400 },
+    receipts: [],
+    budget_item_id: null,
+    node_key: null,
+    created_at: '',
+  };
+  create.mockImplementationOnce(async () => {
+    saved.push(visibleShare);
+    return visibleShare;
+  });
+  const { result } = renderHook(() => useLiveRecord(options, services));
+  await waitFor(() => expect(result.current.expensePayerId).toBe('self'));
+  act(() => {
+    result.current.setExpensePayerId('lin');
+    result.current.setExpenseParticipantIds(['self', 'lin']);
+  });
+  const node = result.current.nodes.find((item) => item.day_no === 1)!;
+  await act(async () => {
+    const outcome = await result.current.record(node, input);
+    expect(outcome.ok).toBe(true);
+    expect(outcome.message).toContain('¥268.00');
+    expect(outcome.message).not.toContain('¥134.00');
+    expect(outcome.message).toContain('没有权限查看这笔账单的完整明细');
+    expect(outcome.saved).toBeUndefined();
+  });
+  expect(create.mock.calls[0]?.[1]).toMatchObject({ payer_id: 'lin', node_key: node.key, budget_item_id: 'lunch' });
+  expect(result.current.expenses).toMatchObject([{
+    id: 'exp_server', amount: 13400, payer_id: '', node_key: null, budget_item_id: null,
+  }]);
+  expect(result.current.expenses?.[0]?.note).toBeUndefined();
+  expect(result.current.billsOfNode(node.key)).toEqual([]);
+  expect(result.current.billsOfDay(1)).toEqual([]);
+  expect(result.current.spendOfDay(1)).toEqual({ count: 0, cents: 0 });
+});
+
+it('拼接计价和行程信息后超过 2000 字符则阻止提交；恰好 2000 字符可原样保存', async () => {
+  const { services, options, create } = setup();
+  const { result } = renderHook(() => useLiveRecord(options, services));
+  await waitFor(() => expect(result.current.expensePayerId).toBe('self'));
+  const byItem = { ...input, unitPrice: '4.5', qty: '3' };
+  const expectedPrefix = 'D1 当天 · 单价 ¥4.50 × 3 · 备注：';
+  const note = '注'.repeat(2000 - expectedPrefix.length);
+  await expect(result.current.recordDay(1, { ...byItem, note: `${note}溢` })).resolves.toMatchObject({
+    ok: false, retry: false, message: expect.stringContaining('2000 字符'),
+  });
+  expect(create).not.toHaveBeenCalled();
+  await act(async () => {
+    await expect(result.current.recordDay(1, { ...byItem, note })).resolves.toMatchObject({ ok: true });
+  });
+  const savedNote = create.mock.calls[0]?.[1].note;
+  expect(savedNote).toHaveLength(2000);
+  expect(savedNote).toBe(`${expectedPrefix}${note}`);
+});
+
 it.each([
   { members: roster, userId: '', myMemberId: 'self', reason: '无法确认你的成员身份' },
   { members: roster, userId: 'u-self', myMemberId: '', reason: '无法确认你的成员身份' },

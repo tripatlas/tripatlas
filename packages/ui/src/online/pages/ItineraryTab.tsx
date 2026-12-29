@@ -551,6 +551,9 @@ export function ItineraryTab({
             trip={tripData ?? emptyTrip}
             nodes={live.nodes}
             canRecord={canRecord}
+            canReadOthersDetail={permissions.can('expense:others_detail')}
+            canEditBill={permissions.canEditExpense}
+            canDeleteBill={permissions.canDeleteExpense}
             expenseMembers={live.expenseMembers}
             expenseSelfMemberId={live.expenseSelfMemberId}
             expenseRecordBlockedReason={live.expenseRecordBlockedReason}

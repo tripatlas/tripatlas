@@ -576,6 +576,29 @@ describe('接口契约（服务端接口清单）', () => {
       expect(byCategory.status).toBe(403);
     });
 
+    it('参与者代记后仅收到本人份额，付款人仍能核对同一笔完整账单', async () => {
+      const url = `/api/plans/${planId}/expenses`;
+      const owner = { Authorization: `Bearer ${ownerToken}` };
+      const created = await harness.request().post(url).set('Authorization', `Bearer ${memberToken}`).send({
+        occurred_on: '2027-02-01', category: '餐饮', payment_method: '现金',
+        payer_id: ownerMemberId, amount: 26800, unit_basis: 'per_group', split_mode: 'equal',
+        participants: [ownerMemberId, memberMemberId], note: '午餐', node_key: 'lunch',
+      }).expect(201);
+      const id = String(created.body.id);
+      try {
+        expect(created.body).toMatchObject({
+          payer_id: '', amount: 13400, amount_cny: 13400, participants: [memberMemberId],
+          shares: { [memberMemberId]: 13400 }, note: null, node_key: null, budget_item_id: null,
+        });
+        const list = await harness.request().get(url).set(owner).expect(200);
+        expect(list.body).toContainEqual(expect.objectContaining({
+          id, payer_id: ownerMemberId, amount: 26800, note: '午餐', node_key: 'lunch',
+        }));
+      } finally {
+        await harness.request().delete(`${url}/${id}`).set(owner).expect(204);
+      }
+    });
+
     it('participant 只看到自己的账单（服务端裁剪）', async () => {
       const other = await harness
         .request()

@@ -40,6 +40,7 @@ import { useAsyncData } from './useAsyncData.js';
 import type { Expense, ExpenseCategory, Member, TripData } from '@tripatlas/core/types';
 
 const EMPTY_MEMBERS: Member[] = [];
+const LIVE_EXPENSE_NOTE_MAX_LENGTH = 2000;
 
 /** 一笔（或一组）账单的小计（分）。 */
 export interface Spend {
@@ -132,6 +133,11 @@ function expenseNodeKey(expense: Expense): string | null {
   return null;
 }
 
+/** 服务仅返回本人份额时会清空付款人；不能用于整笔明细或行程账单小计。 */
+function isPersonalShareOnly(expense: Expense): boolean {
+  return expense.payer_id === '';
+}
+
 /**
  * 把账单按「有效归属」归集成节点 / 当天两级明细。
  *
@@ -154,6 +160,7 @@ export function buildBillIndex(
   const nodeByKey = new Map<string, LiveNode>();
   for (const node of buildLiveNodes(trip)) nodeByKey.set(node.key, node);
   for (const expense of expenses ?? []) {
+    if (isPersonalShareOnly(expense)) continue;
     const dayNo = dayNoOfDate[expense.occurred_on ?? ''];
     if (dayNo === undefined) continue;
     const dayKey = String(dayNo);
@@ -233,7 +240,7 @@ export function liveRecordAmountCents(input: string): number | null {
 
 /** 记账结果（给 UI 显示的一句话）。 */
 export interface LiveRecordResult {
-  /** 创建成功时用于就地查看，不依赖列表刷新顺序。 */
+  /** 有权查看完整明细时返回，用于就地查看，不依赖列表刷新顺序。 */
   saved?: Expense;
   /** 是否成功。 */
   ok: boolean;
@@ -624,6 +631,10 @@ export function useLiveRecord(
       }
       if (byItem && priceCents) parts.push(`· 单价 ¥${(priceCents / 100).toFixed(2)} × ${count}`);
       if (input.note.trim()) parts.push(`· 备注：${input.note.trim()}`);
+      const note = parts.join(' ');
+      if (note.length > LIVE_EXPENSE_NOTE_MAX_LENGTH) {
+        return invalid(`备注含行程和计价信息，合计不能超过 ${LIVE_EXPENSE_NOTE_MAX_LENGTH} 字符。请缩短备注后重试。`);
+      }
       const fields = {
         phase_auto: true,
         category: input.category,
@@ -635,7 +646,7 @@ export function useLiveRecord(
         ...(byItem && priceCents ? { unit_price: priceCents, quantity: count } : {}),
         split_mode: 'equal',
         participants,
-        note: parts.join(' '),
+        note,
         budget_item_id: input.budgetItemId?.trim() || null,
         node_key: node?.key ?? null,
       } as const;
@@ -665,6 +676,9 @@ export function useLiveRecord(
           if (session.attempt === attempt) session.attempt = null;
           if (sessionRef.current !== session) return invalidExpense('计划或账号已切换，请在原计划核对账单');
           void reload();
+          if (isPersonalShareOnly(saved)) {
+            return { ok: true, message: `${recordedMessage(attempt.expense)}。你没有权限查看这笔账单的完整明细。` };
+          }
           return { ok: true, saved, message: recordedMessage(saved) };
         } catch (cause) {
           return failedExpense(cause);
