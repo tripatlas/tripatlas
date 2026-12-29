@@ -278,6 +278,16 @@ const PAGES = [
     checks: [{ type: 'fixed-import-layout', targets: MOBILE_TARGETS }],
   },
   {
+    name: 'conflicts-long',
+    path: '/plans/p1/conflicts',
+    fixture: 'conflicts-long',
+    ready: '[data-testid="sync-conflict-conf-visual-6"]',
+    steps: [{ click: '[data-testid="sync-conflict-candidate-op_b-6"]' }],
+    readyAfter: '[data-testid="sync-conflict-conf-visual-6"] [role="alert"]',
+    targets: KEY_TARGETS,
+    checks: [{ type: 'visible-within-viewport', selector: '[data-testid="sync-conflict-conf-visual-6"] [role="alert"]' }],
+  },
+  {
     name: 'conflicts',
     path: '/plans/p1/conflicts',
     ready: '[data-testid="sync-conflicts-back"]',
@@ -454,6 +464,19 @@ const PAGES = [
     readyAfter: '[role="dialog"]',
     checks: [{ type: 'visible-within-viewport', selector: '[role="dialog"]' }],
     targets: STANDARD_TARGETS,
+  },
+  {
+    name: 'receipt-long',
+    path: '/plans/p1/expenses',
+    fixture: 'receipt-long',
+    ready: '[data-testid="expense-card-e1"]',
+    steps: [
+      { click: '[data-testid="expense-card-e1"]' },
+      { click: '[data-testid="receipt-expense-e1"]:visible' },
+      { click: '[data-testid="receipt-file-pick"]' },
+    ],
+    readyAfter: '[data-testid="receipt-upload-submit"]:enabled',
+    targets: MOBILE_TARGETS,
   },
   {
     name: 'expenses-detail',
@@ -648,11 +671,12 @@ function startStaticServer() {
         res.end('not found');
         return;
       }
+      const body = readFileSync(file);
       res.writeHead(200, {
         'content-type': MIME[extname(file)] ?? 'application/octet-stream',
         'cache-control': 'no-store',
       });
-      res.end(readFileSync(file));
+      res.end(body);
     } catch (error) {
       res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
       res.end(error instanceof Error ? error.message : String(error));
@@ -1358,6 +1382,50 @@ async function runLayoutChecks(page, pageDef, targetName) {
 
 // 截图后才改变页面状态；直接发送触点，不让 locator 自动改选无遮挡的落点。
 async function checkInteractions(page, scene, target) {
+  if (scene === 'import' || scene === 'import-pasted') {
+    const aligned = await page.locator('[data-testid="import-steps"]').evaluate(list => {
+      const steps = [...list.children];
+      return steps.length === 3 && steps[0].matches('[aria-current="step"]') &&
+        steps.every(el => el.offsetTop === steps[0].offsetTop && el.scrollWidth <= el.clientWidth + 1);
+    });
+    if (!aligned) throw new Error('导入步骤应等行排列、标识当前步骤且不溢出');
+  }
+  const touchTargets = {
+    plans: ['.ta-brand'],
+    login: ['[data-testid="auth-tab-login"]', '[data-testid="auth-tab-register"]'],
+    'share-scope': ['[data-testid="share-expires-permanent"]'],
+    'budget-review': ['#costpanel .scopedet > summary'],
+    'draft-compare': ['[data-testid="draft-mode-itinerary"]', '[data-testid="draft-mode-compare"]', '.ta-review-ai-reply summary'],
+    share: ['.more2 > summary'],
+    'itinerary-record': ['[data-testid="record-payment-summary"] + button'],
+  };
+  if (target !== 'desktop') {
+    for (const selector of touchTargets[scene] ?? []) {
+      const control = page.locator(`${selector}:visible`).first();
+      await control.scrollIntoViewIfNeeded({ timeout: 3000 });
+      const hit = await control.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return [-21, 0, 21].every(dy => el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 + dy)));
+      });
+      if (!hit) throw new Error(`触控区域上下边缘未命中：${selector}`);
+    }
+  }
+  if (scene === 'receipt-long') {
+    const fits = await page.getByTestId('receipt-item-r1').evaluate((item, primaryMobile) => {
+      const body = item.closest('.MuiDialogContent-root');
+      const title = item.querySelector(':scope > div > div');
+      const description = title.parentElement.getBoundingClientRect();
+      const actions = item.querySelector('button').getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(title);
+      return body?.textContent.includes('.pdf') && item.querySelectorAll('button').length === 3 &&
+        new Set([...text.getClientRects()].map(rect => rect.top)).size === 1 &&
+        (!primaryMobile || (description.right <= actions.left && description.bottom > actions.top)) &&
+        [...body.querySelectorAll('button')].every(button => button.getBoundingClientRect().height >= 44) &&
+        [body, item].every(el => el.scrollWidth <= el.clientWidth + 1);
+    }, target === 'mobile');
+    if (!fits) throw new Error('票据文件名、说明或操作组布局异常');
+  }
   if (scene === 'budget-review') {
     const summary = page.locator('.ta-review summary').first();
     await summary.hover();

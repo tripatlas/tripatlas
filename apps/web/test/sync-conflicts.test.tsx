@@ -6,7 +6,7 @@
  * - 冲突页返回按钮优先回到来源页面，直接打开时回到计划资料页；
  * - 计划资料页接入入口，未绑定计划不发起冲突查询、保持原协作路径。
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { SyncChangeEvent } from '@tripatlas/core';
@@ -285,20 +285,30 @@ describe('同步冲突解决页', () => {
     expect(listSyncConflicts).toHaveBeenCalledTimes(2);
   });
 
-  it('解决冲突失败时保留服务端错误码对应文案', async () => {
+  it('解决失败时在触发操作旁显示共享错误，不影响其他冲突或候选', async () => {
     const { services, listSyncConflicts, resolveSyncConflict } = makeServices();
-    listSyncConflicts.mockResolvedValue([CONFLICT]);
+    const otherConflict = { ...CONFLICT, conflictId: 'conf-2' };
+    listSyncConflicts.mockResolvedValue([CONFLICT, otherConflict]);
     resolveSyncConflict.mockRejectedValue(
       Object.assign(new Error('raw'), { code: 'BASELINE_REQUIRED' }),
     );
 
     renderPage(services);
-    await screen.findByTestId('sync-conflict-conf-1');
-    fireEvent.click(screen.getByTestId('sync-conflict-candidate-op_a'));
+    const first = within(await screen.findByTestId('sync-conflict-conf-1'));
+    const second = within(screen.getByTestId('sync-conflict-conf-2'));
+    const chosen = second.getByRole('button', { name: '保留候选 2，冲突 2 · 计划标题' });
+    fireEvent.click(chosen);
 
-    const alert = await screen.findByText('缺少修改基线：已同步计划必须携带基线令牌才能修改，你的修改尚未提交。');
-    expect(alert).toBeTruthy();
-    expect(screen.getByTestId('sync-conflict-conf-1')).toBeTruthy();
+    const alert = await second.findByRole('alert');
+    expect(alert.textContent).toContain('缺少修改基线：已同步计划必须携带基线令牌才能修改，你的修改尚未提交。');
+    expect(screen.getAllByRole('alert')).toEqual([alert]);
+    expect(first.queryByRole('alert')).toBeNull();
+    expect(chosen.getAttribute('aria-describedby')).toBe(alert.id);
+    expect(second.getByRole('button', { name: '保留候选 1，冲突 2 · 计划标题' }).hasAttribute('aria-describedby')).toBe(false);
+    expect(chosen.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(within(alert).getByRole('button'));
+    expect(second.queryByRole('alert')).toBeNull();
+    expect(chosen.hasAttribute('aria-describedby')).toBe(false);
   });
 
   it('候选不足两个时不显示保留按钮并展示共享不可解决提示', async () => {

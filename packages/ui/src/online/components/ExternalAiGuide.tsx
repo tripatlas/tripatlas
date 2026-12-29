@@ -20,6 +20,7 @@ export function ExternalAiSteps({ steps, active, testId }: ExternalAiStepsProps)
       {steps.map((step, index) => (
         <Box
           component="li"
+          aria-current={active === index ? 'step' : undefined}
           key={`${index}-${step}`}
           className={
             active === index

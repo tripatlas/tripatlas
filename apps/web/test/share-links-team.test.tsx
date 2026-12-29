@@ -379,7 +379,7 @@ describe('团队页 · 分享链接权限与配置展示', () => {
     expect((screen.getByTestId('invite-close') as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('生成邀请进行中禁用关闭与重复提交，完成后展示链接', async () => {
+  it('生成邀请时禁用关闭与重复提交，完成后展示链接，改选角色后不可再复制旧链接', async () => {
     seedBase();
     signIn('owner@share.local');
     renderTeam('owner');
@@ -401,10 +401,15 @@ describe('团队页 · 分享链接权限与配置展示', () => {
 
       gate.release();
       await screen.findByTestId('invite-link');
+      expect(screen.getByTestId('copy-invite-link')).toBeTruthy();
       await waitFor(() => {
         expect((screen.getByTestId('generate-invite-link') as HTMLButtonElement).disabled).toBe(false);
         expect((screen.getByTestId('invite-close') as HTMLButtonElement).disabled).toBe(false);
       });
+      fireEvent.mouseDown(within(screen.getByTestId('invite-role')).getByRole('combobox'));
+      fireEvent.click(await screen.findByRole('option', { name: '管理' }));
+      expect(screen.queryByTestId('copy-invite-link')).toBeNull();
+      expect(screen.queryByTestId('invite-link')).toBeNull();
       expect(gate.count()).toBe(1);
     } finally {
       gate.release();

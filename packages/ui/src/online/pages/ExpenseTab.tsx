@@ -98,7 +98,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     setEditing(null);
     setFormOpen(false);
   };
-  const [receiptExpense, setReceiptExpense] = useState<Expense | null>(null);
+  const [receiptTarget, setReceiptTarget] = useState<{ planId: string; expenseId: string; userId: string } | null>(null);
   const [deletionUndo, setDeletionUndo] = useState<{ ids: string[]; deadline: number } | null>(null);
   const undoExpenseId = deletionUndo?.ids.at(-1);
   const deletedCount = deletionUndo?.ids.length ?? 0;
@@ -287,6 +287,14 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   const canRead = (expense: Expense): boolean => hasOthersDetail || expense.payer_id === myId;
   // 按 id 从当前授权范围重新读取，刷新、删除、权限变更后不回显旧明细。
   const selectedExpense = scopedRows.find((expense) => expense.id === detailId && canRead(expense));
+  const receiptExpense = permissions.ready && !permissions.forbidden &&
+    receiptTarget?.planId === planId && receiptTarget.userId === permissions.userId
+    ? scopedRows.find((expense) => expense.id === receiptTarget.expenseId && canRead(expense)) ?? null
+    : null;
+  const canEditReceipts = receiptExpense !== null && permissions.canEditExpense(receiptExpense);
+  useEffect(() => {
+    if (receiptTarget && !receiptExpense) setReceiptTarget(null);
+  }, [receiptTarget, receiptExpense]);
   const savedExpense = saved && scopedRows.find((expense) => expense.id === saved.id && canRead(expense));
   const openDetail = (expense: Expense): void => {
     if (canRead(expense)) setDetailId(expense.id);
@@ -393,13 +401,15 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   /** 一笔账单可执行的操作（桌面表格与手机卡片共用）。 */
   const renderExpenseActions = (expense: Expense): JSX.Element => (
     <>
-      <Button
-        size="small"
-        onClick={() => setReceiptExpense(expense)}
-        data-testid={`receipt-expense-${expense.id}`}
-      >
-        票据{expense.receipts && expense.receipts.length > 0 ? `(${expense.receipts.length})` : ''}
-      </Button>
+      {permissions.ready && !permissions.forbidden && (
+        <Button
+          size="small"
+          onClick={() => setReceiptTarget({ planId, expenseId: expense.id, userId: permissions.userId })}
+          data-testid={`receipt-expense-${expense.id}`}
+        >
+          票据{expense.receipts && expense.receipts.length > 0 ? `(${expense.receipts.length})` : ''}
+        </Button>
+      )}
       {permissions.canEditExpense(expense) ? (
         <Button
           size="small"
@@ -869,8 +879,9 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
         open={receiptExpense !== null}
         planId={planId}
         expense={receiptExpense}
-        canUpload={permissions.can('expense:create')}
-        onClose={() => setReceiptExpense(null)}
+        canUpload={canEditReceipts && permissions.can('expense:create')}
+        canDelete={canEditReceipts}
+        onClose={() => setReceiptTarget(null)}
         onUploaded={refreshExpensesAndConflicts}
       />
 

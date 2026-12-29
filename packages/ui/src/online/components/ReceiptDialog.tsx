@@ -3,7 +3,8 @@
  *
  * 票据文件必须带登录凭证下载，因此不直接使用裸 `<img src>` 指向接口地址。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import { BackDialog as Dialog } from './BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
@@ -25,6 +26,7 @@ export interface ReceiptDialogProps {
   planId: string;
   expense: Expense | null;
   canUpload: boolean;
+  canDelete?: boolean;
   onClose: () => void;
   onUploaded: () => void | Promise<void>;
 }
@@ -35,9 +37,10 @@ export function ReceiptDialog({
   planId,
   expense,
   canUpload,
+  canDelete = false,
   onClose,
   onUploaded,
-}: ReceiptDialogProps): JSX.Element {
+}: ReceiptDialogProps): JSX.Element | null {
   const services = useOnlineServices();
   const [receiptIds, setReceiptIds] = useState<string[]>([]);
   const [uploaded, setUploaded] = useState<Receipt[]>([]);
@@ -47,6 +50,7 @@ export function ReceiptDialog({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ url: string; mime: string; id: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const sessionRef = useRef<object | null>(null);
   const previewRef = useRef<string | null>(null);
   const blobRequestRef = useRef<{ seq: number; controller: AbortController } | null>(null);
   const blobSeqRef = useRef(0);
@@ -79,29 +83,24 @@ export function ReceiptDialog({
   }, []);
 
   const expenseId = expense?.id ?? null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || !expense) return;
+    sessionRef.current = {};
     setReceiptIds(expense.receipts ?? []);
     setUploaded([]);
     setSelected([]);
+    setUploading(false);
+    setLoadingId(null);
+    setDeletingId(null);
     setError(null);
     setPreview(null);
-    // 只在打开对话框或切换账单时重置，上传后刷新列表不应清空已上传信息。
-    // 关闭、切换账单或卸载时取消在途请求并回收预览 URL。
+    // 同一会话内刷新账单列表不重置对话框。关闭或换账单后，旧请求不得写入新会话。
     return () => {
+      sessionRef.current = null;
       abortBlobRequest();
       releasePreviewUrl();
-      setLoadingId(null);
     };
-  }, [open, expenseId, abortBlobRequest, releasePreviewUrl]);
-
-  useEffect(
-    () => () => {
-      abortBlobRequest();
-      releasePreviewUrl();
-    },
-    [abortBlobRequest, releasePreviewUrl],
-  );
+  }, [open, planId, expenseId, abortBlobRequest, releasePreviewUrl]);
 
   const uploadedById = useMemo(() => new Map(uploaded.map((item) => [item.id, item])), [uploaded]);
 
@@ -123,32 +122,42 @@ export function ReceiptDialog({
   };
 
   const chooseFiles = async (): Promise<void> => {
+    const session = sessionRef.current;
+    if (!session || !canUpload) return;
     try {
       const files = await pickHostFiles({
         accept: 'image/jpeg,image/png,image/webp,image/heic,application/pdf',
         multiple: true,
         maxBytes: MAX_FILE_BYTES,
       });
-      pickFiles(files);
+      if (sessionRef.current === session) pickFiles(files);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '选择文件失败');
+      if (sessionRef.current === session) {
+        setError(cause instanceof Error ? cause.message : '选择文件失败');
+      }
     }
   };
 
   const submitUpload = async (): Promise<void> => {
-    if (!expense || selected.length === 0) return;
+    const session = sessionRef.current;
+    if (!session || !expense || !canUpload || selected.length === 0) return;
     setUploading(true);
     setError(null);
     try {
       const created = await services.expenses.uploadReceipt(planId, expense.id, selected);
-      setUploaded((current) => [...current, ...created]);
-      setReceiptIds((current) => [...current, ...created.map((item) => item.id)]);
-      setSelected([]);
+      if (sessionRef.current === session) {
+        setUploaded((current) => [...current, ...created]);
+        setReceiptIds((current) => [...current, ...created.map((item) => item.id)]);
+        setSelected([]);
+      }
+      // 写入已提交，即使原对话框已关闭，账单列表仍需刷新。
       await onUploaded();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '票据上传失败');
+      if (sessionRef.current === session) {
+        setError(cause instanceof Error ? cause.message : '票据上传失败');
+      }
     } finally {
-      setUploading(false);
+      if (sessionRef.current === session) setUploading(false);
     }
   };
 
@@ -162,25 +171,30 @@ export function ReceiptDialog({
   };
 
   const removeReceipt = async (receiptId: string): Promise<void> => {
-    if (!expense) return;
+    const session = sessionRef.current;
+    if (!session || !expense || !canDelete) return;
     setDeletingId(receiptId);
     setError(null);
     try {
       await services.expenses.deleteReceipt(planId, expense.id, receiptId);
-      setReceiptIds((prev) => prev.filter((item) => item !== receiptId));
-      if (preview?.id === receiptId) {
-        if (loadingId === receiptId) {
-          abortBlobRequest();
-          setLoadingId(null);
+      if (sessionRef.current === session) {
+        setReceiptIds((prev) => prev.filter((item) => item !== receiptId));
+        if (preview?.id === receiptId) {
+          if (loadingId === receiptId) {
+            abortBlobRequest();
+            setLoadingId(null);
+          }
+          releasePreviewUrl();
+          setPreview(null);
         }
-        releasePreviewUrl();
-        setPreview(null);
       }
       await onUploaded();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '票据删除失败');
+      if (sessionRef.current === session) {
+        setError(cause instanceof Error ? cause.message : '票据删除失败');
+      }
     } finally {
-      setDeletingId(null);
+      if (sessionRef.current === session) setDeletingId(null);
     }
   };
 
@@ -226,8 +240,9 @@ export function ReceiptDialog({
     }
   };
 
-  /** 主动关闭：立即中止请求并回收预览 URL，避免等待父组件重渲染。 */
+  /** 主动关闭：立即使会话失效并回收预览，不等待父组件重渲染。 */
   const handleClose = (): void => {
+    sessionRef.current = null;
     abortBlobRequest();
     releasePreviewUrl();
     setPreview(null);
@@ -235,10 +250,12 @@ export function ReceiptDialog({
     onClose();
   };
 
+  if (!open) return null;
+
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
       <DialogTitle>账单票据</DialogTitle>
-      <DialogContent>
+      <DialogContent sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
         {expense ? (
           <div className="ta-small ta-muted" style={{ marginBottom: 12 }}>
             {expense.occurred_on} · {expense.category} · {receiptIds.length}/{MAX_FILES_PER_EXPENSE} 张
@@ -264,51 +281,61 @@ export function ReceiptDialog({
             {receiptIds.map((id, index) => {
               const meta = uploadedById.get(id);
               return (
-                <li
+                <Box
+                  component="li"
                   key={id}
                   data-testid={`receipt-item-${id}`}
-                  style={{
+                  sx={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 8,
+                    flexWrap: 'wrap',
+                    minWidth: 0,
+                    gap: 1,
                     border: '1px solid var(--line)',
-                    borderRadius: 8,
+                    borderRadius: '8px',
                     padding: '8px 10px',
                   }}
                 >
-                  <div style={{ flex: 1, minWidth: 0 }}>
+                  <Box sx={{ flex: '1 1 auto', minWidth: 0 }}>
                     <div style={{ fontSize: 13 }}>票据 {index + 1}</div>
                     <div className="ta-small ta-muted">
                       {meta?.mime ?? '已上传'}
                       {meta?.size_bytes ? ` · ${Math.max(1, Math.round(meta.size_bytes / 1024))} KB` : ''}
                     </div>
-                  </div>
-                  <Button
-                    size="small"
-                    disabled={loadingId === id}
-                    onClick={() => void openPreview(id)}
-                    data-testid={`receipt-preview-${id}`}
-                  >
-                    查看
-                  </Button>
-                  <Button
-                    size="small"
-                    disabled={loadingId === id}
-                    onClick={() => void download(id)}
-                    data-testid={`receipt-download-${id}`}
-                  >
-                    下载
-                  </Button>
-                  <Button
-                    size="small"
-                    color="error"
-                    disabled={loadingId === id || deletingId === id}
-                    onClick={() => void removeReceipt(id)}
-                    data-testid={`receipt-delete-${id}`}
-                  >
-                    删除
-                  </Button>
-                </li>
+                  </Box>
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', minWidth: 0, gap: 1 }}>
+                    <Button
+                      className="ta-touch-target"
+                      size="small"
+                      disabled={loadingId === id}
+                      onClick={() => void openPreview(id)}
+                      data-testid={`receipt-preview-${id}`}
+                    >
+                      查看
+                    </Button>
+                    <Button
+                      className="ta-touch-target"
+                      size="small"
+                      disabled={loadingId === id}
+                      onClick={() => void download(id)}
+                      data-testid={`receipt-download-${id}`}
+                    >
+                      下载
+                    </Button>
+                    {canDelete && (
+                      <Button
+                        className="ta-touch-target"
+                        size="small"
+                        color="error"
+                        disabled={loadingId === id || deletingId === id}
+                        onClick={() => void removeReceipt(id)}
+                        data-testid={`receipt-delete-${id}`}
+                      >
+                        删除
+                      </Button>
+                    )}
+                  </Box>
+                </Box>
               );
             })}
           </ul>
@@ -339,7 +366,7 @@ export function ReceiptDialog({
             <div className="ta-small" style={{ marginBottom: 6 }}>
               选择票据文件（还可上传 {remainingSlots} 张，单张不超过 5MB）
             </div>
-            <Button variant="outlined" size="small" onClick={() => void chooseFiles()} data-testid="receipt-file-pick">
+            <Button className="ta-touch-target" variant="outlined" size="small" onClick={() => void chooseFiles()} data-testid="receipt-file-pick">
               选择票据文件…
             </Button>
             {selected.length > 0 ? (
@@ -353,7 +380,7 @@ export function ReceiptDialog({
           <div className="ta-small ta-muted">该账单票据数量已达上限。</div>
         ) : null}
       </DialogContent>
-      <DialogActions>
+      <DialogActions disableSpacing sx={{ flexWrap: 'wrap', gap: 1 }}>
         <Button onClick={handleClose}>关闭</Button>
         {canUpload && remainingSlots > 0 ? (
           <Button

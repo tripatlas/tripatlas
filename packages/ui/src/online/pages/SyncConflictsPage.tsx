@@ -127,7 +127,13 @@ export function SyncConflictsPage(): JSX.Element {
   const navigate = useNavigate();
   const services = useOnlineServices();
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [resolveError, setResolveError] = useState<{
+    planId: string;
+    conflictId: string;
+    candidateId: string;
+    message: string;
+  } | null>(null);
+  const resolveErrorId = useId();
 
   const state = useAsyncData(
     async () => {
@@ -206,7 +212,7 @@ export function SyncConflictsPage(): JSX.Element {
 
   async function handleResolve(conflict: OnlineSyncConflict, candidateId: string) {
     setBusy(`${conflict.conflictId}:${candidateId}`);
-    setError(null);
+    setResolveError(null);
     try {
       await services.plans.resolveSyncConflict(
         planId,
@@ -217,7 +223,12 @@ export function SyncConflictsPage(): JSX.Element {
       // 本页也通过 useRefreshOnFocus 订阅此通知，只发起一次刷新。
       notifySyncConflictsChanged();
     } catch (err) {
-      setError(describeSyncErrorFromUnknown(err));
+      setResolveError({
+        planId,
+        conflictId: conflict.conflictId,
+        candidateId,
+        message: describeSyncErrorFromUnknown(err),
+      });
     } finally {
       setBusy(null);
     }
@@ -254,12 +265,6 @@ export function SyncConflictsPage(): JSX.Element {
         sx={{ maxWidth: 960, mx: 'auto', width: '100%', px: { xs: 2, md: 3 }, pt: 0, pb: 3 }}
         data-testid="sync-conflicts-page"
       >
-        {error ? (
-        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>
-          {error}
-        </Alert>
-      ) : null}
-
       {loadingBlock || (!permissions.ready && !noAccess && !permissions.error && !state.error) ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
           <CircularProgress />
@@ -327,6 +332,9 @@ export function SyncConflictsPage(): JSX.Element {
                   const number = `候选 ${position + 1}`;
                   const label = `${conflictLabel}，${number}`;
                   const action = busy === key ? `正在保留${number}…` : `保留${number}`;
+                  const candidateError = resolveError?.planId === planId &&
+                    resolveError.conflictId === conflict.conflictId &&
+                    resolveError.candidateId === candidate.opId ? resolveError.message : null;
                   const origin = candidate.origin;
                   const device = origin && 'deviceLabel' in origin && typeof origin.deviceLabel === 'string'
                     ? origin.deviceLabel.trim() : '';
@@ -350,12 +358,18 @@ export function SyncConflictsPage(): JSX.Element {
                               className="ta-touch-target"
                               disabled={busy !== null}
                               aria-label={`${action}，${conflictLabel}`}
+                              aria-describedby={candidateError ? resolveErrorId : undefined}
                               onClick={() => void handleResolve(conflict, candidate.opId)}
                               data-testid={`sync-conflict-candidate-${candidate.opId}`}
                             >
                               {action}
                             </Button>
                           </Box>
+                        ) : null}
+                        {candidateError ? (
+                          <Alert id={resolveErrorId} severity="error" onClose={() => setResolveError(null)}>
+                            {candidateError}
+                          </Alert>
                         ) : null}
                       </Stack>
                     </Paper>

@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { createMemoryRouter } from 'react-router-dom';
 
 import { createCapabilityProfile } from '@tripatlas/core';
-import { OnlineApp, createOnlineRoutes } from '@tripatlas/ui/online';
+import { OnlineApp, createOnlineRoutes, getHostPort, setHostPort } from '@tripatlas/ui/online';
 import type { AuthPort } from '@tripatlas/ui/online';
 
 import {
@@ -19,6 +19,12 @@ const search = new URLSearchParams(window.location.search);
 const path = search.get('path') || '/plans';
 const fixtureMode = parseVisualFixtureMode(search.get('fixture'));
 const fixtureSession = createFixtureSession(fixtureMode);
+if (fixtureMode === 'receipt-long') {
+  setHostPort({
+    ...getHostPort(),
+    pickFiles: async () => [new File(['PDF'], `Invoice${'A123456789'.repeat(17)}.pdf`, { type: 'application/pdf' })],
+  });
+}
 
 const auth: AuthPort = {
   restoreSession: async () => path === '/login' ? null : fixtureSession,

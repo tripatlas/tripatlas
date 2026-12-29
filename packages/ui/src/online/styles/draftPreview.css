@@ -139,7 +139,13 @@
 
 .ta-workspace__mode:focus-visible{
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: -2px;
+}
+
+/* 以圆角裁切区外的操作栏为定位容器，热区在各自按钮内居中。 */
+@media (max-width: 768px), (any-pointer: coarse){
+  .ta-workspace__head-actions{position:relative}
+  .ta-workspace__mode::after{content:'';position:absolute;width:44px;height:44px}
 }
 
 /* 对比模式下提示随内容滚动，不再与页头、页签一起常驻挤压阅读区。 */
@@ -685,22 +691,6 @@
     min-height: 32px;
     padding: 3px 9px;
     font-size: 12px;
-  }
-
-  .ta-workspace .ta-workspace__compare article.daycard,
-  .ta-workspace .ta-workspace__compare .ta-draft-changed,
-  .ta-workspace .ta-workspace__compare article.daycard.ta-draft-changed,
-  .ta-workspace .trip-render-host--static .ta-draft-changed,
-  .ta-workspace .trip-render-host.trip-render-host--static .daynote,
-  .ta-workspace .trip-render-host.trip-render-host--static .livegrp,
-  .ta-workspace .trip-render-host.trip-render-host--static .staycard,
-  .ta-workspace .trip-render-host.trip-render-host--static .tips li,
-  .ta-workspace .trip-render-host.trip-render-host--static .costitem,
-  .ta-workspace .trip-render-host.trip-render-host--static #kpis,
-  .ta-workspace .trip-render-host.trip-render-host--static #routebar,
-  .ta-workspace .trip-render-host.trip-render-host--static .decisions,
-  .ta-workspace .trip-render-host.trip-render-host--static #costsum{
-    scroll-margin-top: 116px;
   }
 
   /* 移动端改动清单的「改前 → 改后」纵向排列：禁止换行，避免两列并排撑出横向滚动。 */

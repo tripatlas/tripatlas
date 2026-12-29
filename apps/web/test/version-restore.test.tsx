@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useMemo } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useRoutes } from 'react-router-dom';
 
 import { buildReferenceTrip } from './support/data/referenceTrip';
@@ -107,6 +107,20 @@ const AUTO = makeSummary({
   archive_trigger: 'draft_apply',
   created_at: '2031-05-03T10:00:00.000Z',
 });
+
+function deferVersionDetail(version: ItineraryVersionSummary) {
+  let resolveDetail!: (detail: ItineraryVersionDetail) => void;
+  let rejectDetail!: (error: Error) => void;
+  const pending = new Promise<ItineraryVersionDetail>((resolve, reject) => {
+    resolveDetail = resolve;
+    rejectDetail = reject;
+  });
+  return {
+    pending,
+    resolve: () => resolveDetail(makeDetail(version)),
+    reject: () => rejectDetail(new Error('过期的存档预取失败')),
+  };
+}
 
 function makeServices() {
   const fail = vi.fn(async (): Promise<never> => {
@@ -493,11 +507,8 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
 
   it('clicking view keeps the archives panel mounted until the target detail is prefetched, then overlay replaces it in one commit', async () => {
     const { services, getVersionDetail } = makeServices();
-    let resolveDetail!: (detail: ItineraryVersionDetail) => void;
-    const pending = new Promise<ItineraryVersionDetail>((resolve) => {
-      resolveDetail = resolve;
-    });
-    getVersionDetail.mockImplementationOnce(() => pending);
+    const detail = deferVersionDetail(NAMED);
+    getVersionDetail.mockImplementationOnce(() => detail.pending);
     renderPage(services);
 
     fireEvent.click(await screen.findByTestId('archives-open'));
@@ -510,9 +521,52 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     expect(screen.getByTestId('archives-panel')).toBeTruthy();
     expect(screen.queryByTestId('plan-overlay')).toBeNull();
 
-    resolveDetail(makeDetail(NAMED));
+    detail.resolve();
     await waitFor(() => expect(screen.getByTestId('plan-overlay')).toBeTruthy());
     expect(await screen.findByTestId('archive-preview-title')).toBeTruthy();
+    expect(screen.queryByTestId('archives-panel')).toBeNull();
+  });
+
+  it.each(['resolve', 'reject'] as const)('关闭存档面板后忽略迟到的预取结果（%s）', async (settle) => {
+    const { services, getVersionDetail } = makeServices();
+    const detail = deferVersionDetail(NAMED);
+    getVersionDetail.mockImplementationOnce(() => detail.pending);
+    renderPage(services);
+
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    fireEvent.click(await screen.findByTestId('archive-view-arc_named'));
+    expect(getVersionDetail).toHaveBeenCalledWith(PLAN.id, NAMED.id);
+    fireEvent.click(screen.getByTestId('archives-close'));
+    await waitFor(() => expect(screen.queryByTestId('archives-panel')).toBeNull());
+
+    await act(async () => { detail[settle](); });
+    expect(screen.queryByTestId('plan-overlay')).toBeNull();
+    fireEvent.click(screen.getByTestId('archives-open'));
+    expect(await screen.findByTestId('archive-item-arc_named')).toBeTruthy();
+    expect(screen.queryByTestId('archives-error')).toBeNull();
+  });
+
+  it.each(['resolve', 'reject'] as const)('新选择等待预取时忽略旧选择的迟到结果（%s）', async (settle) => {
+    const { services, getVersionDetail } = makeServices();
+    const oldDetail = deferVersionDetail(NAMED);
+    const newDetail = deferVersionDetail(AUTO);
+    getVersionDetail.mockImplementationOnce(() => oldDetail.pending).mockImplementationOnce(() => newDetail.pending);
+    renderPage(services);
+
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    fireEvent.click(await screen.findByTestId('archives-auto-toggle'));
+    fireEvent.click(screen.getByTestId('archive-view-arc_named'));
+    fireEvent.click(await screen.findByTestId('archive-view-arc_auto'));
+    expect(getVersionDetail).toHaveBeenNthCalledWith(1, PLAN.id, NAMED.id);
+    expect(getVersionDetail).toHaveBeenNthCalledWith(2, PLAN.id, AUTO.id);
+
+    await act(async () => { oldDetail[settle](); });
+    expect(screen.getByTestId('archives-panel')).toBeTruthy();
+    expect(screen.queryByTestId('plan-overlay')).toBeNull();
+    expect(screen.queryByTestId('archives-error')).toBeNull();
+
+    await act(async () => { newDetail.resolve(); });
+    await waitFor(() => expect(screen.getByTestId('archive-preview-title').textContent).toBe('存档'));
     expect(screen.queryByTestId('archives-panel')).toBeNull();
   });
 

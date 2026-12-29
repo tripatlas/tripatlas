@@ -201,6 +201,16 @@ h1, h2, h3, p{
     margin-inline: 6px;
   }
 
+  .ta-brand,
+  .ta-review-ai-reply summary,
+  .trip-render-host .more2 > summary{
+    position: relative;
+  }
+
+  .ta-brand::after,
+  .ta-hit-area::after,
+  .ta-review-ai-reply summary::after,
+  .trip-render-host .more2 > summary::after,
   .ta-topbar > .MuiIconButton-root::after,
   .ta-user::after{
     content: "";
@@ -4139,12 +4149,11 @@ article.daycard > .ta-rec__panel{
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 .ta-external-steps__item{
-  flex: 1 1 140px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -4153,8 +4162,9 @@ article.daycard > .ta-rec__panel{
   border-radius: 8px;
   font-size: 12px;
   line-height: 1.4;
-  color: var(--muted);
-  background: transparent;
+  color: var(--sub);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 .ta-external-steps__item--active{
   border-color: var(--accent);
@@ -4230,7 +4240,7 @@ article.daycard > .ta-rec__panel{
   margin: 4px 0 0;
   font-size: 12px;
   line-height: 1.65;
-  color: var(--muted);
+  color: var(--sub);
 }
 .ta-generate-setup__grid{
   display: flex;

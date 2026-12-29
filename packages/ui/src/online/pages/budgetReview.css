@@ -1,5 +1,13 @@
+#costsum { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); }
+#costsum .costkpi { align-content: start; background: none; padding: 0; }
+#costsum span { font-size: 12px; }
+/* 账单笔数已随筛选显示在概览标题下。 */
+#costsum .costkpi--actual .costkpi-sub { display: none; }
+#costpanel .scopedet, #costpanel #costscope { margin-top: 14px; }
+#costpanel .scopedet summary { position: relative; font-size: 13px; }
+.scopedet summary::after { content: ''; position: absolute; inset: -13px 0; }
 .ta-review {
-  margin-top: 10px;
+  margin-top: 14px;
   border-top: 1px solid var(--line);
   font-size: 13px;
   line-height: 1.6;
@@ -11,10 +19,6 @@
   background: transparent;
   color: var(--accent);
   font: inherit;
-  cursor: pointer;
-  min-height: 44px;
-}
-.ta-review .ta-review__toggle, .ta-review .ta-review__bill {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -26,14 +30,13 @@
 }
 .ta-review .ta-review__bill { border-top: 1px dashed var(--line); }
 .ta-review__bill b { margin-left: auto; }
-.ta-review__bill span { color: var(--sub); }
-.ta-review__note, .ta-review__amounts { color: var(--sub); font-size: 12px; }
+.ta-review__bill span, .ta-review__note, .ta-review__amounts { color: var(--sub); }
 .ta-review__note { padding-bottom: 8px; }
 .ta-review details { border-top: 1px solid var(--line); }
-.ta-review summary { cursor: pointer; min-height: 44px; padding: 12px 0; }
+.ta-review :is(button, summary) { cursor: pointer; min-height: 44px; }
+.ta-review summary { padding: 12px 0; }
 .ta-review summary::marker, .ta-review__amounts strong { color: var(--accent); }
 .ta-review__amounts { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; }
-.ta-review__item { background: var(--soft); padding: 10px 12px; margin-bottom: 8px; border-radius: 10px; }
-.ta-review__item .ta-review__amounts { margin-bottom: 6px; }
-.ta-review :is(button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ta-review__item { border-left: 2px solid var(--line); padding-left: 10px; margin-bottom: 12px; }
+#costpanel .ovcard :is(button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ta-review :is(button, summary):hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }

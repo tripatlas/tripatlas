@@ -180,6 +180,52 @@ describe('注册策略与找回密码界面', () => {
     expect(await screen.findByText('计划列表页')).toBeTruthy();
   });
 
+  it.each([
+    ['register', '换邮箱', '成功'],
+    ['register', '换邮箱', '失败'],
+    ['register', '切回登录', '失败'],
+    ['forgot', '换邮箱', '成功'],
+    ['forgot', '换邮箱', '失败'],
+    ['forgot', '重开弹窗', '成功'],
+  ] as const)('%s 发送验证码后%s：忽略迟到的%s反馈，不锁定新表单', async (form, action, outcome) => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const send = vi.fn(async () => {
+      await pending;
+      if (outcome === '失败') throw new Error('旧请求失败');
+      return { message: '旧验证码已发送', expires_in_seconds: 600, cooldown_seconds: 60 };
+    });
+    const register = form === 'register';
+    renderLogin(makeAuth({
+      getRegistrationPolicy: async () => register ? INVITE_VERIFY_POLICY : RESET_AVAILABLE_POLICY,
+      sendRegistrationEmailCode: send,
+      requestPasswordReset: send,
+    }), register ? 'register' : 'login');
+    if (!register) fireEvent.click(await screen.findByTestId('forgot-open'));
+    const email = await screen.findByTestId(`${form}-email`);
+    fireEvent.change(email, { target: { value: 'first@example.com' } });
+    const sendButton = await screen.findByTestId(`${form}-send-code`) as HTMLButtonElement;
+    fireEvent.click(sendButton);
+    expect(send).toHaveBeenCalledExactlyOnceWith('first@example.com');
+    expect(sendButton.disabled).toBe(true);
+    if (action === '换邮箱') {
+      fireEvent.change(email, { target: { value: 'next@example.com' } });
+    } else if (action === '切回登录') {
+      fireEvent.click(screen.getByTestId('auth-tab-login'));
+    } else {
+      fireEvent.click(screen.getByTestId('forgot-cancel'));
+      fireEvent.click(screen.getByTestId('forgot-open'));
+    }
+    await act(async () => finish());
+    if (action === '切回登录') {
+      expect(screen.queryByTestId('login-error')).toBeNull();
+      fireEvent.click(screen.getByTestId('auth-tab-register'));
+    }
+    expect(screen.queryByTestId(`${form}-error`)).toBeNull();
+    expect(screen.queryByTestId(register ? 'register-code-notice' : 'forgot-notice')).toBeNull();
+    expect((screen.getByTestId(`${form}-send-code`) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('开放注册 + 无需邮箱验证时只提交最小字段（兼容旧服务端与现有契约）', async () => {
     const signUp = vi.fn(async () => makeSession());
     const auth = makeAuth({ getRegistrationPolicy: vi.fn(async () => OPEN_POLICY), signUp });

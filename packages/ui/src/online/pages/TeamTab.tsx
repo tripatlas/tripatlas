@@ -946,7 +946,11 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
               select
               label="角色"
               value={inviteRole}
-              onChange={(event) => setInviteRole(event.target.value as MemberRole)}
+              onChange={(event) => {
+                setInviteRole(event.target.value as MemberRole);
+                setInviteResult(null);
+                setInviteError(null);
+              }}
               fullWidth
               disabled={inviteBusy}
               data-testid="invite-role"
@@ -958,8 +962,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
               ))}
             </TextField>
             <div className="ta-small ta-muted">
-              点击「生成邀请链接」后会得到一条链接。对方在自己的账号里登录后打开该链接即可加入本计划
-              —— 这里**不会**立刻多出一个成员。
+              对方登录后通过链接接受邀请，才会加入计划。更改角色后请重新生成链接，已生成的链接仍按原角色邀请。
             </div>
             {inviteError ? (
               <div
@@ -1305,6 +1308,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
                     setShareOptions((prev) => ({ ...prev, expires_date: '' }))
                   }
                   sx={{ mt: 0.75, flex: 'none' }}
+                  className="ta-hit-area"
                   data-testid="share-expires-permanent"
                 >
                   设为永久

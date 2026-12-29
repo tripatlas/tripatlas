@@ -4,7 +4,7 @@
  * 用户只看到「存档」：命名存档长期保留；自动存档折叠为一组，只保留最近若干份。
  * 存档是只读快照，不改变当前行程；恢复前会先自动存档当前内容。
  */
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import { BackDialog as Dialog } from './BackOverlays.js';
@@ -101,6 +101,11 @@ export function ArchivesPanel({
   const [restoreTarget, setRestoreTarget] = useState<ItineraryVersionSummary | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ItineraryVersionSummary | null>(null);
   const undoRef = useRef<{ autoArchiveId: string; label: string } | null>(null);
+  const previewRequest = useRef<symbol | null>(null);
+
+  useLayoutEffect(() => () => {
+    previewRequest.current = null;
+  }, [open, planId, location.key, services]);
 
   const archives = useMemo(() => {
     const list = [...(data ?? [])];
@@ -175,12 +180,22 @@ export function ArchivesPanel({
     }
   };
 
+  const closePanel = (): void => {
+    previewRequest.current = null;
+    onClose();
+  };
+
   const openPreview = (archive: ItineraryVersionSummary): void => {
-    // 目标版本详情未就绪前不切路由；保留存档面板直到新覆盖层同帧接管，
+    if (!open) return;
+    const request = Symbol();
+    previewRequest.current = request;
+    // 预取结束前不切路由；保留存档面板直到新覆盖层同帧接管，
     // 不能先 onClose() 让底层行程在路由提交前露出来。
     void Promise.allSettled([
       prefetchVersionDetail(planId, archive.id, services),
     ]).then(() => {
+      if (previewRequest.current !== request) return;
+      previewRequest.current = null;
       navigate(`/plans/${encodeURIComponent(planId)}/archives/${archive.id}`, {
         state: buildReturnState(location, { archivesShowAuto: showAuto }),
       });
@@ -323,7 +338,7 @@ export function ArchivesPanel({
     <>
       <Dialog
         open={open}
-        onClose={onClose}
+        onClose={closePanel}
         fullScreen={narrow}
         fullWidth
         maxWidth="sm"
@@ -336,7 +351,7 @@ export function ArchivesPanel({
             className="ta-sheet-head__close"
             aria-label="返回"
             title="返回"
-            onClick={onClose}
+            onClick={closePanel}
             data-testid="archives-close"
           >
             <Icon name="arrow-left" size={20} />

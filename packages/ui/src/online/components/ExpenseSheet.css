@@ -7,7 +7,6 @@
   display: grid;
   place-items: center;
   flex: none;
-  align-self: center;
   width: 100%;
   height: 44px;
   position: relative;
@@ -32,7 +31,6 @@
 }
 
 .ta-expense-drawer .ta-bill-detail__body {
-  min-height: 0;
   padding-top: 0;
   overscroll-behavior: contain;
 }
@@ -59,8 +57,10 @@
   background: currentColor;
 }
 
-.ta-expense-drawer .ta-rec__field .ta-rec__input {
-  font-variant-numeric: tabular-nums;
+.ta-expense-drawer .ta-rec__actions button::after {
+  content: '';
+  position: absolute;
+  inset: -6px 0;
 }
 
 .ta-expense-drawer .ta-expense-form .ta-expense-form__body {
@@ -71,8 +71,7 @@
   scroll-padding-block: 16px;
 }
 
-.ta-expense-drawer .ta-expense-form__section,
-.ta-expense-drawer .ta-rec__extra {
+.ta-expense-drawer :is(.ta-expense-form__section, .ta-rec__extra) {
   gap: 14px;
 }
 
@@ -80,14 +79,7 @@
   gap: 16px;
 }
 
-.ta-expense-drawer .ta-rec__title,
-.ta-expense-drawer .ta-rec__hint {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.ta-expense-drawer .ta-rec__label,
-.ta-expense-drawer .ta-rec__hint {
+.ta-expense-drawer :is(.ta-rec__label, .ta-rec__hint) {
   font-size: 12px;
 }
 
@@ -101,9 +93,4 @@
 .ta-expense-drawer .ta-rec__input:focus {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-
-.ta-expense-drawer .ta-rec__field .ta-rec__input {
-  font-size: 20px;
-  font-weight: 700;
 }

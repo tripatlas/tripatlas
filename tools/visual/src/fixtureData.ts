@@ -64,12 +64,12 @@ export const FIXTURE_PLAN: OnlinePlanSummary = {
   budget_estimate_yuan: 4380,
 };
 
-export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'draft-review-walk' | 'budget-review' | 'settings-ai-test';
+export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'draft-review-walk' | 'budget-review' | 'settings-ai-test' | 'receipt-long' | 'conflicts-long';
 
 export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
   if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading' || value === 'plans-opening') return value;
   if (value === 'profile-participant' || value === 'draft-review-walk' || value === 'budget-review') return value;
-  if (value === 'settings-ai-test') return value;
+  if (value === 'settings-ai-test' || value === 'receipt-long' || value === 'conflicts-long') return value;
   return 'default';
 }
 
@@ -354,6 +354,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
   let expenses = [
     {
       id: 'e1',
+      ...(mode === 'receipt-long' ? { receipts: ['r1'] } : {}),
       occurred_on: '2031-05-01',
       created_at: '2031-05-01T05:30:00.000Z',
       phase_auto: true,
@@ -403,7 +404,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
     return { complete: true, balances, transfers: settlement.transfers, balanced: settlement.balanced };
   };
 
-  const conflicts: OnlineSyncConflict[] = [
+  const conflicts: [OnlineSyncConflict] = [
     {
       conflictId: 'conf-visual-1',
       planId: 'p1',
@@ -508,8 +509,13 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
       deletePlan: unsupported,
       restorePlan: unsupported,
       transferOwnership: unsupported,
-      listSyncConflicts: async () => conflicts,
-      resolveSyncConflict: unsupported,
+      listSyncConflicts: async () => mode !== 'conflicts-long' ? conflicts : Array.from({ length: 6 }, (_, i) => ({
+        ...conflicts[0], conflictId: `conf-visual-${i + 1}`,
+        candidates: conflicts[0].candidates.map(candidate => ({ ...candidate, opId: `${candidate.opId}-${i + 1}` })),
+      })),
+      resolveSyncConflict: mode === 'conflicts-long' ? async () => {
+        throw new Error('网络连接中断，请重试。');
+      } : unsupported,
     },
     members: {
       listMembers: async () => members,

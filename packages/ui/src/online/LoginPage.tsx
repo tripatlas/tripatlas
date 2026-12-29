@@ -160,6 +160,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
   // ── 注册邮箱验证码 ───────────────────────────────────────────────────
   const [verificationCode, setVerificationCode] = useState('');
   const [codeBusy, setCodeBusy] = useState(false);
+  const registerCodeContext = useRef(0);
   const [codeCooldown, setCodeCooldown] = useState(0);
   const [codeNotice, setCodeNotice] = useState<string | null>(null);
   useEffect(() => {
@@ -175,6 +176,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
   const [forgotNewPassword, setForgotNewPassword] = useState('');
   const [forgotConfirm, setForgotConfirm] = useState('');
   const [forgotCodeBusy, setForgotCodeBusy] = useState(false);
+  const forgotCodeContext = useRef(0);
   const [forgotCooldown, setForgotCooldown] = useState(0);
   const [forgotSubmitting, setForgotSubmitting] = useState(false);
   const forgotSubmitInFlight = useRef(false);
@@ -267,12 +269,14 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
 
   /** 切换表单（清掉上一条错误，避免「注册的错误」出现在登录表单里）。 */
   const switchTab = (next: AuthTab): void => {
+    if (next !== tab) registerCodeContext.current++;
     setTab(next);
     setError(null);
     setCodeNotice(null);
   };
 
   const handleEmailChange = (value: string): void => {
+    registerCodeContext.current++;
     setEmail(value);
     // 改邮箱后旧验证码不再适用：清空验证码与本地冷却，由服务端重新校验邮箱维度限制。
     if (verificationCode) setVerificationCode('');
@@ -308,12 +312,16 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
       setError('当前环境不支持邮箱验证码');
       return;
     }
+    // 邮箱或表单切换后只丢弃旧反馈，原请求仍等到结束才解除发送锁。
+    const context = registerCodeContext.current;
     setCodeBusy(true);
     try {
       const result = await sendRegistrationEmailCode(trimmed);
+      if (context !== registerCodeContext.current) return;
       setCodeNotice(result.message);
       setCodeCooldown(result.cooldown_seconds);
     } catch (cause) {
+      if (context !== registerCodeContext.current) return;
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setCodeBusy(false);
@@ -365,6 +373,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
   };
 
   const openForgot = (): void => {
+    forgotCodeContext.current++;
     setForgotEmail(email);
     setForgotCode('');
     setForgotNewPassword('');
@@ -387,12 +396,15 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
       setForgotError('当前环境不支持找回密码');
       return;
     }
+    const context = forgotCodeContext.current;
     setForgotCodeBusy(true);
     try {
       const result = await requestPasswordReset(trimmed);
+      if (context !== forgotCodeContext.current) return;
       setForgotNotice(`${result.message}，请查收邮件（10 分钟内有效）`);
       setForgotCooldown(result.cooldown_seconds);
     } catch (cause) {
+      if (context !== forgotCodeContext.current) return;
       setForgotError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setForgotCodeBusy(false);
@@ -469,6 +481,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
         >
           <Button
             role="tab"
+            className="ta-hit-area"
             id={`${tabIdPrefix}-login`}
             aria-selected={tab === 'login'}
             aria-controls={`${panelIdPrefix}-login`}
@@ -483,6 +496,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
           </Button>
           <Button
             role="tab"
+            className="ta-hit-area"
             id={`${tabIdPrefix}-register`}
             aria-selected={tab === 'register'}
             aria-controls={`${panelIdPrefix}-register`}
@@ -757,6 +771,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
               type="email"
               value={forgotEmail}
               onChange={(event) => {
+                forgotCodeContext.current++;
                 setForgotEmail(event.target.value);
                 setForgotCode('');
                 setForgotNotice(null);
