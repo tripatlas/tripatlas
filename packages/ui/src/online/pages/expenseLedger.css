@@ -112,8 +112,10 @@ button.ta-ledger__bill:hover { background: color-mix(in srgb, var(--accent) 8%, 
 }
 @media (max-width: 768px) {
   .ta-ledger__compact {
-    padding: 4px 0;
-    border-block: 1px solid var(--line);
+    padding: 4px 12px;
+    background: color-mix(in srgb, var(--accent) 6%, var(--card));
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
     font-size: 13px;
   }
   .ta-ledger__compact b { font-size: 16px; color: var(--accent); }

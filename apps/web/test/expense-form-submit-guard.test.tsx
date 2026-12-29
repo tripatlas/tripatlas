@@ -199,7 +199,7 @@ describe('账单提交防重入', () => {
     await waitFor(() => expect(screen.queryByText('未知成员')).toBeNull());
     fireEvent.click(screen.getByTestId('add-expense'));
     const sheet = await screen.findByRole('dialog', { name: '记一笔' });
-    expect(sheet.querySelector('.ta-sheet-handle')).not.toBeNull();
+    expect(sheet.querySelector('.ta-expense-sheet__handle')).toBe(screen.getByRole('button', { name: '返回' }));
     expect(sheet.querySelector('.MuiDialogTitle-root')).toBeNull();
     expect(screen.getByRole('heading', { name: '记一笔' }).classList.contains('ta-sr-only')).toBe(true);
     const back = screen.getByRole('button', { name: '返回' }) as HTMLButtonElement;
