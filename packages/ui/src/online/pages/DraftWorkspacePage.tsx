@@ -16,7 +16,7 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import { applyTripOps, compileStoredTrip } from '@tripatlas/core/trip';
-import { diffTrips, summarizeTripDiff, type DiffLine, type TripDiff } from '@tripatlas/core/edit';
+import { buildDraftReview, tripValuesEqual, diffTrips, summarizeTripDiff, type DiffLine, type TripDiff } from '@tripatlas/core/edit';
 import { fingerprintTripData, type Trip } from '@tripatlas/core';
 import { useOnlineServices } from '../services.js';
 import { usePermissions } from '../hooks/usePermissions.js';
@@ -793,17 +793,38 @@ export function DraftWorkspacePage({
     if (!targetDetail || !view) return null;
     return diffTrips(targetDetail.data, view);
   }, [targetDetail, view]);
-  const reviewIdentity = useMemo(
-    () => JSON.stringify([draft?.id, draft?.updated_at, effectiveTarget, targetDetail?.id, diff]),
-    [draft?.id, draft?.updated_at, effectiveTarget, targetDetail?.id, diff],
-  );
-  const previousReview = useRef<string | null>(null);
+  const review = useMemo(() => {
+    if (!targetDetail || !view || !diff) return null;
+    return {
+      content: { draftId, effectiveTarget, version: targetDetail.id, before: targetDetail.data, after: view, trip, base: targetDetail.trip },
+      model: buildDraftReview(targetDetail.data, view, diff,
+        trip && targetDetail.trip ? { before: targetDetail.trip, after: trip } : undefined),
+    };
+  }, [draftId, effectiveTarget, targetDetail, view, diff, trip]);
+  const previousReview = useRef<NonNullable<typeof review>['content'] | null>(null);
+  const [reviewRevision, setReviewRevision] = useState(0);
   const [reviewReset, setReviewReset] = useState(false);
+  const [walking, setWalking] = useState(false);
+  const [reviewActions, setReviewActions] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!review) return;
+    const previous = previousReview.current;
+    previousReview.current = review.content;
+    if (!previous || tripValuesEqual(previous, review.content)) return;
+    setReviewRevision(revision => revision + 1);
+    setReviewReset(previous.draftId === draftId && walking);
+    if (walking) {
+      setCompareView('changes');
+      setJumpTargets(null);
+      setCompareDay(null);
+      setWalking(previous.draftId === draftId);
+    }
+  }, [review, draftId, walking]);
   useEffect(() => {
-    if (!diff) return;
-    if (previousReview.current !== null && previousReview.current !== reviewIdentity) setReviewReset(true);
-    previousReview.current = reviewIdentity;
-  }, [diff, reviewIdentity]);
+    if (!reviewReset) return;
+    const timer = window.setTimeout(() => setReviewReset(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [reviewReset, reviewRevision]);
   const diffCounts = useMemo(() => {
     const lines = [
       ...(diff?.days ?? []).flatMap((day) => day.lines),
@@ -1308,7 +1329,7 @@ export function DraftWorkspacePage({
                     data-testid="draft-tab-changes"
                   >
                     改动清单
-                    <span className="ta-review-tab__count">{diffCounts.added + diffCounts.removed + diffCounts.changed}</span>
+                    <span className="ta-review-tab__count">{walking ? review?.model.entries.length : diffCounts.added + diffCounts.removed + diffCounts.changed}</span>
                   </button>
                   <button
                     type="button"
@@ -1327,6 +1348,12 @@ export function DraftWorkspacePage({
 
                 <div className="ta-notice ta-compare-summary" data-testid="draft-compare-summary">
                   <div className="ta-compare-summary__main">
+                    {walking && review ? <>
+                      <strong>对比{targetLabel} · 共 {review.model.entries.length} 处变化</strong>
+                      <span className="ta-muted ta-small ta-compare-summary__text">
+                        已看只记录审阅进度，应用时仍会确认整份草稿。
+                      </span>
+                    </> : <>
                     <div className="ta-compare-summary__stats">
                       <strong>草稿差异</strong>
                       <span className="ta-diff-added">新增 {diffCounts.added}</span>
@@ -1336,9 +1363,10 @@ export function DraftWorkspacePage({
                     <span className="ta-muted ta-small ta-compare-summary__text">
                       {summarizeTripDiff(diff)}
                     </span>
+                    </>}
                   </div>
-                  {actionable && permissions.can('itinerary:write') ? (
-                    <div className="ta-compare-summary__action">
+                  <div className="ta-compare-summary__action ta-review-walk__entry" ref={setReviewActions}>
+                    {actionable && permissions.can('itinerary:write') ? (
                       <Button
                         size="small"
                         variant="outlined"
@@ -1347,21 +1375,24 @@ export function DraftWorkspacePage({
                       >
                         去修改
                       </Button>
-                    </div>
-                  ) : null}
+                    ) : null}
+                  </div>
                 </div>
 
                 {reviewReset && <p role="status">对比内容已更新，审阅进度已重新计算。</p>}
-                <DraftReviewWalk
-                  key={reviewIdentity}
-                  diff={diff}
+                {review && <DraftReviewWalk
+                  key={reviewRevision}
+                  model={review.model}
+                  entryHost={reviewActions}
+                  started={walking}
+                  onStart={setWalking}
                   inDetails={compareView === 'itinerary'}
                   onReturn={() => switchCompareView('changes')}
                   onInspect={(day, key, targets) => {
                     if (targets) jumpToChangeTarget(targets, key);
                     else if (day !== null) jumpToChangeDay(day, key);
                   }}
-                />
+                />}
                 <div
                   id="draft-compare-panel"
                   role="tabpanel"
@@ -1371,7 +1402,7 @@ export function DraftWorkspacePage({
                       : 'draft-review-tab-itinerary'
                   }
                 >
-{compareView === 'changes' ? (
+                  {compareView === 'changes' ? walking ? null : (
                   <DraftChangeList
                     diff={diff}
                     activeDay={compareDay}
@@ -1385,7 +1416,7 @@ export function DraftWorkspacePage({
                   />
                 ) : targetDetail ? (
                   <DraftItineraryView
-                    payload={draft.payload}
+                    payload={view ?? draft.payload}
                     beforePayload={targetDetail.data}
                     beforeLabel={targetLabel}
                     showCompare

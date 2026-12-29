@@ -26,3 +26,4 @@ export {
   type TripMergeInput,
   type TripMergeResult,
 } from './merge.js';
+export { buildDraftReview, type DraftReviewModel, type ReviewImpact } from './draftReview.js';

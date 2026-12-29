@@ -236,8 +236,11 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
   rawAfter.title = afterData.title;
   if (rawAfter.days[0] && firstDay) rawAfter.days[0].note = firstDay.note;
   if (mode === 'draft-review-walk') {
+    rawAfter.title = rawTrip.title;
+    rawAfter.days[0] = structuredClone(rawTrip.days[0]!);
     const moved = rawAfter.days[2]!.steps.shift()!;
     rawAfter.days[8]!.steps.unshift(moved);
+    rawAfter.days[8]!.title = '山顶日落';
   }
   const afterTripData = compileStoredTrip(rawAfter, planDetail).view;
   const draft: DraftView = {

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { diffTrips } from '@tripatlas/core/edit';
+import { buildDraftReview, diffTrips } from '@tripatlas/core/edit';
 import { DraftReviewWalk } from '../../../packages/ui/src/online/components/DraftReviewWalk';
 
 const days = Array.from({ length: 9 }, (_, i) => ({
@@ -12,10 +12,11 @@ const after = structuredClone(before);
 after.days[2]!.place_keys = [];
 after.days[8]!.place_keys.push('east');
 after.days[8]!.title = '山顶日落';
-const diff = diffTrips(before, after);
+const model = buildDraftReview(before, after, diffTrips(before, after));
 function Review({ basis }: { basis: string }) {
   const [detail, setDetail] = useState(false);
-  return <DraftReviewWalk key={basis} diff={diff} inDetails={detail}
+  const [started, onStart] = useState(false);
+  return <DraftReviewWalk key={basis} model={model} started={started} onStart={onStart} inDetails={detail}
     onInspect={() => setDetail(true)} onReturn={() => setDetail(false)} />;
 }
 
@@ -24,18 +25,18 @@ it('九天行程按天与条目区分同名地点，返回详情后保留进度�
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
   click('逐处审阅');
   click('下一处');
-  expect(screen.getByText('第 2 / 3 处 · 已看 1 处')).toBeTruthy();
+  expect(screen.getByText('第 2 / 2 处 · 已看 1 处')).toBeTruthy();
   click('查看这一天');
   click('返回第 2 处变化');
   expect(document.activeElement?.textContent).toBe('查看这一天');
   click('上一处');
   click('下一处');
-  click('下一处');
   click('标记最后一处已看');
-  expect(screen.getByText('第 3 / 3 处 · 已看 3 处')).toBeTruthy();
+  expect(screen.getByText('第 2 / 2 处 · 已看 2 处')).toBeTruthy();
   fireEvent.change(screen.getByRole('combobox'), { target: { value: '9' } });
   expect(screen.getByText('第 1 / 2 处 · 已看 2 处')).toBeTruthy();
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '3' } });
+  expect(screen.getByText('第 1 / 1 处 · 已看 1 处')).toBeTruthy();
   ui.rerender(<Review basis="creation" />);
-  click('逐处审阅');
-  expect(screen.getByText('第 1 / 3 处 · 已看 0 处')).toBeTruthy();
+  expect(screen.getByText('第 1 / 2 处 · 已看 0 处')).toBeTruthy();
 });
