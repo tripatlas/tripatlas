@@ -36,7 +36,9 @@ function Amounts({ row }: { row: ReviewAmounts }): JSX.Element {
   return <span className="ta-review__amounts">
     <span>{row.budget === null ? '未设预算' : `预算 ${money(row.budget)}`}</span>
     {row.bills.length > 0 && <span>已关联 <b>{paid(row)}</b></span>}
-    {row.difference !== null ? <strong>相差 {row.difference > 0 ? '+' : ''}{money(row.difference)}</strong>
+    {row.difference !== null ? <span>
+      {row.difference > 0 ? '超出预算' : row.difference < 0 ? '低于预算' : '与预算持平'} · <strong>相差 {row.difference > 0 ? '+' : ''}{money(row.difference)}</strong>
+    </span>
       : row.reason && <span>{row.reason}</span>}
   </span>;
 }
@@ -106,6 +108,7 @@ function ReviewContent({ planId, bound, data, phases, permissions, liveExpenses 
     ))}
     {unlinked.bills.length ? <details>
       <summary>未关联支出 · {unlinked.bills.length} 笔 <b>{paid(unlinked)}</b></summary>
+      <div className="ta-review__note">以下账单未关联预算项目，不计入阶段差额。</div>
       {ledger(unlinked.bills)}
     </details> : <div className="ta-review__note">没有未关联支出</div>}
     {detail && (mobile ? bill.currency === 'CNY' ? detail : (

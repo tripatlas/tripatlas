@@ -11,6 +11,8 @@ export type IconName =
   | 'route'
   | 'wallet'
   | 'users'
+  | 'user'
+  | 'link'
   | 'upload'
   | 'plus'
   | 'chevron-right'
@@ -37,6 +39,8 @@ const PATHS: Record<IconName, string> = {
     'M6 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM9 16h4a4 4 0 0 0 4-4V9',
   wallet:
     'M3 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2M3 8v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2H5a2 2 0 0 1-2-2zM17 13.5h.01',
+  user: 'M16 7.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1',
+  link: 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
   users:
     'M16 20v-1.5a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4V20M9 10.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM22 20v-1.5a4 4 0 0 0-3-3.87M16.5 3.6a3.5 3.5 0 0 1 0 6.8',
   upload: 'M12 15V4M8 8l4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3',
@@ -88,7 +92,7 @@ export function Icon({ name, size = 20, className, title }: IconProps): JSX.Elem
       strokeWidth={1.8}
       strokeLinecap="round"
       strokeLinejoin="round"
-      className={className}
+      className={className ? `ta-icon ${className}` : 'ta-icon'}
       aria-hidden={title ? undefined : true}
       role={title ? 'img' : undefined}
       focusable="false"

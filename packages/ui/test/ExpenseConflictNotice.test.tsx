@@ -86,7 +86,7 @@ function pending<T>() {
   return { promise, resolve, reject };
 }
 
-function makeHarness({ participant = false, rows = [meal], bound = true, canDelete = false } = {}) {
+function makeHarness({ participant = false, rows = [meal], bound = true, canDelete = false, canCreate = false } = {}) {
   const fail = async (): Promise<never> => { throw new Error('not mocked'); };
   const base = createStubServices(fail);
   const listExpensesAll = vi.fn(async () => rows);
@@ -104,7 +104,8 @@ function makeHarness({ participant = false, rows = [meal], bound = true, canDele
   const permissions: Permissions = participant
     ? { ...ownerPermissions, role: 'participant', isOwner: false, isParticipant: true, myMemberId: 'm0',
       can: (capability) => capability === 'settlement:self' }
-    : { ...ownerPermissions, canDeleteExpense: () => canDelete };
+    : { ...ownerPermissions, canDeleteExpense: () => canDelete,
+      can: capability => capability === 'expense:create' ? canCreate : ownerPermissions.can(capability) };
   const mount = () => render(
     <OnlineServicesProvider services={services}>
       <MemoryRouter initialEntries={[`/plans/${plan.id}/expenses`]}>
@@ -309,6 +310,43 @@ describe('ExpenseTab · role-filtered settlement snapshot', () => {
     await act(async () => slowRefresh.resolve([]));
     expect(screen.getByTestId('expense-row-even')).toBeTruthy();
     expect(screen.queryByTestId('expense-undo')).toBeNull();
+  });
+
+  it.each(['撤销', '到期'])('手机删除后立即记账，原提示%s不重置草稿或备注焦点', async (action) => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      media, matches: media.includes('max-width:768px'), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      addListener: vi.fn(), removeListener: vi.fn(),
+    }));
+    const harness = makeHarness({ canCreate: true, canDelete: true });
+    const restore = vi.fn(async () => meal);
+    harness.services.expenses.restoreExpense = restore;
+    harness.services.expenses.deleteExpense = vi.fn(async () => undefined);
+    harness.mount();
+    fireEvent.click(await screen.findByTestId('expense-card-meal'));
+    vi.useFakeTimers();
+    harness.listExpensesAll.mockResolvedValueOnce([]);
+    await act(async () => { fireEvent.click(screen.getByTestId('delete-expense-meal')); });
+    const notice = screen.getByTestId('expense-undo');
+    act(() => vi.advanceTimersByTime(2_000));
+    fireEvent.click(screen.getByTestId('add-expense'));
+    const sheet = screen.getByRole('dialog', { name: '记一笔' });
+    expect(within(sheet).getByTestId('expense-undo')).toBe(notice);
+    const note = within(sheet).getByLabelText('备注') as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: '下一笔' } });
+    act(() => note.focus());
+    act(() => vi.advanceTimersByTime(2_999));
+    const undo = within(notice).getByRole('button', { name: '撤销' });
+    if (action === '撤销') {
+      expect(fireEvent.mouseDown(undo)).toBe(false);
+      await act(async () => { fireEvent.click(undo); });
+      expect(restore.mock.calls).toEqual([[plan.id, 'meal']]);
+    } else {
+      act(() => vi.advanceTimersByTime(1));
+      expect(restore).not.toHaveBeenCalled();
+    }
+    expect(screen.queryByTestId('expense-undo')).toBeNull();
+    expect(document.activeElement).toBe(note);
+    expect(note.value).toBe('下一笔');
   });
 
   it('手机连续删除重置撤销窗口，逐笔撤销失败可重试且不自动展开结算', async () => {

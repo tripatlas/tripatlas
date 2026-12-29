@@ -477,12 +477,6 @@ export function PlatformAiGeneratePanel({
               </div>
             ) : null}
 
-            {options.geocoding_enabled === false ? (
-              <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-geocoding-off">
-                服务端尚未启用在线坐标解析（需配置地理编码服务）；生成后的地点会保留 AI 坐标或离线城市中心，可在草稿的地图选点里手动补全。
-              </div>
-            ) : null}
-
             {missingDestination ? (
               <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-missing-destination">
                 <span>
@@ -530,7 +524,7 @@ export function PlatformAiGeneratePanel({
             ) : null}
 
             {!options.personal_configured && !options.platform_available ? (
-              <div className="ta-notice ta-notice--info" style={{ marginBottom: 12 }} data-testid="platform-ai-no-source">
+              <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-no-source">
                 <span>
                   还没有可用的 AI 服务。你可以先到{' '}
                   <Link
@@ -589,13 +583,19 @@ export function PlatformAiGeneratePanel({
                     }
                   />
                 </RadioGroup>
-                <div className="ta-muted ta-small" data-testid="platform-ai-source-note">
+                <div className="ta-small" style={{ color: 'var(--body-ink)', overflowWrap: 'anywhere' }} data-testid="platform-ai-source-note">
                   {source
                     ? `本次将使用「${sourceLabel(source)}」${selectedSourceModel ? ` · ${selectedSourceModel}` : ''}；如果调用失败不会自动改用另一个来源。`
                     : '请选择一个可用的来源。'}
                 </div>
               </div>
             )}
+
+            {options.geocoding_enabled === false ? (
+              <p className="ta-small" style={{ color: 'var(--body-ink)' }} data-testid="platform-ai-geocoding-off">
+                未启用在线坐标解析。地点将使用 AI 坐标或离线城市中心，可在草稿中通过「地图选点」调整。
+              </p>
+            ) : null}
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 10 }}>
               {needsDaysInput ? (

@@ -20,6 +20,9 @@
   border-radius: 10px; color: var(--accent); background: transparent;
   font: inherit; font-weight: 600; cursor: pointer;
 }
+@media (any-pointer: coarse) {
+  .ta-route-stops button { min-width: 44px; min-height: 44px; }
+}
 .ta-route-stops__rail button { flex: none; max-width: 75%; background: var(--soft); color: var(--ink); }
 .ta-route-stops__rail b { flex: none; color: var(--accent); }
 .ta-route-stops__rail span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

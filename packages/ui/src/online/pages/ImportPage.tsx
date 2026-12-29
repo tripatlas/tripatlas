@@ -267,7 +267,6 @@ export function ImportPage(): JSX.Element {
     <div className="ta-import-page" data-testid="import-page">
       <PageHeader
         title="导入行程"
-        subtitle="粘贴或选择行程 JSON 文件；确认前可在本页完整预览，校验通过后再写入计划。"
         onBack={handleBack}
         backTestId="import-back"
       />
@@ -320,8 +319,8 @@ export function ImportPage(): JSX.Element {
           <div className="ta-generate-block__head">
             <div>
               <div className="ta-generate-block__title">① 粘贴或选择行程 JSON</div>
-              <p className="ta-generate-block__hint" data-testid="import-active-hint">
-                粘贴外部 AI 按提示词生成的完整行程 JSON，或选择一个 <code>.json</code> 文件。
+              <p id="import-active-hint" className="ta-generate-block__hint" data-testid="import-active-hint">
+                请提供包含标题、地点与每日安排的完整 JSON。校验通过后可预览，确认后才写入计划。
                 {activeStatus === 'loading'
                   ? ' 正在检查当前计划是否已有行程，确认前请稍候。'
                   : activeStatus === 'error'
@@ -381,7 +380,7 @@ export function ImportPage(): JSX.Element {
               setText(event.target.value);
             }}
             placeholder="粘贴完整行程 JSON（包含标题、地点与每日安排）"
-            inputProps={{ 'data-testid': 'import-input' }}
+            inputProps={{ 'data-testid': 'import-input', 'aria-label': '行程 JSON', 'aria-describedby': 'import-active-hint' }}
           />
         </Paper>
 

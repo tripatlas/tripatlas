@@ -215,7 +215,7 @@ export function TemplatePage(): JSX.Element {
       <TaskReturnBar />
       <PageHeader
         title="生成行程"
-        subtitle="用平台内 AI 或任意外部 AI 生成行程草稿，确认后再生效。"
+        subtitle="生成草稿，确认后生效"
         onBack={handleBack}
         backTestId="template-back"
         fullBleed

@@ -101,7 +101,7 @@ function ProfileFrame({
         {conflictBadge ?? null}
       </DialogTitle>
       <DialogContent className="ta-profile-content">{children}</DialogContent>
-      {footer ? <DialogActions className="ta-profile-actions">{footer}</DialogActions> : null}
+      {footer ? <DialogActions disableSpacing className="ta-profile-actions">{footer}</DialogActions> : null}
     </Dialog>
   );
 }
@@ -1074,11 +1074,12 @@ export function PlanProfilePage({
               <div className="ta-eyebrow" style={{ marginBottom: 8 }}>
                 出行偏好
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="ta-profile-preferences">
                 {PREFERENCE_TAGS.map((tag) => (
                   <Chip
                     key={tag}
                     label={tag}
+                    aria-pressed={form.preferences.includes(tag)}
                     clickable
                     onClick={() => togglePreference(tag)}
                     color={form.preferences.includes(tag) ? 'primary' : 'default'}

@@ -25,7 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useOptionalLocation } from '../hooks/useOptionalLocation.js';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
@@ -173,39 +173,40 @@ export function ItineraryTab({
    */
   const [leavePromptOpen, setLeavePromptOpen] = useState(false);
   const [leaveSaving, setLeaveSaving] = useState(false);
+  const leaveSavingRef = useRef(false);
   const leaveResolverRef = useRef<((ok: boolean) => void) | null>(null);
   const openLeavePrompt = useCallback((): Promise<boolean> => {
     return new Promise<boolean>((resolve) => {
       leaveResolverRef.current?.(false);
       leaveResolverRef.current = resolve;
-      setLeaveSaving(false);
       setLeavePromptOpen(true);
     });
   }, []);
-  const leavePromptRef = useRef(openLeavePrompt);
-  leavePromptRef.current = openLeavePrompt;
 
   const settleLeavePrompt = useCallback((ok: boolean): void => {
     const resolve = leaveResolverRef.current;
     leaveResolverRef.current = null;
     setLeavePromptOpen(false);
-    setLeaveSaving(false);
     resolve?.(ok);
   }, []);
+
+  const cancelLeavePrompt = useCallback((): void => {
+    if (!leaveSavingRef.current) settleLeavePrompt(false);
+  }, [settleLeavePrompt]);
 
   useEffect(() => {
     if (!registerLeaveGuard) return undefined;
     registerLeaveGuard({
       hasUnsaved: () => {
         const current = editingRef.current;
-        return current.dirty || current.conflict !== null;
+        return leaveSavingRef.current || current.saving || current.dirty || current.conflict !== null;
       },
       hasConflict: () => editingRef.current.conflict !== null,
       flush: () => {
         const current = editingRef.current;
-        if (current.conflict !== null) return Promise.resolve(false);
+        if (leaveSavingRef.current || current.saving || current.conflict !== null) return Promise.resolve(false);
         if (!current.dirty) return Promise.resolve(true);
-        return leavePromptRef.current();
+        return openLeavePrompt();
       },
       keepLocal: () => editingRef.current.keepLocal(),
       useRemote: () => editingRef.current.useRemote(),
@@ -215,14 +216,14 @@ export function ItineraryTab({
       leaveResolverRef.current?.(false);
       leaveResolverRef.current = null;
     };
-  }, [registerLeaveGuard]);
+  }, [openLeavePrompt, registerLeaveGuard]);
 
   useEffect(() => {
     if (!canEdit) return undefined;
     return registerDirtyFlusher(async () => {
       const current = editingRef.current;
       // 显式保存模型：有未保存修改或冲突时阻止内容在后台重挂（避免静默丢失），等用户保存或放弃。
-      return !current.dirty && current.conflict === null;
+      return !leaveSavingRef.current && !current.saving && !current.dirty && current.conflict === null;
     });
   }, [canEdit]);
 
@@ -233,6 +234,7 @@ export function ItineraryTab({
 
   /** 取消编辑：有未保存修改先确认放弃，否则直接退出。 */
   const handleCancelEdit = useCallback((): void => {
+    if (editingRef.current.saving) return;
     if (editingRef.current.dirty) {
       setDiscardConfirmOpen(true);
       return;
@@ -241,23 +243,30 @@ export function ItineraryTab({
   }, [exitEditMode]);
 
   const confirmDiscardEdit = useCallback((): void => {
+    if (editingRef.current.saving) return;
     editingRef.current.discard();
     setDiscardConfirmOpen(false);
     exitEditMode();
   }, [exitEditMode]);
 
   const handleLeaveSave = useCallback(async (): Promise<void> => {
+    const resolve = leaveResolverRef.current;
+    if (!resolve || leaveSavingRef.current || editingRef.current.saving) return;
+    leaveSavingRef.current = true;
     setLeaveSaving(true);
-    const ok = await editingRef.current.save();
-    if (!ok) {
+    let ok = false;
+    try {
+      ok = await editingRef.current.save();
+    } finally {
+      leaveSavingRef.current = false;
+      setLeaveSaving(false);
       // 保存失败或进入冲突：留在当前页，由保存提示展示原因与后续动作。
-      settleLeavePrompt(false);
-      return;
+      if (leaveResolverRef.current === resolve) settleLeavePrompt(ok);
     }
-    settleLeavePrompt(true);
   }, [settleLeavePrompt]);
 
   const handleLeaveDiscard = useCallback((): void => {
+    if (!leaveResolverRef.current || leaveSavingRef.current || editingRef.current.saving) return;
     editingRef.current.discard();
     settleLeavePrompt(true);
   }, [settleLeavePrompt]);
@@ -608,6 +617,7 @@ export function ItineraryTab({
         <DialogActions>
           <Button
             variant="text"
+            autoFocus
             onClick={() => setDiscardConfirmOpen(false)}
             data-testid="itinerary-discard-keep"
           >
@@ -616,6 +626,7 @@ export function ItineraryTab({
           <Button
             variant="contained"
             color="error"
+            disabled={editing.saving}
             onClick={confirmDiscardEdit}
             data-testid="itinerary-discard-confirm"
           >
@@ -626,9 +637,7 @@ export function ItineraryTab({
 
       <Dialog
         open={leavePromptOpen}
-        onClose={() => {
-          if (!leaveSaving) settleLeavePrompt(false);
-        }}
+        onClose={cancelLeavePrompt}
         maxWidth="xs"
         data-testid="itinerary-leave-dialog"
       >
@@ -639,8 +648,9 @@ export function ItineraryTab({
         <DialogActions>
           <Button
             variant="text"
+            autoFocus
             disabled={leaveSaving}
-            onClick={() => settleLeavePrompt(false)}
+            onClick={cancelLeavePrompt}
             data-testid="itinerary-leave-cancel"
           >
             继续编辑
@@ -648,7 +658,7 @@ export function ItineraryTab({
           <Button
             variant="outlined"
             color="error"
-            disabled={leaveSaving}
+            disabled={leaveSaving || editing.saving}
             onClick={handleLeaveDiscard}
             data-testid="itinerary-leave-discard"
           >
@@ -656,13 +666,13 @@ export function ItineraryTab({
           </Button>
           <Button
             variant="contained"
-            disabled={leaveSaving}
+            disabled={leaveSaving || editing.saving}
             onClick={() => {
               void handleLeaveSave();
             }}
             data-testid="itinerary-leave-save"
           >
-            保存并离开
+            {leaveSaving ? '保存中…' : '保存并离开'}
           </Button>
         </DialogActions>
       </Dialog>

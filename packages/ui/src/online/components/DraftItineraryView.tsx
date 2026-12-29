@@ -13,6 +13,7 @@ import Button from '@mui/material/Button';
 import type { DiffTarget, DiffTargets } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 import { TripSurface } from './TripSurface.js';
+import { DayFilterChips } from './DayFilterChips.js';
 import { SlidingTabList } from './SlidingTabs.js';
 import { handleHorizontalTabKeys } from '../lib/tabKeyboard.js';
 import { useTabSlide } from '../hooks/useTabSlide.js';
@@ -570,7 +571,7 @@ export function DraftItineraryView({
 
           {viewedDays.length > 0 ? (
             <div className="ta-day-filter" data-testid="preview-day-nav">
-              <div className="ta-day-filter__chips">
+              <DayFilterChips>
                 {viewedDays.map((day) => (
                   <button
                     key={day.day_no}
@@ -588,7 +589,7 @@ export function DraftItineraryView({
                     {changedSet.has(day.day_no) ? <span className="ta-change-dot" aria-label="有改动" /> : null}
                   </button>
                 ))}
-              </div>
+              </DayFilterChips>
             </div>
           ) : null}
         </div>

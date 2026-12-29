@@ -18,6 +18,10 @@ it('区分本机正文、附件内容与整个空间的待发送数，查看详�
   expect(screen.getByText('清单 2 项，本机可读 1 项')).toBeTruthy();
   expect(screen.getByText('此空间有 3 项待发送，可能包含其他计划。')).toBeTruthy();
   expect(check.checkPlan).toHaveBeenCalledWith('p1');
+  check.checkPlan.mockResolvedValueOnce({ ...data, attachments: data.attachments.map(file => ({ ...file, readable: true })) });
+  fireEvent.click(screen.getByRole('button', { name: '重新检查' }));
+  expect(await screen.findByText('清单 2 项，本机可读 2 项')).toBeTruthy();
+  expect(screen.queryByText('车票.pdf')).toBeNull();
   expect(actions.onViewSync).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('查看同步详情'));
   expect(actions.onViewSync).toHaveBeenCalledOnce();

@@ -13,10 +13,13 @@ import {
   TEXT_INPUT_TESTID,
   createLocalAuthPort,
   createOnlineRoutes,
+  getHostPort,
+  setHostPort,
   type Member,
   type OnlineServices,
   type ItineraryVersionDetail,
 } from '@tripatlas/ui/online';
+import { createBackHandlerController } from '../../../packages/ui/src/online/lib/backHandler';
 import { createStubServices } from '../../../packages/ui/test/support/serviceStubs';
 import {
   buildEditTripV1,
@@ -30,6 +33,7 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 const PLAN_ROUTES = createOnlineRoutes();
 const AUTH = createLocalAuthPort();
+const defaultHost = getHostPort();
 
 const OWNER_MEMBER: Member = {
   id: 'mem_owner',
@@ -184,17 +188,41 @@ async function openConflictLeaveDialog(): Promise<ConflictSetup> {
 
 afterEach(() => {
   cleanup();
+  setHostPort(defaultHost);
   vi.clearAllMocks();
 });
 
 describe('冲突离开弹窗 · 保留我的修改', () => {
   it('以最新生效版本为基线保存成功且无脏数据后才放行导航', async () => {
+    const go = vi.fn();
+    const controller = createBackHandlerController({ getHistoryIdx: () => 1, go });
+    setHostPort({ ...defaultHost, backHandler: controller });
     const { save, latest } = await openConflictLeaveDialog();
-    save.mockImplementationOnce(async (input: Parameters<typeof mockSaveResult>[0]) =>
-      mockSaveResult(input, 2),
-    );
+    let finishSave!: () => void;
+    save.mockImplementationOnce((input: Parameters<typeof mockSaveResult>[0]) => new Promise<ItineraryVersionDetail>((resolve) => {
+      finishSave = () => resolve(mockSaveResult(input, 2));
+    }));
 
-    fireEvent.click(screen.getByTestId('conflict-leave-keep-local'));
+    const keep = screen.getByTestId<HTMLButtonElement>('conflict-leave-keep-local');
+    const cancel = screen.getByTestId<HTMLButtonElement>('conflict-leave-continue');
+    const remote = screen.getByTestId<HTMLButtonElement>('conflict-leave-use-remote');
+    const dialog = screen.getByTestId('itinerary-conflict-leave-dialog');
+    act(() => {
+      fireEvent.click(keep);
+      fireEvent.click(keep);
+      fireEvent.click(cancel);
+      fireEvent.click(remote);
+    });
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect([keep.disabled, cancel.disabled, remote.disabled]).toEqual([true, true, true]);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await act(() => controller.dispatchBack());
+    expect(go).not.toHaveBeenCalled();
+    expect(screen.getByTestId('itinerary-conflict-leave-dialog')).toBe(dialog);
+    expect(currentPath()).toBe('/plans/plan_edit/itinerary');
+    expect(textHostOfEid(document.body, 'day:1:slot:morning').textContent).toBe('冲突前本地修改');
+
+    await act(async () => finishSave());
     await waitFor(() => expect(currentPath()).toBe('/plans'));
 
     expect(save).toHaveBeenCalledTimes(2);

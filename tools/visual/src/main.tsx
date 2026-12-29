@@ -5,6 +5,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter } from 'react-router-dom';
 
+import { createCapabilityProfile } from '@tripatlas/core';
 import { OnlineApp, createOnlineRoutes } from '@tripatlas/ui/online';
 import type { AuthPort } from '@tripatlas/ui/online';
 
@@ -20,13 +21,16 @@ const fixtureMode = parseVisualFixtureMode(search.get('fixture'));
 const fixtureSession = createFixtureSession(fixtureMode);
 
 const auth: AuthPort = {
-  restoreSession: async () => fixtureSession,
+  restoreSession: async () => path === '/login' ? null : fixtureSession,
   signIn: async () => fixtureSession,
   signUp: async () => fixtureSession,
   signOut: async () => undefined,
 };
 
-const router = createMemoryRouter(createOnlineRoutes(), { initialEntries: [path] });
+const capabilities = createCapabilityProfile(path === '/settings' ? 'local' : 'cloud');
+const router = createMemoryRouter(createOnlineRoutes(capabilities), {
+  initialEntries: [path],
+});
 const services = createFixtureServices(fixtureMode);
 
 const container = document.getElementById('root');
@@ -34,6 +38,6 @@ if (!container) throw new Error('缺少 #root');
 
 createRoot(container).render(
   <StrictMode>
-    <OnlineApp auth={auth} services={services} router={router} />
+    <OnlineApp auth={auth} services={services} capabilities={capabilities} router={router} />
   </StrictMode>,
 );

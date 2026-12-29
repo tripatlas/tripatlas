@@ -371,6 +371,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const [undoingApply, setUndoingApply] = useState(false);
   const [conflictLeaveOpen, setConflictLeaveOpen] = useState(false);
   const [resolvingConflict, setResolvingConflict] = useState(false);
+  const resolvingConflictRef = useRef(false);
   const pendingLeaveResolveRef = useRef<((allow: boolean) => void) | null>(null);
   const lastShareUrlRef = useRef<string | null>(null);
   const appliedIntentKeyRef = useRef<string | null>(null);
@@ -441,6 +442,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
   }, []);
 
   const ensureCanLeave = useCallback(async (): Promise<boolean> => {
+    if (pendingLeaveResolveRef.current) return false;
     const guard = leaveGuardRef.current;
     if (!guard || !guard.hasUnsaved()) return true;
     if (guard.hasConflict()) {
@@ -456,22 +458,24 @@ export function PlanWorkspaceLayout(): JSX.Element {
 
   const resolveConflictLeave = async (choice: 'keep' | 'remote' | 'cancel'): Promise<void> => {
     const resolver = pendingLeaveResolveRef.current;
-    pendingLeaveResolveRef.current = null;
-    if (choice === 'cancel') {
+    if (!resolver || resolvingConflictRef.current) return;
+    const settle = (allow: boolean): void => {
+      pendingLeaveResolveRef.current = null;
       setConflictLeaveOpen(false);
-      resolver?.(false);
+      resolver(allow);
+    };
+    if (choice === 'cancel') {
+      settle(false);
       return;
     }
     if (choice === 'remote') {
       leaveGuardRef.current?.useRemote?.();
-      setConflictLeaveOpen(false);
-      resolver?.(true);
+      settle(true);
       return;
     }
     const guard = leaveGuardRef.current;
     if (!guard?.keepLocal) {
-      setConflictLeaveOpen(false);
-      resolver?.(false);
+      settle(false);
       pushNotice({
         id: 'leave-conflict-save-error',
         tone: 'danger',
@@ -480,15 +484,14 @@ export function PlanWorkspaceLayout(): JSX.Element {
       });
       return;
     }
+    resolvingConflictRef.current = true;
     setResolvingConflict(true);
     try {
       await guard.keepLocal();
-      setConflictLeaveOpen(false);
-      resolver?.(true);
+      settle(true);
     } catch {
       // 保存失败、二次冲突或保存后仍有未保存改动：保留编辑器错误并阻止离开。
-      setConflictLeaveOpen(false);
-      resolver?.(false);
+      settle(false);
       pushNotice({
         id: 'leave-conflict-save-error',
         tone: 'danger',
@@ -496,6 +499,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
         autoHideMs: 0,
       });
     } finally {
+      resolvingConflictRef.current = false;
       setResolvingConflict(false);
     }
   };
@@ -507,7 +511,10 @@ export function PlanWorkspaceLayout(): JSX.Element {
 
   // 覆盖层打开时由覆盖页（存档预览 / 草稿工作台）自己注册返回解析器；工作区解析器让位，
   // 关闭覆盖层后（效果清理再创建）自动恢复为「返回我的计划」。
-  useBackRoute(handleBackToPlans, Boolean(planId) && overlayKind === null);
+  useBackRoute(() => {
+    // 守卫若打开确认框，结束本次系统返回，下一次才可交给新打开的模态层。
+    void handleBackToPlans();
+  }, Boolean(planId) && overlayKind === null);
 
   const navigateTab = useCallback(
     async (next: WorkspaceTab): Promise<void> => {
@@ -725,7 +732,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
 
   useBeforeUnloadGuard(() => {
     const guard = leaveGuardRef.current;
-    return Boolean(guard && guard.hasUnsaved());
+    return resolvingConflictRef.current || Boolean(guard && guard.hasUnsaved());
   }, showNormal);
 
   const metaTextDesktop = useMemo(
@@ -1379,7 +1386,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
         enabled={showNormal}
         shouldBlock={() => {
           const guard = leaveGuardRef.current;
-          return Boolean(guard && guard.hasUnsaved());
+          return resolvingConflictRef.current || Boolean(guard && guard.hasUnsaved());
         }}
         onBlocked={ensureCanLeave}
       />
@@ -1581,9 +1588,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
 
       <Dialog
         open={conflictLeaveOpen}
-        onClose={() => {
-          if (!resolvingConflict) void resolveConflictLeave('cancel');
-        }}
+        onClose={() => void resolveConflictLeave('cancel')}
         maxWidth="xs"
         data-testid="itinerary-conflict-leave-dialog"
       >
@@ -1594,10 +1599,10 @@ export function PlanWorkspaceLayout(): JSX.Element {
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button variant="text" onClick={() => void resolveConflictLeave('cancel')} data-testid="conflict-leave-continue">
+          <Button variant="text" disabled={resolvingConflict} onClick={() => void resolveConflictLeave('cancel')} data-testid="conflict-leave-continue">
             继续编辑
           </Button>
-          <Button variant="outlined" onClick={() => void resolveConflictLeave('remote')} data-testid="conflict-leave-use-remote">
+          <Button variant="outlined" disabled={resolvingConflict} onClick={() => void resolveConflictLeave('remote')} data-testid="conflict-leave-use-remote">
             使用最新版本
           </Button>
           <Button
@@ -1606,7 +1611,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
             onClick={() => void resolveConflictLeave('keep')}
             data-testid="conflict-leave-keep-local"
           >
-            保留我的修改
+            {resolvingConflict ? '保存中…' : '保留我的修改'}
           </Button>
         </DialogActions>
       </Dialog>

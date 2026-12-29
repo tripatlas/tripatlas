@@ -223,7 +223,8 @@ export function SyncConflictsPage(): JSX.Element {
     }
   }
 
-  const loadingBlock = state.loading && !state.data;
+  const loadingBlock = state.loading;
+  const showResults = !state.loading && !state.error && state.data && permissions.ready && !permissions.error;
   const showHeader = !noAccess;
 
   return (
@@ -295,7 +296,7 @@ export function SyncConflictsPage(): JSX.Element {
         </Alert>
       ) : null}
 
-      {!state.loading && state.data && permissions.ready && !permissions.error && views.length === 0 ? (
+      {showResults && views.length === 0 ? (
         <Alert severity="success" data-testid="sync-conflicts-empty">
           当前没有未解决的同步冲突。
         </Alert>
@@ -304,7 +305,7 @@ export function SyncConflictsPage(): JSX.Element {
       <Stack spacing={2}>
         {views.map((view, index) => {
           const conflict = conflicts[index];
-          if (!conflict || !permissions.ready || permissions.error) return null;
+          if (!conflict || !showResults) return null;
           const conflictLabel = views.length > 1 ? `冲突 ${index + 1} · ${view.fieldLabel}` : view.fieldLabel;
           return (
             <Paper
@@ -317,7 +318,7 @@ export function SyncConflictsPage(): JSX.Element {
                 <Box>
                   <Typography variant="h6" component="h2">{conflictLabel}有不同的修改</Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                    {view.canResolve ? '请选择要保留的内容。选择前不会覆盖任何一方。' : view.description}
+                    {view.canResolve ? '只能保留一项。选择后，其他候选将不再生效。' : view.description}
                   </Typography>
                 </Box>
 
@@ -334,7 +335,7 @@ export function SyncConflictsPage(): JSX.Element {
                       <Stack spacing={1}>
                         <Stack direction="row" alignItems="center" gap={1}>
                           <Chip size="small" label={number} />
-                          {device ? <Typography variant="caption" color="text.secondary">{device}</Typography> : null}
+                          <Typography variant="caption" color="text.secondary">{device || '设备名称未知'}</Typography>
                         </Stack>
                         {view.register === 'plan/activeVersionId' && typeof candidate.value === 'string' ? (
                           <VersionCandidatePreview planId={planId} versionId={candidate.value} services={services} />
@@ -345,7 +346,7 @@ export function SyncConflictsPage(): JSX.Element {
                           <Box>
                             <Button
                               size="small"
-                              variant="contained"
+                              variant="outlined"
                               className="ta-touch-target"
                               disabled={busy !== null}
                               aria-label={`${action}，${conflictLabel}`}

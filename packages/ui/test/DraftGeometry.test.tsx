@@ -31,6 +31,7 @@ import {
   registerMapAdapter,
   setMapAdapter,
 } from '../src/online/lib/mapAdapter.js';
+import { DraftGeometryPanel } from '../src/online/components/DraftGeometryPanel.js';
 import { createStubServices } from './support/serviceStubs.js';
 import { createNoMapAdapter, createPickMapStub } from './support/mapPickAdapter.js';
 
@@ -394,6 +395,23 @@ function renderWorkbench(
 }
 
 describe('草稿工作台 · 当前草稿可编辑坐标', () => {
+  it('未定位时提示补全；概览收起后仍可选点，只读时不提供写入口', () => {
+    const draft = makeWorkDraft();
+    const onOpenMap = vi.fn();
+    const { rerender } = render(<DraftGeometryPanel draft={draft} onOpenMap={onOpenMap} />);
+    expect(screen.getByTestId('draft-geometry-summary').textContent).toMatch(/未定位 [1-9]/);
+    expect(screen.getByText(/手动标点/)).toBeTruthy();
+
+    const empty = { ...draft, payload: { ...draft.payload, places: [] } };
+    rerender(<DraftGeometryPanel draft={empty} onOpenMap={onOpenMap} />);
+    expect(screen.queryByText(/手动标点/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '地图选点' }));
+    expect(onOpenMap).toHaveBeenCalledOnce();
+    rerender(<DraftGeometryPanel draft={draft} readOnly onOpenMap={onOpenMap} />);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByText(/仅可查看坐标概览/)).toBeTruthy();
+  });
+
   it('默认仅查看，点编辑后行程可编辑：点地点打开详情栏，手工补全坐标经二次确认写入并触发草稿保存', async () => {
     const services = makeWorkServices();
     const { container } = renderWorkbench(services);

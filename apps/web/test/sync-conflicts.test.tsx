@@ -403,7 +403,7 @@ describe('已同步计划冲突入口', () => {
 
     const link = await screen.findByTestId('sync-conflict-link');
     expect(link.getAttribute('aria-label')).toBe('同步冲突 1 个');
-    expect(link.textContent?.trim()).toBe('1');
+    expect(link.textContent?.trim()).toBe('冲突 1');
     expect(link.getAttribute('href')).toBe(`/plans/${PLAN_ID}/conflicts`);
     expect(screen.queryByTestId('sync-conflict-refresh')).toBeNull();
 
@@ -483,7 +483,7 @@ describe('已同步计划冲突入口', () => {
     const link = await screen.findByTestId('sync-conflict-link');
     expect(link.getAttribute('href')).toBe(`/plans/${PLAN_ID}/conflicts`);
     expect(link.getAttribute('aria-label')).toBe('同步冲突 1 个');
-    expect(link.textContent?.trim()).toBe('1');
+    expect(link.textContent?.trim()).toBe('冲突 1');
   });
 
   it('从计划资料页进入冲突页后，返回按钮回到来源页面', async () => {

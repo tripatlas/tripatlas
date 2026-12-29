@@ -68,6 +68,7 @@ export function renderSkeletonCss(tabs: readonly TabKey[] = ALL_TABS): string {
       return (
         `#tab-${key}:checked~.panel[data-panel="${key}"]{display:block;animation:tripatlas-tabpanel-in .24s cubic-bezier(.2,.8,.2,1) both}\n` +
         `#tab-${key}:checked~.sidehead .tab[for="tab-${key}"]{color:var(--accent)}\n` +
+        `#tab-${key}:focus-visible~.sidehead .tab[for="tab-${key}"]{outline:2px solid var(--accent);outline-offset:-2px}\n` +
         `#tab-${key}:checked~.sidehead .tabs::before{transform:translateX(calc(${index} * (100% + 2px)))}`
       );
     })
@@ -107,11 +108,14 @@ h1{font-size:19px;margin:0 0 4px;font-weight:700;letter-spacing:-.01em;line-heig
 .tripsub{color:var(--sub);font-size:12px;margin:0 0 12px;line-height:1.65;padding-right:80px}
 
 /* Tab：分段控件（segmented control）—— 一眼看出是「子视图切换」而不是第二层导航 */
-.tabsrow{display:flex;align-items:center;gap:8px;margin:0 0 10px;min-width:0}
+.tabsrow{display:flex;align-items:center;gap:8px;margin:0 0 10px;min-width:0;min-height:44px}
 .tabs{flex:1;min-width:0;display:flex;gap:2px;padding:3px;background:var(--bg);border:1px solid var(--line);border-radius:12px}
 ${gliderRule}
 .tab{flex:1;min-width:0;border:0;border-radius:9px;padding:6px 6px;background:transparent;color:var(--sub);font-size:13px;font-weight:600;white-space:nowrap;text-align:center;cursor:pointer;line-height:1.35;font-family:inherit;position:relative;z-index:1;transition:color .16s ease}
-.tab:hover{color:var(--ink)}
+.tabs .tab{display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:32px;color:var(--body-ink)}
+.tab::after{content:'';position:absolute;inset:-6px 0}
+.tabs .tab:hover{color:var(--ink)}
+.tab:active,.chips button:active{box-shadow:inset 0 0 0 2px currentColor}
 .tab.on{color:var(--accent)}
 .tabstate{position:absolute;width:0;height:0;opacity:0;pointer-events:none}
 
@@ -123,12 +127,13 @@ ${gliderRule}
 #tab-cost:checked~.sidehead #dayfrow,#tab-stay:checked~.sidehead #dayfrow{display:none}
 #tab-cost:checked~.sidehead #trip-actions,#tab-stay:checked~.sidehead #trip-actions{display:none}
 #tab-cost:checked~.sidehead #costdayfrow,#tab-cost:checked~.sidehead #costtypefrow{display:flex}
-.flab{flex:none;width:28px;font-size:11px;color:var(--muted);font-weight:700;line-height:27px;letter-spacing:.04em}
-.chips{display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0}
+.flab{flex:none;width:28px;font-size:13px;color:var(--body-ink);font-weight:700;line-height:44px;letter-spacing:.04em}
+.chips{display:flex;align-items:center;gap:6px;flex:1;min-width:0;padding:6px 0;overflow-x:auto;scrollbar-width:none;background:linear-gradient(to right,var(--card) 50%,transparent) left center/22px 100% no-repeat local,linear-gradient(to left,var(--card) 50%,transparent) right center/22px 100% no-repeat local,linear-gradient(to right,var(--line),transparent) left center/10px 100% no-repeat scroll,linear-gradient(to left,var(--line),transparent) right center/10px 100% no-repeat scroll}
 /* 【字重固定 600，选中态只换底色】选中时再改 font-weight 会让 chip 变宽/变窄，
    一排能塞下的个数随之变化（「选全部时第一排到 D6，选 D1 就变成 D7」）——
    整行重排、位置跳动，用户会点错。所以所有 chip 同一字重，靠底色区分选中。 */
-.chips button{flex:none;padding:4px 10px;font-size:12px;line-height:1.5;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--body-ink);cursor:pointer;font-family:inherit;font-weight:600;transition:background .16s,border-color .16s,color .16s}
+.chips button{position:relative;box-sizing:border-box;min-width:44px;min-height:32px;flex:none;padding:4px 10px;font-size:13px;line-height:1.5;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--body-ink);cursor:pointer;font-family:inherit;font-weight:600;transition:background .16s,border-color .16s,color .16s}
+.chips button::after{content:'';position:absolute;inset:-7px -1px}
 .chips button:hover{border-color:var(--accent-line);background:var(--soft);color:var(--accent)}
 .chips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .chips button[aria-current="date"]:not(.on){color:var(--accent);border-color:var(--accent-line)}
@@ -155,7 +160,7 @@ ${tabRules}
 .daycard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius-lg);margin-top:12px;padding:16px 18px;box-shadow:var(--shadow-sm)}
 .dayhd{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
 .dayhd-main{min-width:0;display:flex;flex-direction:column;gap:2px}
-.daydate{font-size:11.5px;font-weight:650;color:var(--sub);line-height:1.5;letter-spacing:.01em}
+.daydate{font-size:13px;font-weight:650;color:var(--body-ink);line-height:1.5;letter-spacing:.01em}
 .dbadge{flex:none;background:var(--accent);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;letter-spacing:.02em;line-height:1.4}
 .dayhd h2{font-size:15px;margin:0;font-weight:700;line-height:1.5;letter-spacing:-.01em;min-width:0;overflow-wrap:anywhere}
 .slots{list-style:none;margin:0;padding:0 0 0 18px;position:relative}
@@ -189,7 +194,7 @@ ${tabRules}
 .livedetail-title{font-size:11px;font-weight:700;color:var(--muted);line-height:1.5;letter-spacing:.02em}
 .livedetail{list-style:none;margin:2px 0 0;padding:0 0 0 44px;font-size:11.5px;color:var(--sub);line-height:1.7}
 .livedetail li{overflow-wrap:anywhere}
-.ptype{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--soft);color:var(--muted);font-size:10.5px;font-weight:700;line-height:1.7;vertical-align:2px;white-space:nowrap}
+.ptype{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--soft);color:var(--body-ink);font-size:13px;font-weight:600;line-height:1.55;vertical-align:1px;white-space:nowrap}
 /* 地点详情与交通「怎么坐」共用折叠样式。 */
 .nodebody details[data-place-details]{margin-top:0}
 .nodebody details[data-place-details]>.livedetail-group{margin-top:8px}
@@ -402,8 +407,8 @@ details.more2[open]::details-content{block-size:auto}
 
 @media (max-width:420px){
   .tabs{border-radius:10px}
-  .tab{font-size:12px;padding:5px 4px}
-  .chips button{font-size:11.5px;padding:3px 9px}
+  .tab{padding:5px 4px}
+  .chips button{padding:3px 9px}
   .dayhd h2{font-size:14px}
   .livegrphead .lab,.nodelab{font-size:11.5px}
   .dayfoot{gap:6px}

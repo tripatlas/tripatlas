@@ -156,7 +156,7 @@ button.ta-ledger__bill:hover { background: color-mix(in srgb, var(--accent) 8%, 
     margin: 0;
     padding: 12px 0 6px;
     font-size: 14px;
-    color: var(--sub);
+    color: var(--body-ink);
     white-space: pre-wrap;
   }
   .ta-ledger__bill {

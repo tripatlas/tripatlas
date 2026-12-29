@@ -37,10 +37,7 @@ export function SyncConflictBadge({ planId, count, className }: SyncConflictBadg
         aria-label={`同步冲突 ${count} 个`}
         data-testid="sync-conflict-link"
       >
-        <Icon name="alert" size={18} />
-        <span className="ta-conflict-badge__count" aria-hidden="true">
-          {count > 99 ? '99+' : count}
-        </span>
+        冲突 {count > 99 ? '99+' : count}
       </Link>
     </Tooltip>
   );

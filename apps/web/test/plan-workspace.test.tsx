@@ -7,7 +7,7 @@
  */
 import { useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Link, MemoryRouter, useLocation, useRoutes } from 'react-router-dom';
 import {
   OnlineAuthProvider,
@@ -15,6 +15,9 @@ import {
   SessionProvider,
   createLocalAuthPort,
   createOnlineRoutes,
+  getHostPort,
+  setHostPort,
+  TEXT_INPUT_TESTID,
   setPlanActionsWidthForTests,
   usePermissions,
   type Member,
@@ -22,6 +25,7 @@ import {
   type Plan,
   type Permissions,
 } from '@tripatlas/ui/online';
+import { createBackHandlerController } from '../../../packages/ui/src/online/lib/backHandler';
 import { createStubServices } from '../../../packages/ui/test/support/serviceStubs';
 import {
   ensurePlanWorkspaceData,
@@ -30,7 +34,7 @@ import {
   peekPrefetchedPlanRecord,
   prefetchPlanWorkspaceData,
 } from '../../../packages/ui/src/online/lib/prefetchWorkspace';
-import { buildEditTripV1, makeVersion, makePlan } from './support/editHarness';
+import { buildEditTripV1, makeVersion, makePlan, textHostOfEid } from './support/editHarness';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
@@ -170,6 +174,43 @@ afterEach(() => {
 });
 
 describe('计划工作区持久壳', () => {
+  it('系统返回打开离开确认，再按返回只关闭对话框且保留未保存的行程', async () => {
+    const host = getHostPort();
+    const go = vi.fn();
+    const controller = createBackHandlerController({ getHistoryIdx: () => 1, go });
+    setHostPort({ ...host, backHandler: controller });
+    try {
+      renderWorkspace(makeServices());
+      fireEvent.click(await screen.findByTestId('itinerary-edit-toggle'));
+      fireEvent.click(textHostOfEid(document.body, 'day:1:slot:morning'));
+      fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
+      const input = screen.getByTestId(TEXT_INPUT_TESTID);
+      fireEvent.change(input, { target: { value: '返回时保留的修改' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+
+      // 不等待第一次返回：旧行为会把路由返回一直锁到用户答复。
+      let back!: Promise<void>;
+      act(() => { back = controller.dispatchBack(); });
+      const prompt = await screen.findByTestId('itinerary-leave-dialog');
+      expect(within(prompt).getByRole('button', { name: '继续编辑' })).toBe(document.activeElement);
+      act(() => { void controller.dispatchBack(); });
+      await waitFor(() => expect(screen.queryByTestId('itinerary-leave-dialog')).toBeNull());
+      await back;
+      expect(go).not.toHaveBeenCalled();
+      expect(screen.getByTestId('location-probe').textContent).toBe('/plans/plan_edit/itinerary');
+      expect(textHostOfEid(document.body, 'day:1:slot:morning').textContent).toBe('返回时保留的修改');
+
+      fireEvent.click(screen.getByTestId('itinerary-edit-cancel'));
+      expect(await screen.findByTestId('itinerary-discard-dialog')).toBeTruthy();
+      await act(() => controller.dispatchBack());
+      expect(screen.queryByTestId('itinerary-discard-dialog')).toBeNull();
+      expect(textHostOfEid(document.body, 'day:1:slot:morning').textContent).toBe('返回时保留的修改');
+    } finally {
+      cleanup();
+      setHostPort(host);
+    }
+  });
+
   it('首次定位今天 D3，切到 D4 后往返账单保留选择，仍能一步回今天', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {

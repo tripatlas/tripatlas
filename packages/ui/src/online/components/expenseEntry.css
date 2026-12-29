@@ -83,7 +83,7 @@
 .ta-rec__form .ta-entry-amount:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ta-rec__form .ta-entry-amount.ta-rec__field input.ta-rec__input:focus { outline: none; }
 
-.ta-entry .ta-expense-form__total { font-size: 12px; color: var(--muted); }
+.ta-entry .ta-expense-form__total { font-size: 13px; color: var(--body-ink); }
 .ta-entry .ta-expense-form__total b { color: var(--accent); font-size: 14px; }
 .ta-entry .ta-expense-form__splits { padding: 6px 12px; }
 .ta-entry .ta-expense-splitrow__share { font-variant-numeric: tabular-nums; }

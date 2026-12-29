@@ -250,11 +250,16 @@ describe('G · 地图解耦（只输出容器，数据由运行时从数据区�
     expect(JSON.parse(match![1]!) as unknown).toMatchObject({ trip: { title: trip.title } });
   });
 
-  it('日期条在所有宽度换行展示，不隐藏横向溢出', () => {
-    const css = renderSkeletonCss();
-    expect(css).toContain('.chips{display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0}');
-    expect(css).not.toContain('#daybar{flex-wrap:nowrap');
-    expect(css).not.toContain('#daybar::-webkit-scrollbar{display:none}');
+  it('长行程只输出一条行程日期栏，横滚时从全部到末日都保留可选按钮', () => {
+    const data = loadReferenceTrip();
+    data.days = Array.from({ length: 30 }, (_, i) => ({ ...data.days[0]!, day_no: i + 1 }));
+    const output = renderTripHtml(data);
+    const bars = [...output.matchAll(/<div class="chips" id="daybar">([\s\S]*?)<\/div>/g)];
+    expect(bars).toHaveLength(1);
+    expect([...bars[0]![1]!.matchAll(/<button[^>]*data-day="(\d+)"/g)].map((item) => Number(item[1])))
+      .toEqual(Array.from({ length: 31 }, (_, i) => i));
+    expect(output).toMatch(/\.chips\{[^}]*overflow-x:auto/);
+    expect(output).not.toMatch(/(?:\.chips|#daybar)\{[^}]*flex-wrap:wrap/);
   });
 
   it('产物里不含任何地图 SDK 脚本或密钥', () => {

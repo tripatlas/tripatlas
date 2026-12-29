@@ -2,14 +2,14 @@
  * MUI 主题（App 外壳专用）。
  * ---------------------------------------------------------------
  * 【红线】**不得硬编码任何颜色值** —— 全部取自 `@tripatlas/core/styles`
- * 的 `BASE_TOKENS` / `PROTECTED_TOKENS`（唯一真源）。
+ * 的 `BASE_TOKENS` 与外壳专用 `SHELL_TOKENS`。
  * 同源渲染器（`@tripatlas/core/renderer`）用的是同一张令牌表，
  * 因此「App 外壳」与「行程内容」的配色天然一致，不会出现两套配色。
  */
 
 import { createTheme, type Theme } from '@mui/material/styles';
 import type {} from '@mui/x-date-pickers/themeAugmentation';
-import { BASE_TOKENS, tokensToCss } from '@tripatlas/core/styles';
+import { BASE_TOKENS, SHELL_TOKENS, shellTokensCss, tokensToCss } from '@tripatlas/core/styles';
 
 /**
  * 读取令牌值。
@@ -29,7 +29,9 @@ export function tokenRadius(
 }
 
 /** 全局 CSS 变量块（注入 `<style id="ta-tokens">`，供 Tailwind 的 `var(--…)` 使用）。 */
-export const TOKENS_CSS: string = tokensToCss();
+export const TOKENS_CSS: string = tokensToCss() + shellTokensCss();
+
+const touch = '@media (max-width: 768px), (any-pointer: coarse)';
 
 /**
  * 幂等注入全局令牌样式（`<style id="ta-tokens">`）。
@@ -56,38 +58,49 @@ export const appTheme: Theme = createTheme({
     background: { default: token('--bg'), paper: token('--card') },
     text: { primary: token('--ink'), secondary: token('--sub') },
     divider: token('--line'),
-    error: { main: token('--warn-ink'), contrastText: token('--card') },
-    warning: { main: token('--city'), contrastText: token('--card') },
-    info: { main: token('--air'), contrastText: token('--card') },
-    success: { main: token('--road'), contrastText: token('--card') },
+    error: { main: SHELL_TOKENS['--ta-danger'], contrastText: token('--card') },
+    warning: { main: SHELL_TOKENS['--ta-warning'], contrastText: token('--card') },
+    info: { main: SHELL_TOKENS['--ta-info'], contrastText: token('--card') },
+    success: { main: SHELL_TOKENS['--ta-success-ink'], contrastText: token('--card') },
   },
   shape: { borderRadius: tokenRadius('--radius') },
   typography: {
     fontFamily: FONT_FAMILY,
     fontSize: 14,
-    h1: { fontSize: '1.625rem', fontWeight: 750, letterSpacing: '-0.02em' },
+    h1: { fontSize: '1.5rem', lineHeight: 1.35, fontWeight: 700, letterSpacing: '-0.02em',
+      '@media (max-width: 768px)': { fontSize: '1.25rem', lineHeight: 1.4 } },
     h2: { fontSize: '1.15rem', fontWeight: 720 },
     h3: { fontSize: '1rem', fontWeight: 700 },
     body1: { fontSize: '0.875rem' },
-    body2: { fontSize: '0.8125rem' },
+    body2: { fontSize: '0.8125rem', lineHeight: 1.54 },
+    caption: { fontSize: '0.8125rem', lineHeight: 1.54 },
     button: { textTransform: 'none', fontWeight: 600, letterSpacing: 0 },
   },
   components: {
+    MuiButtonBase: {
+      styleOverrides: {
+        root: {
+          '&.Mui-focusVisible': { outline: `2px solid ${token('--accent')}`, outlineOffset: 2 },
+        },
+      },
+    },
     MuiButton: {
       defaultProps: { disableElevation: true },
       styleOverrides: {
         root: {
           borderRadius: tokenRadius('--radius-sm'),
           paddingInline: 14,
-          minHeight: 36,
+          minHeight: SHELL_TOKENS['--ta-control-size'],
+          [touch]: { '&.MuiButton-sizeMedium': { minHeight: SHELL_TOKENS['--ta-touch-size'] } },
+          overflowWrap: 'anywhere',
           fontWeight: 600,
         },
-        sizeSmall: { minHeight: 32, paddingInline: 11, fontSize: 13 },
+        sizeSmall: { minHeight: SHELL_TOKENS['--ta-compact-size'], paddingInline: 11, fontSize: '0.8125rem' },
         containedPrimary: {
           boxShadow: token('--shadow-sm'),
           '&:hover': { boxShadow: token('--shadow-md') },
         },
-        outlined: { borderColor: token('--line-strong') },
+        outlined: { borderColor: SHELL_TOKENS['--ta-control-border'] },
       },
     },
     MuiPaper: {
@@ -105,19 +118,28 @@ export const appTheme: Theme = createTheme({
     MuiChip: {
       styleOverrides: {
         root: { borderRadius: 999, fontWeight: 600 },
-        sizeSmall: { height: 22, fontSize: 11.5 },
+        sizeSmall: { minHeight: 22, height: 'auto', fontSize: '0.75rem' },
         outlined: { borderColor: token('--line-strong') },
       },
     },
     MuiTextField: {
       defaultProps: { size: 'small' },
     },
+    MuiFormHelperText: {
+      styleOverrides: {
+        root: { color: token('--body-ink'), marginInline: 0, overflowWrap: 'anywhere' },
+      },
+    },
+    MuiFormControlLabel: {
+      styleOverrides: { root: { [touch]: { minHeight: SHELL_TOKENS['--ta-touch-size'] } } },
+    },
     MuiOutlinedInput: {
       styleOverrides: {
         root: {
           borderRadius: tokenRadius('--radius-sm'),
           backgroundColor: token('--card'),
-          '& fieldset': { borderColor: token('--line-strong') },
+          '& .MuiOutlinedInput-notchedOutline': { borderColor: SHELL_TOKENS['--ta-control-border'] },
+          [touch]: { minHeight: SHELL_TOKENS['--ta-touch-size'] },
         },
       },
     },
@@ -127,8 +149,8 @@ export const appTheme: Theme = createTheme({
         head: {
           backgroundColor: token('--bg'),
           fontWeight: 700,
-          color: token('--sub'),
-          fontSize: 11.5,
+          color: token('--body-ink'),
+          fontSize: '0.8125rem',
           letterSpacing: '0.02em',
         },
       },

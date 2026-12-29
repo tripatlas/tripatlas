@@ -3,10 +3,11 @@
  * 已绑定计划团队页：账号成员协作与所有权转移入口可用（所有权转移由服务端执行计划库迁移），保留匿名成员命令管理入口。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
-import { TeamTab as SharedTeamTab } from '@tripatlas/ui/online';
+import { TeamTab as SharedTeamTab, getHostPort, setHostPort } from '@tripatlas/ui/online';
+import { createBackHandlerController } from '../../../packages/ui/src/online/lib/backHandler';
 const TeamTab = withTestServices(SharedTeamTab);
 import {
   addAnonymousMember,
@@ -16,6 +17,7 @@ import {
   removeAnonymousMember,
   removeMember,
   leavePlan,
+  transferPlanOwnership,
   unlinkMember,
   updateAnonymousMember,
 } from '../src/services/http/onlineApi';
@@ -47,6 +49,7 @@ vi.mock('../src/services/http/onlineApi', () => ({
 
 const PLAN_ID = 'plan_team';
 const NOW = '2031-01-01T00:00:00.000Z';
+const defaultHost = getHostPort();
 
 function makePermissions(): Permissions {
   return {
@@ -99,6 +102,7 @@ describe('TeamTab 已绑定计划成员写入口', () => {
 
   afterEach(() => {
     cleanup();
+    setHostPort(defaultHost);
     vi.clearAllMocks();
   });
 
@@ -197,6 +201,58 @@ describe('TeamTab 已绑定计划成员写入口', () => {
     expect(screen.getByTestId('member-edit-mem_anon')).toBeTruthy();
     expect(screen.getByTestId('member-remove-mem_anon')).toBeTruthy();
     expect(screen.getByTestId('add-anonymous-member')).toBeTruthy();
+  });
+
+  it.each(['success', 'failure'] as const)('转移所有权（%s）：在途锁定接收人、确认与返回，失败在原弹窗提示', async (outcome) => {
+    const go = vi.fn();
+    const controller = createBackHandlerController({ getHistoryIdx: () => 1, go });
+    setHostPort({ ...defaultHost, backHandler: controller });
+    let resolveWrite!: () => void;
+    let rejectWrite!: (cause: Error) => void;
+    const transfer = vi.mocked(transferPlanOwnership);
+    transfer.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+      resolveWrite = resolve;
+      rejectWrite = reject;
+    }));
+    renderBound();
+    await screen.findByTestId('member-row-mem_part');
+    fireEvent.click(screen.getByTestId('transfer-ownership'));
+    const dialog = screen.getByRole('dialog', { name: '转移所有权' });
+    const target = within(dialog).getByRole('combobox');
+    fireEvent.mouseDown(target);
+    fireEvent.click(await screen.findByRole('option', { name: '账号成员' }));
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    const confirm = screen.getByTestId('transfer-confirm') as HTMLButtonElement;
+    const cancel = within(dialog).getByRole('button', { name: '取消' }) as HTMLButtonElement;
+
+    act(() => { fireEvent.click(confirm); fireEvent.click(confirm); fireEvent.click(cancel); });
+    expect(transfer).toHaveBeenCalledExactlyOnceWith(PLAN_ID, 'mem_part');
+    expect(confirm.disabled).toBe(true);
+    expect(cancel.disabled).toBe(true);
+    expect(target.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.mouseDown(target);
+    expect(screen.queryByRole('option', { name: '匿名甲' })).toBeNull();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await act(() => controller.dispatchBack());
+    expect(go).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(target.textContent).toContain('账号成员');
+
+    if (outcome === 'success') {
+      await act(async () => resolveWrite());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(screen.getByTestId('team-notice').textContent).toContain('所有权已转移');
+      expect(listMembers).toHaveBeenCalledTimes(2);
+    } else {
+      await act(async () => rejectWrite(new Error('网络不可用')));
+      expect(within(dialog).getByRole('alert').textContent).toContain('网络不可用');
+      expect(target.textContent).toContain('账号成员');
+      expect(confirm.disabled).toBe(false);
+      expect(screen.queryByTestId('team-notice')).toBeNull();
+      await act(() => controller.dispatchBack());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    expect(transfer).toHaveBeenCalledTimes(1);
   });
 
   it('解绑账号链接与当前成员退出计划走在线服务并经确认弹窗提交', async () => {

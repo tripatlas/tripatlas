@@ -386,8 +386,8 @@ function startInstance(root, options) {
     return { day: state.day, cday: state.cday, ctype: state.ctype, spot: state.spot, hideUnspent: state.hideUnspent };
   }
 
-  /* 只横移日期条，不让回放状态时外层列表跟着滚动。 */
-  function revealDate(box, button) {
+  /* 只横移筛选条，不让回放状态时外层列表跟着滚动。 */
+  function revealChip(box, button) {
     if (!button || !box.clientWidth || box.scrollWidth <= box.clientWidth) return;
     var bar = box.getBoundingClientRect();
     var chip = button.getBoundingClientRect();
@@ -404,7 +404,7 @@ function startInstance(root, options) {
       var selected = String(raw) === String(value);
       buttons[i].classList.toggle('on', selected);
       buttons[i].setAttribute('aria-pressed', String(selected));
-      if (selected && attr !== 'data-ctype') revealDate(box, buttons[i]);
+      if (selected) revealChip(box, buttons[i]);
     }
   }
 
@@ -674,14 +674,14 @@ function startInstance(root, options) {
   var costRadio = nodeOf(root, 'tab-cost');
   /* 宿主可能在 boot 后才标今天、显示保活面板或调整侧栏宽度。 */
   var dateObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(paintChips) : null;
-  if (dateObserver) {
-    ['daybar', 'costdaybar'].forEach(function (id) {
+  ['daybar', 'costdaybar', 'costtypebar'].forEach(function (id) {
       var bar = nodeOf(root, id);
       if (!bar) return;
+      listen(bar, 'focusin', function (event) { revealChip(bar, event.target); });
+      if (!dateObserver) return;
       dateObserver.observe(bar);
       bar.querySelectorAll('button').forEach(function (button) { dateObserver.observe(button); });
-    });
-  }
+  });
   var stayRadio = nodeOf(root, 'tab-stay');
   syncTabFilters(costRadio && costRadio.checked ? 'tab-cost' : (stayRadio && stayRadio.checked ? 'tab-stay' : 'tab-trip'));
 

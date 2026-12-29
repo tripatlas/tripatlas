@@ -84,9 +84,9 @@ export function useItineraryMap({
           if (spotKey) onClearSpot?.();
           setReset((value) => value + 1);
         }}>看全程</button>
-        {onReturnToTrip && <button type="button" onClick={onReturnToTrip}>回到行程</button>}
+        {onReturnToTrip && <button type="button" onClick={onReturnToTrip}>{directory ? '返回原位' : '返回原阅读位置'}</button>}
         {pinned && onViewStop && <button type="button" className="ta-route-stops__view"
-          onClick={() => onViewStop(pinned.dayNo, pinned.key)}>查看这一站</button>}
+          onClick={() => onViewStop(pinned.dayNo, pinned.key)}>跳到 D{pinned.dayNo} · 第 {pinned.number} 站</button>}
       </div>
     </section>
   ) : null;

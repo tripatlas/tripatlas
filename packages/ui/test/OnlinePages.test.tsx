@@ -322,7 +322,7 @@ describe('在线共享页面通过注入服务完成用例', () => {
       budget_estimate_yuan: 0,
     };
     const listPlans = vi.fn()
-      .mockResolvedValueOnce([plan])
+      .mockResolvedValueOnce([plan, { ...plan, id: 'p2' }])
       .mockRejectedValueOnce(new Error('刷新失败'))
       .mockResolvedValueOnce([]);
     const services = makeServices({ plans: { listPlans } });
@@ -343,6 +343,8 @@ describe('在线共享页面通过注入服务完成用例', () => {
     expect(screen.getByTestId('plan-card-p1')).toBeTruthy();
     fireEvent.click(refreshButton);
     expect(await screen.findByText('还没有旅行计划')).toBeTruthy();
+    expect(screen.queryByTestId('plan-sort')).toBeNull();
+    expect(screen.getByTestId('plan-recycle-bin')).toBeTruthy();
   });
 
   it('删除撤销提示不会超时，恢复失败仍可重试并恢复计划', async () => {
@@ -417,8 +419,8 @@ describe('在线共享页面通过注入服务完成用例', () => {
     }
   });
 
-  it('回收站弹窗列出已删除计划并支持恢复后刷新列表', async () => {
-    const listPlans = vi.fn(async () => [
+  it('单计划收起排序，回收站恢复后刷新列表并保留排序偏好', async () => {
+    const plans = [
       {
         id: 'p1',
         title: '成都四日',
@@ -430,7 +432,9 @@ describe('在线共享页面通过注入服务完成用例', () => {
         expense_total_cents: 0,
         budget_estimate_yuan: 0,
       },
-    ]);
+    ];
+    const pair = [...plans, { ...plans[0], id: 'p-old', title: '旧计划' }];
+    const listPlans = vi.fn().mockResolvedValueOnce(pair).mockResolvedValueOnce(plans).mockResolvedValue(pair);
     const listDeletedPlans = vi.fn(async () => [
       { id: 'p-old', title: '旧计划', deleted_at: '2026-05-01T00:00:00.000Z' },
     ]);
@@ -446,13 +450,18 @@ describe('在线共享页面通过注入服务完成用例', () => {
       </OnlineServicesProvider>,
     );
     await screen.findByTestId('plan-card-p1');
+    fireEvent.change(screen.getByTestId('plan-sort'), { target: { value: 'start_date' } });
+    await waitFor(() => expect(screen.queryByTestId('plan-sort')).toBeNull());
+    expect(screen.getByTestId('plan-card-p1')).toBeTruthy();
     fireEvent.click(screen.getByTestId('plan-recycle-bin'));
     const dialog = await screen.findByTestId('recycle-bin-dialog');
     expect(await within(dialog).findByText('旧计划')).toBeTruthy();
     fireEvent.click(within(dialog).getByTestId('recycle-restore-p-old'));
     await waitFor(() => expect(restorePlan).toHaveBeenCalledWith('p-old'));
     await waitFor(() => expect(within(dialog).queryByText('旧计划')).toBeNull());
-    expect(listPlans).toHaveBeenCalledTimes(2);
+    expect((await screen.findByTestId('plan-sort') as HTMLInputElement).value).toBe('start_date');
+    expect(listPlans).toHaveBeenCalledTimes(3);
+    expect(listPlans).toHaveBeenLastCalledWith('start_date');
   });
 
   it('回收站为空时显示空态', async () => {

@@ -64,15 +64,16 @@ describe('行程地图站序', () => {
     expect(active()).toEqual(['ab', 'bc']);
     fireEvent.click(fourth);
     expect(view).not.toHaveBeenCalled();
-    fireEvent.click(button('查看这一站'));
+    fireEvent.click(button('跳到 D1 · 第 4 站'));
     expect(view).toHaveBeenCalledWith(1, 'd');
     fireEvent.click(button(/第5站 山间小路/));
     expect(container.querySelector('[aria-live]')?.textContent).toContain(`${longName} · 暂无坐标`);
-    fireEvent.click(button('回到行程'));
+    expect(button('跳到 D1 · 第 5 站')).toBeTruthy();
+    fireEvent.click(button('返回原阅读位置'));
     expect(back).toHaveBeenCalledOnce();
     expect(view).toHaveBeenCalledOnce();
     fireEvent.click(button('看全程'));
-    expect(screen.queryByText('查看这一站')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^跳到 D/ })).toBeNull();
     expect(pick).not.toHaveBeenCalled();
   });
 
@@ -88,7 +89,7 @@ describe('行程地图站序', () => {
     expect(screen.getByTestId('map-info-card').textContent).toContain('请在路口等候');
     fireEvent.click(button('关闭看板'));
     expect(screen.queryByTestId('map-info-card')).toBeNull();
-    fireEvent.click(button('查看这一站'));
+    fireEvent.click(button('跳到 D2 · 第 1 站'));
     expect(view).toHaveBeenCalledWith(2, 'b');
   });
 
@@ -115,7 +116,7 @@ describe('行程地图站序', () => {
     expect(createMap).toHaveBeenCalledOnce();
   });
 
-  it.each(['查看这一站', '回到行程'])('浮层%s先记录目标再经历史退出', (label) => {
+  it.each(['跳转', '返回原位'])('浮层%s先记录目标再经历史退出', (label) => {
     const data = buildReferenceTrip();
     const day = data.days.find((item) => item.place_keys.length)!;
     const key = day.place_keys[0]!;
@@ -128,7 +129,7 @@ describe('行程地图站序', () => {
       filter={{ day_no: day.day_no }} focusKeys={day.place_keys} empty={false} enableMap={false}
       onClose={() => events.push('close')} onSelectPlace={vi.fn()} onSelectSegment={vi.fn()} onClearSpot={vi.fn()}
       spotKey={key} onViewStop={(d, k) => events.push(`${d}:${k}`)} onReturnToTrip={() => events.push('return')} />);
-    fireEvent.click(button(label));
-    expect(events).toEqual([label === '查看这一站' ? `${day.day_no}:${key}` : 'return', 'back', 'close']);
+    fireEvent.click(button(label === '跳转' ? `跳到 D${day.day_no} · 第 1 站` : label));
+    expect(events).toEqual([label === '跳转' ? `${day.day_no}:${key}` : 'return', 'back', 'close']);
   });
 });

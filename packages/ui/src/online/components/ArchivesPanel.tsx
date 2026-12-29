@@ -273,7 +273,7 @@ export function ArchivesPanel({
         <div className="ta-archive-card__actions">
           <Button
             size="small"
-            variant="text"
+            variant="contained"
             disabled={busyId === archive.id}
             onClick={() => openPreview(archive)}
             data-testid={`archive-view-${archive.id}`}

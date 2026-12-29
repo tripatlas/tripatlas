@@ -33,10 +33,18 @@ export function ExpenseSheet({
     const layer = getFloatingLayer();
     if (!layer) return;
     const previous = layer.parentElement;
-    sheet.appendChild(layer);
+    // 保留同一提示节点及其时限，放在滚动区与固定操作栏之间。
+    const actions = sheet.querySelector('.ta-expense-form__actions, .ta-bill-detail__actions');
+    const host = actions?.parentElement ?? sheet;
+    host.insertBefore(layer, actions);
+    const keepFocus = (event: MouseEvent): void => {
+      if (event.target instanceof Element && event.target.closest('button')) event.preventDefault();
+    };
+    layer.addEventListener('mousedown', keepFocus);
     layer.removeAttribute('aria-hidden');
     return () => {
-      if (layer.parentElement === sheet) (previous?.isConnected ? previous : document.body).appendChild(layer);
+      layer.removeEventListener('mousedown', keepFocus);
+      if (layer.parentElement === host) (previous?.isConnected ? previous : document.body).appendChild(layer);
     };
   }, [sheet, open]);
 

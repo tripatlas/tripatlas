@@ -10,7 +10,7 @@
  * 用法：
  *   node tools/visual/run.mjs                    # 对比当前基线
  *   node tools/visual/run.mjs --update           # 显式更新基线
- *   node tools/visual/run.mjs --check-only       # 只跑布局/几何检查，不比对或写入基线
+ *   node tools/visual/run.mjs --check-only       # 只跑布局与交互检查，不截图或写入基线
  *   node tools/visual/run.mjs --target=desktop   # 仅 desktop / mobile / mobile-360
  *   node tools/visual/run.mjs --page=plans,import
  * 本地可用 VISUAL_CHANNEL=msedge 使用系统 Edge 快速预览（不要用 Edge 生成 CI 基线）。
@@ -75,6 +75,48 @@ const mobileHeaderCheck = ({ header, back, title, top = 0 }) => ({
 });
 
 const PAGES = [
+  {
+    name: 'login',
+    path: '/login',
+    ready: '[data-testid="login-submit"]',
+    targets: KEY_TARGETS,
+  },
+  {
+    name: 'invite',
+    path: '/invite/visual',
+    ready: '[data-testid="invite-accept"]',
+    targets: KEY_TARGETS,
+  },
+  {
+    name: 'settings',
+    path: '/settings',
+    ready: '[data-testid="settings-ai-card"]',
+    targets: KEY_TARGETS,
+  },
+  {
+    name: 'settings-ai-test',
+    path: '/settings',
+    fixture: 'settings-ai-test',
+    ready: '[data-testid="settings-ai-card"]',
+    steps: [
+      { fill: { selector: '[data-testid="settings-ai-base-url"]', value: 'https://example.com/v1' } },
+      { fill: { selector: '[data-testid="settings-ai-model"]', value: 'example-model' } },
+      { fill: { selector: '[data-testid="settings-ai-api-key"]', value: 'not-a-real-key' } },
+      { click: '[data-testid="settings-ai-test"]' },
+      { waitFor: '[data-testid="settings-ai-test-result"]:has-text("连接成功")' },
+      { scrollTo: '[data-testid="settings-ai-test-result"]' },
+    ],
+    targets: KEY_TARGETS,
+    checks: [{ type: 'visible-within-viewport', selector: '[data-testid="settings-ai-test-result"]' }],
+  },
+  {
+    name: 'account-deletion',
+    path: '/account',
+    ready: '[data-testid="account-deletion-request"]',
+    steps: [{ click: '[data-testid="account-deletion-request"]' }],
+    readyAfter: '[data-testid="account-deletion-confirm"]',
+    targets: KEY_TARGETS,
+  },
   {
     name: 'web-startup',
     ready: '.ta-boot__track',
@@ -1314,6 +1356,119 @@ async function runLayoutChecks(page, pageDef, targetName) {
   }
 }
 
+// 截图后才改变页面状态；直接发送触点，不让 locator 自动改选无遮挡的落点。
+async function checkTouchActions(page, scene, target) {
+  if (!MOBILE_TARGETS.includes(target) ||
+      !['itinerary', 'draft-place-map-editing', 'expenses-create-with-undo'].includes(scene)) return;
+  async function assertSelectedChipVisible(chip) {
+    await chip.waitFor({ timeout: 2500 });
+    const visible = await chip.evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      const strip = button.parentElement.getBoundingClientRect();
+      return button.getAttribute('aria-pressed') === 'true' &&
+        box.left >= strip.left - 1 && box.right <= strip.right + 1;
+    });
+    if (!visible) throw new Error(`选中的筛选项未完整进入横向滚动区：${chip}`);
+  }
+  async function checkSelectedDay() {
+    const dayStrip = page.locator('#daybar');
+    const selectedDay = dayStrip.locator('button[aria-pressed="true"]');
+    await assertSelectedChipVisible(selectedDay);
+    await selectedDay.press('End');
+    await assertSelectedChipVisible(dayStrip.getByRole('button').last());
+  }
+  if (scene === 'draft-place-map-editing') {
+    await checkSelectedDay();
+    return;
+  }
+  const session = await page.context().newCDPSession(page);
+  async function tap(control, edge = 'center', scroll = true) {
+    if (scroll) await control.scrollIntoViewIfNeeded();
+    const box = await control.boundingBox();
+    if (!box) throw new Error(`无法定位 ${control}`);
+    const x = box.x + (edge === 'right' || edge === 'corner' ? box.width - 1 : box.width / 2);
+    const y = box.y + (edge === 'corner' ? 3 : edge === 'bottom' ? box.height - 2 : box.height / 2);
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  try {
+    if (scene === 'itinerary') {
+      const map = page.getByTestId('itinerary-map-toggle');
+      const overlay = page.getByTestId('trip-map-overlay');
+      for (const edge of ['right', 'center', 'corner']) {
+        await tap(map, edge);
+        await overlay.waitFor({ timeout: 2500 });
+        await overlay.getByRole('button', { name: '关闭地图' }).click();
+        await overlay.waitFor({ state: 'hidden', timeout: 2500 });
+        if (!await page.getByRole('button', { name: '开启编辑' }).isVisible()) {
+          throw new Error(`地图 ${edge} 触点误入编辑`);
+        }
+      }
+      await checkSelectedDay();
+
+      await page.getByText('预算', { exact: true }).click();
+      const lastCategory = page.locator('#costtypebar button').last();
+      // 不让 Playwright 或 focusin 先滚动类别条，单独验证选中态触发的显露。
+      await lastCategory.evaluate((button) => button.click());
+      await assertSelectedChipVisible(lastCategory);
+    } else {
+      const dialog = page.getByRole('dialog', { name: '记一笔' });
+      const boxes = dialog.getByRole('checkbox');
+      const undo = dialog.getByTestId('expense-undo');
+      const lastRow = dialog.locator('label.ta-expense-splitrow').last();
+      const states = () => boxes.evaluateAll((nodes) => nodes.map((node) => node.checked));
+      const before = await states();
+      if (before.length !== 3) throw new Error('均分应展示三位成员');
+
+      await lastRow.evaluate((row) => row.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      const metrics = await lastRow.evaluate((row) => {
+        const body = row.closest('.ta-expense-form__body');
+        const drawer = row.closest('.ta-expense-drawer');
+        const box = row.getBoundingClientRect();
+        const scrollArea = body.getBoundingClientRect();
+        const footer = drawer.querySelector('.ta-expense-form__actions').getBoundingClientRect();
+        const notice = drawer.querySelector('[data-testid="expense-undo"]').getBoundingClientRect();
+        return {
+          height: box.height,
+          top: box.top,
+          bottom: box.bottom,
+          bodyTop: scrollArea.top,
+          bodyBottom: scrollArea.bottom,
+          noticeTop: notice.top,
+          footerTop: footer.top,
+        };
+      });
+      if (metrics.height < 44 || metrics.top < metrics.bodyTop - 1 ||
+          metrics.bottom > Math.min(metrics.bodyBottom, metrics.noticeTop, metrics.footerTop) + 1 ||
+          !await undo.isVisible()) {
+        throw new Error(`撤销提示开启时，最后一位成员须完整滚动至操作栏上方并保留 44px 热区：${JSON.stringify(metrics)}`);
+      }
+      await tap(lastRow, 'bottom', false);
+      const afterLastRowTap = await states();
+      if (before.some((value, j) => afterLastRowTap[j] !== (j === before.length - 1 ? !value : value)) ||
+          !await undo.isVisible()) throw new Error('最后一位成员的行底部热区不可点击或误关撤销提示');
+      await tap(lastRow, 'bottom', false);
+
+      for (const i of [1, 2, 0]) {
+        const box = boxes.nth(i);
+        await tap(box);
+        const after = await states();
+        if (before.some((value, j) => after[j] !== (i === j ? !value : value)) ||
+            !await undo.isVisible()) {
+          throw new Error(`点击第 ${i + 1} 位成员时未独立切换或误关撤销提示`);
+        }
+        await tap(box);
+      }
+      const note = dialog.getByRole('textbox', { name: '备注' });
+      await tap(note);
+      if (!await note.evaluate((node) => document.activeElement === node) ||
+          !await undo.isVisible()) throw new Error('撤销提示与备注输入互相干扰');
+    }
+  } finally {
+    await session.detach();
+  }
+}
+
 async function run() {
   const options = parseArgs(process.argv.slice(2));
   const maxDiff = readMaxDiffPixels();
@@ -1485,10 +1640,11 @@ async function run() {
           }
           await runLayoutChecks(page, pageDef, target.name);
           if (options.checkOnly) {
+            await checkTouchActions(page, pageDef.name, target.name);
             results.push({
               ok: true,
               label: `${target.name}/${pageDef.name}`,
-              detail: '布局检查通过（check-only）',
+              detail: '布局与交互检查通过（check-only）',
             });
             continue;
           }
@@ -1496,12 +1652,15 @@ async function run() {
           const baselineFile = join(BASELINE_DIR, relative);
           const artifactActual = join(ARTIFACT_DIR, target.name, `${pageDef.name}.actual.png`);
           if (options.update) {
+            const screenshot = await page.screenshot({ animations: 'disabled', caret: 'hide' });
+            await checkTouchActions(page, pageDef.name, target.name);
             mkdirSync(dirname(baselineFile), { recursive: true });
-            await page.screenshot({ path: baselineFile, animations: 'disabled', caret: 'hide' });
+            writeFileSync(baselineFile, screenshot);
             results.push({ ok: true, label: `${target.name}/${pageDef.name}`, detail: '已更新基线' });
           } else {
             mkdirSync(dirname(artifactActual), { recursive: true });
             await page.screenshot({ path: artifactActual, animations: 'disabled', caret: 'hide' });
+            await checkTouchActions(page, pageDef.name, target.name);
             if (!existsSync(baselineFile)) {
               results.push({
                 ok: false,

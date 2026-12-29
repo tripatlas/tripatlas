@@ -103,7 +103,7 @@ describe('计划内快速同步入口', () => {
     const services = makeServices([makeConflict()], { syncNow });
     renderEntry(services);
 
-    expect(await screen.findByTestId('sync-conflict-link')).toBeTruthy();
+    expect((await screen.findByTestId('sync-conflict-link')).textContent).toBe('冲突 1');
     vi.useFakeTimers();
     await act(async () => {
       fireEvent.click(screen.getByTestId('sync-conflict-sync'));
@@ -118,6 +118,13 @@ describe('计划内快速同步入口', () => {
     });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('已是最新，没有需要同步的更改。')).toBeTruthy();
+  });
+
+  it('冲突数量超过两位时可见数字收起，链接仍读出完整数量', async () => {
+    renderEntry(makeServices(Array.from({ length: 105 }, (_, i) => makeConflict(String(i)))));
+    const link = await screen.findByRole('link', { name: '同步冲突 105 个' });
+    expect(link.textContent).toBe('冲突 99+');
+    expect(link.getAttribute('href')).toBe('/plans/plan-1/conflicts');
   });
 
   it('无同步端口且无冲突时不渲染入口', async () => {

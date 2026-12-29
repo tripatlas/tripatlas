@@ -16,7 +16,7 @@
 .ta-workspace .ta-review-tabs:has(~ .ta-review-walk__return) { position: static; }
 .ta-workspace .ta-review-walk__return ~ #draft-compare-panel .ta-itinerary-nav { top: 50px; }
 .ta-review-walk__return ~ #draft-compare-panel .ta-draft-changed { scroll-margin-top: 120px; }
-@media (max-width: 600px) {
+@media (max-width: 768px) {
   .ta-workspace .ta-compare-summary:has(.ta-review-walk__entry > :nth-child(2)) { flex-direction: column; align-items: stretch; }
   .ta-workspace .ta-compare-summary:has(.ta-review-walk__entry > :nth-child(2)) .ta-compare-summary__main { flex: auto; }
   .ta-review-walk__entry { justify-content: flex-end; }

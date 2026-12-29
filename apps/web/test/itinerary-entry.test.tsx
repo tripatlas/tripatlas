@@ -87,7 +87,7 @@ describe('主行程打开意图', () => {
     fireEvent.click(locate.querySelector('svg')!);
     expect(await screen.findByTestId('trip-map-overlay')).toBeTruthy();
     expect(state()?.spot).toBe('p2');
-    fireEvent.click(screen.getByText('回到行程'));
+    fireEvent.click(screen.getByText('返回原位'));
     await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
     expect(stop.isConnected).toBe(true);
     expect(document.activeElement).toBe(locate);
@@ -100,7 +100,7 @@ describe('主行程打开意图', () => {
     fireEvent.click(next);
     expect(state()?.day).toBe(1);
     expect(details.open).toBe(true);
-    fireEvent.click(screen.getByText('查看这一站'));
+    fireEvent.click(screen.getByText('跳到 D2 · 第 1 站'));
     await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
     expect(state()).toMatchObject({ day: 2, spot: 'p3' });
     expect(document.activeElement).toBe(host.querySelector('#daylist .spot[data-key="p3"]'));
@@ -118,7 +118,7 @@ describe('主行程打开意图', () => {
     fireEvent.click(locate);
     expect(state()?.spot).toBe('p2');
     expect(screen.queryByTestId('trip-map-overlay')).toBeNull();
-    expect(within(screen.getByLabelText('行程站点')).getByText('查看这一站')).toBeTruthy();
+    expect(within(screen.getByLabelText('行程站点')).getByText('跳到 D1 · 第 2 站')).toBeTruthy();
   });
 
   it('从全部日期打开重复站点时，浮层默认显示定位按钮所在的那天', async () => {

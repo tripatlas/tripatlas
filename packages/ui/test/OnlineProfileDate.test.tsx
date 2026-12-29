@@ -98,6 +98,19 @@ describe('PlanProfilePage · 日期控件', () => {
     vi.clearAllMocks();
   });
 
+  it('偏好标签独立切换并向读屏报告选中状态', async () => {
+    await renderProfile(basePlan);
+    const nature = screen.getByRole('button', { name: '自然' });
+    const food = screen.getByRole('button', { name: '美食' });
+    const initial = nature.getAttribute('aria-pressed');
+    const other = food.getAttribute('aria-pressed');
+    fireEvent.click(nature);
+    expect(nature.getAttribute('aria-pressed')).toBe(String(initial !== 'true'));
+    expect(food.getAttribute('aria-pressed')).toBe(other);
+    fireEvent.click(nature);
+    expect(nature.getAttribute('aria-pressed')).toBe(initial);
+  });
+
   it('通过日历选择出发 / 返回日期并保存为 YYYY-MM-DD', async () => {
     const state = await renderProfile(basePlan);
     const month = dayjs().format('YYYY-MM');

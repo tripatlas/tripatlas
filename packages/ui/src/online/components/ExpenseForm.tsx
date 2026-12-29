@@ -570,7 +570,9 @@ export function ExpenseForm({
             </TextField>
           </div>
           <div className="ta-expense-form__splits">
-            <div className="ta-muted ta-small ta-expense-form__splits-title">分摊明细</div>
+            <div className="ta-expense-form__splits-title">
+              {splitMode === 'equal' ? `参与分摊（${participantIds.length} 人）` : '分摊明细'}
+            </div>
             {splitMode === 'exclude_all' ? (
               <div className="ta-muted ta-small" role="note">
                 个人支出：不参与团队结算，也不会产生其他成员的应收应付。
@@ -578,26 +580,23 @@ export function ExpenseForm({
             ) : null}
             <div className="ta-expense-form__split-list">
               {activeMembers.map((member) => {
-                const excludedHere = excluded.includes(member.id);
+                const Row = splitMode === 'equal' ? 'label' : 'div';
                 return (
-                  <div key={member.id} className="ta-expense-splitrow">
-                    <span className="ta-expense-splitrow__name">{member.display_name}</span>
+                  <Row key={member.id} className="ta-expense-splitrow">
                     {splitMode === 'equal' ? (
-                      <label className="ta-expense-splitrow__exclude">
-                        <input
-                          type="checkbox"
-                          checked={excludedHere}
-                          onChange={(event) =>
-                            setExcluded((prev) =>
-                              event.target.checked
-                                ? [...prev, member.id]
-                                : prev.filter((id) => id !== member.id),
-                            )
-                          }
-                        />
-                        不参与
-                      </label>
+                      <input
+                        type="checkbox"
+                        aria-label={`${member.display_name}参与分摊`}
+                        checked={!excluded.includes(member.id)}
+                        onChange={(event) => {
+                          const participating = event.currentTarget.checked;
+                          setExcluded(prev => participating
+                            ? prev.filter(id => id !== member.id)
+                            : [...prev, member.id]);
+                        }}
+                      />
                     ) : null}
+                    <span className="ta-expense-splitrow__name">{member.display_name}</span>
                     {splitMode === 'by_amount' ? (
                       <TextField
                         label="指定金额（元）"
@@ -625,7 +624,7 @@ export function ExpenseForm({
                     <span className="ta-expense-splitrow__share" data-testid={`expense-share-${member.id}`}>
                       {money(shares[member.id] ?? 0)}
                     </span>
-                  </div>
+                  </Row>
                 );
               })}
             </div>

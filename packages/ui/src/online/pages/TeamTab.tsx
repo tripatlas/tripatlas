@@ -29,6 +29,7 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { loadShareSource } from '../lib/sharePreview.js';
 import { PublicShareContent } from '../components/PublicShareContent.js';
+import { Icon } from '../components/Icon.js';
 import type { OnlinePublicPlanDTO } from '../types/share.js';
 import { useActiveRefresh } from '../hooks/useActiveRefresh.js';
 import { useOnlineServices } from '../services.js';
@@ -223,7 +224,10 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
   /** 刚创建的链接 id（列表刷新后给该行标「新创建」）。 */
   const [createdLinkId, setCreatedLinkId] = useState<string | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
-  const [transferTarget, setTransferTarget] = useState('');
+  const [transferTarget, setTransferTarget] = useState<Pick<Member, 'id' | 'display_name'> | null>(null);
+  const [transferBusy, setTransferBusy] = useState(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const transferBusyRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   /** 解绑账号确认弹窗。 */
   const [unlinkTarget, setUnlinkTarget] = useState<Member | null>(null);
@@ -371,21 +375,34 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
     }
   };
 
+  const closeTransfer = (): void => {
+    if (!transferBusyRef.current) setTransferOpen(false);
+  };
+
   /** 转移所有权。 */
   const handleTransfer = async (): Promise<void> => {
-    if (!transferTarget) return;
+    if (!transferOpen || !transferTarget || transferBusyRef.current || !permissions.can('plan:transfer')) return;
+    transferBusyRef.current = true;
+    setTransferBusy(true);
+    setTransferError(null);
     try {
       const transfer =
         syncBound && services.members.transferOwnership
           ? services.members.transferOwnership.bind(services.members)
           : services.plans.transferOwnership.bind(services.plans);
-      await transfer(planId, transferTarget);
+      try {
+        await transfer(planId, transferTarget.id);
+      } catch (cause) {
+        setTransferError(cause instanceof Error ? cause.message : String(cause));
+        return;
+      }
       setNotice('所有权已转移。');
       setTransferOpen(false);
       await reload();
-      await permissions.refresh();
-    } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : String(cause));
+      await permissions.refresh().catch(() => setNotice('所有权已转移，权限刷新失败，请重新打开计划。'));
+    } finally {
+      transferBusyRef.current = false;
+      setTransferBusy(false);
     }
   };
 
@@ -539,6 +556,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
           <div className="ta-team-card__actions">
           {collaborationEnabled && permissions.can('member:manage') ? (
             <Button
+              startIcon={<Icon name="users" size={16} />}
               size="small"
               variant="contained"
               onClick={() => {
@@ -548,13 +566,14 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
               }}
               data-testid="invite-member"
             >
-              ＋ 邀请成员
+              邀请成员
             </Button>
           ) : null}
           {permissions.can('member:manage') ? (
             <Button
               size="small"
-              variant="contained"
+              startIcon={<Icon name="plus" size={16} />}
+              variant={collaborationEnabled ? 'outlined' : 'contained'}
               onClick={() =>
                 setAnonymousForm({
                   mode: 'add',
@@ -568,30 +587,18 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
               }
               data-testid="add-anonymous-member"
             >
-              ＋ 添加匿名成员
+              添加匿名成员
             </Button>
           ) : null}
           {canShare ? (
             <Button
               size="small"
               variant="outlined"
+              startIcon={<Icon name="link" size={16} />}
               onClick={openShareDialog}
               data-testid="create-share-link"
             >
-              🔗 分享链接
-            </Button>
-          ) : null}
-          {permissions.can('plan:transfer') ? (
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => {
-                setTransferTarget('');
-                setTransferOpen(true);
-              }}
-              data-testid="transfer-ownership"
-            >
-              转移所有权
+              分享链接
             </Button>
           ) : null}
           </div>
@@ -623,7 +630,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
                 data-testid={`member-row-${member.id}`}
               >
                 <div className="ta-memberrow__who">
-                  <span className="ta-memberrow__name">👤 {member.display_name}</span>
+                  <span className="ta-memberrow__name"><Icon name="user" size={16} />{member.display_name}</span>
                   {member.id === permissions.myMemberId ? (
                     <span className="ta-muted ta-small">（我）</span>
                   ) : null}
@@ -740,6 +747,17 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
           {MEMBER_ROLE_DESCRIPTIONS.admin}；
           {MEMBER_ROLE_DESCRIPTIONS.participant}。
         </div>
+        {permissions.can('plan:transfer') && (
+          <div className="ta-team-card__ownership">
+            <b>计划所有权</b>
+            <Button size="small" color="error" onClick={() => {
+              if (transferBusyRef.current) return;
+              setTransferTarget(null);
+              setTransferError(null);
+              setTransferOpen(true);
+            }} data-testid="transfer-ownership">转移所有权</Button>
+          </div>
+        )}
       </Paper>
 
       {canShare ? (
@@ -776,6 +794,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
               link.include_notes ? '含备注' : '不含备注',
               link.mode === 'frozen' ? '冻结版本' : '跟随最新',
               link.show_map === false ? '不显示地图' : '显示地图',
+              ...(link.has_password && canCopy ? ['需密码，请另行告知对方'] : []),
               ...(creatorName ? [`创建者：${creatorName}`] : []),
             ].join(' · ');
             return (
@@ -1115,14 +1134,20 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
       </Dialog>
 
       {/* 转移所有权 */}
-      <Dialog open={transferOpen} onClose={() => setTransferOpen(false)} maxWidth="xs" fullWidth>
+      <Dialog open={transferOpen} onClose={closeTransfer} maxWidth="xs" fullWidth>
         <DialogTitle>转移所有权</DialogTitle>
         <DialogContent>
           <TextField
             select
             label="新的拥有者"
-            value={transferTarget}
-            onChange={(event) => setTransferTarget(event.target.value)}
+            value={transferTarget?.id ?? ''}
+            onChange={(event) => {
+              if (transferBusyRef.current) return;
+              const member = rows.find((row) => row.id === event.target.value);
+              setTransferTarget(member ? { id: member.id, display_name: member.display_name } : null);
+              setTransferError(null);
+            }}
+            disabled={transferBusy}
             fullWidth
             style={{ marginTop: 8 }}
             data-testid="transfer-target"
@@ -1136,18 +1161,21 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
               ))}
           </TextField>
           <div className="ta-small ta-muted" style={{ marginTop: 10 }}>
-            转移后，对方成为拥有者，你降为管理。转移不可撤销。
+            转移后，<strong style={{ overflowWrap: 'anywhere' }}>{transferTarget?.display_name || '对方'}</strong>成为拥有者，你降为管理。转移不可撤销。
           </div>
+          {transferError !== null ? (
+            <div className="ta-notice ta-notice--danger" role="alert">转移所有权失败：{transferError}</div>
+          ) : null}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setTransferOpen(false)}>取消</Button>
+          <Button autoFocus disabled={transferBusy} onClick={closeTransfer}>取消</Button>
           <Button
             variant="contained"
-            disabled={!transferTarget}
+            disabled={!transferTarget || transferBusy}
             onClick={() => void handleTransfer()}
             data-testid="transfer-confirm"
           >
-            确认转移
+            {transferBusy ? '转移中…' : '确认转移'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1227,6 +1255,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
             ) : null}
             <Paper variant="outlined" sx={{ p: 1.5, mb: 1, display: 'grid', gap: 1, bgcolor: 'action.hover' }}>
               <div className="ta-small" aria-live="polite" data-testid="share-scope">
+                <strong>分享范围：</strong>
                 {shareOptions.mode === 'frozen'
                   ? `对方看到的是创建链接时的行程${source.data && !source.loading && !source.error ? `（当前：${source.data.version}）` : ''}，之后的行程改动不会展示。`
                   : '对方看到的是最新行程，之后的行程改动也会展示给对方。'}
@@ -1285,7 +1314,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
             <TextField size="small" type="password" label="访问密码（可选）" autoComplete="new-password"
               value={sharePassword} onChange={(event) => setSharePassword(event.target.value)}
               inputProps={{ inputMode: 'numeric' }} error={invalidPassword}
-              helperText={invalidPassword ? '请输入 4 至 6 位数字。' : '4 至 6 位数字，留空则无需密码。'} />
+              helperText={invalidPassword ? '请输入 4 至 6 位数字。' : '4 至 6 位数字，留空则无需密码。设置后请另行告知对方密码。'} />
             {shareError ? (
               <div
                 className="ta-notice ta-notice--danger"

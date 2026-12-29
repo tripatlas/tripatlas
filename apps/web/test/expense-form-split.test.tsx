@@ -157,7 +157,28 @@ describe('ExpenseForm · 金额精度与分摊回填', () => {
     });
   });
 
-  it('编辑部分成员均分的账单时回填不参与勾选并原样保存参与人', () => {
+  it('均分整行可切换且只改变对应成员，尾差与保存一致', () => {
+    const onSubmit = vi.fn();
+    render(<ExpenseForm members={members} defaultDate="2027-02-05" onSubmit={onSubmit} />);
+    fillPrice('10.01');
+    const boxes = ['甲', '乙', '丙'].map(name => screen.getByRole('checkbox', { name: `${name}参与分摊` }) as HTMLInputElement);
+    const checked = () => boxes.map(box => box.checked);
+    expect(checked()).toEqual([true, true, true]);
+    fireEvent.click(screen.getByText('乙'));
+    expect(checked()).toEqual([true, false, true]);
+    fireEvent.click(boxes[1]!);
+    expect(checked()).toEqual([true, true, true]);
+    fireEvent.click(screen.getByTestId('expense-share-m2'));
+    expect(checked()).toEqual([true, false, true]);
+    expect(screen.getByText('参与分摊（2 人）')).toBeTruthy();
+    expect(screen.getByTestId('expense-share-m1').textContent).toContain('5.01');
+    fireEvent.click(screen.getByTestId('expense-submit'));
+    const saved = onSubmit.mock.calls[0]?.[0];
+    expect(saved).toMatchObject({ amount: 1001, participants: ['m1', 'm3'] });
+    expect(saved.shares).toEqual({ m1: 501, m3: 500 });
+  });
+
+  it('编辑部分成员均分的账单时勾选参与人并原样保存', () => {
     const onSubmit = vi.fn();
     const initial = baseExpense({
       amount: 900,
@@ -168,7 +189,7 @@ describe('ExpenseForm · 金额精度与分摊回填', () => {
     });
     render(<ExpenseForm members={members} initial={initial} onSubmit={onSubmit} />);
     const checkboxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
-    expect(checkboxes.map((box) => box.checked)).toEqual([false, true, false]);
+    expect(checkboxes.map((box) => box.checked)).toEqual([true, false, true]);
     fireEvent.click(screen.getByTestId('expense-submit'));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({

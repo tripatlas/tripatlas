@@ -13,6 +13,7 @@ import { withTestServices } from './support/webHarness';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createBackHandlerController } from '../../../packages/ui/src/online/lib/backHandler';
 
 vi.mock('../src/services/http/onlineApi', () => {
   let seq = 0;
@@ -48,7 +49,7 @@ vi.mock('../src/services/http/onlineApi', () => {
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
 const { saveItineraryVersion } = await import('../src/services/http/onlineApi');
-const { EDIT_SNAPSHOT_ERROR, TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
+const { EDIT_SNAPSHOT_ERROR, TEXT_INPUT_TESTID, getHostPort, setHostPort } = await import('@tripatlas/ui/online');
 const {
   buildEditTrip,
   makePermissions,
@@ -59,6 +60,7 @@ const {
 } = await import('./support/editHarness');
 
 const saveMock = vi.mocked(saveItineraryVersion);
+const defaultHost = getHostPort();
 
 type LeaveGuard = {
   hasUnsaved: () => boolean;
@@ -103,6 +105,7 @@ async function flushAsync(): Promise<void> {
 
 afterEach(() => {
   saveMock.mockClear();
+  setHostPort(defaultHost);
 });
 
 describe('显式保存：取消编辑与离开确认', () => {
@@ -122,6 +125,11 @@ describe('显式保存：取消编辑与离开确认', () => {
     await waitFor(() => expect(screen.queryByTestId('itinerary-discard-dialog')).toBeNull());
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('未保存的修改');
     expect(screen.getByTestId('itinerary-edit-save')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('itinerary-edit-cancel'));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('itinerary-discard-dialog')).toBeNull());
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('未保存的修改');
 
     // 再次取消并确认放弃 → 丢弃修改回到已保存内容，退出编辑态且不保存。
     fireEvent.click(screen.getByTestId('itinerary-edit-cancel'));
@@ -181,8 +189,12 @@ describe('显式保存：取消编辑与离开确认', () => {
   });
 
   it('保存并离开时保存失败 → 关闭确认、不放行，留在当前页显示错误并保留修改', async () => {
+    const go = vi.fn();
+    const controller = createBackHandlerController({ getHistoryIdx: () => 1, go });
+    setHostPort({ ...defaultHost, backHandler: controller });
     const { container, guardRef } = renderTab();
-    saveMock.mockRejectedValueOnce(new Error('网络断了'));
+    let failSave!: (cause: Error) => void;
+    saveMock.mockImplementationOnce(() => new Promise((_resolve, reject) => { failSave = reject; }));
     editMorning(container, '保存失败也不能丢');
     await flushAsync();
 
@@ -190,10 +202,19 @@ describe('显式保存：取消编辑与离开确认', () => {
     act(() => {
       decision = guardRef.current!.flush();
     });
+    const save = screen.getByTestId('itinerary-leave-save') as HTMLButtonElement;
     await act(async () => {
-      fireEvent.click(screen.getByTestId('itinerary-leave-save'));
+      fireEvent.click(save);
+      fireEvent.click(save);
     });
-    await flushAsync();
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(save.disabled).toBe(true);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await act(() => controller.dispatchBack());
+    expect(go).not.toHaveBeenCalled();
+    expect(screen.getByTestId('itinerary-leave-dialog')).toBeTruthy();
+    await expect(guardRef.current!.flush()).resolves.toBe(false);
+    await act(async () => failSave(new Error('网络断了')));
 
     await expect(decision).resolves.toBe(false);
     await waitFor(() => expect(screen.queryByTestId('itinerary-leave-dialog')).toBeNull());

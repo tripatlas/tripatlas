@@ -19,22 +19,25 @@ export function DraftGeometryPanel({ draft, busy = false, readOnly = false, onOp
     if (!referenced.has(place.key) || isSyntheticPlaceKey(place.key)) continue;
     counts[coordinateGeoStatusOf(place)] += 1;
   }
+  const needsAttention = counts.unresolved > 0 || counts.approximate > 0;
   return (
-    <section className="ta-card ta-geo-panel" data-testid="draft-geometry-panel">
+    <section className={`ta-card ta-geo-panel${needsAttention ? '' : ' ta-geo-panel--compact'}`} data-testid="draft-geometry-panel">
       <div className="ta-geo-panel__head">
-        <div>
+        <div className="ta-geo-panel__overview">
           <h3>地点坐标</h3>
           <span
-            className={`ta-geo-panel__summary${counts.unresolved > 0 || counts.approximate > 0 ? ' ta-geo-panel__summary--warn' : ''}`}
+            className={`ta-geo-panel__summary${needsAttention ? ' ta-geo-panel__summary--warn' : ''}`}
             data-testid="draft-geometry-summary"
           >
-            精确 {counts.exact} · 近似 {counts.approximate} · 未定位 {counts.unresolved}
+            {needsAttention
+              ? `精确 ${counts.exact} · 近似 ${counts.approximate} · 未定位 ${counts.unresolved}`
+              : counts.exact ? `精确 ${counts.exact}` : '暂无地点'}
           </span>
         </div>
         {!readOnly ? (
           <div className="ta-geo-panel__actions">
             <Button
-              variant="contained"
+              variant={needsAttention ? 'outlined' : 'text'}
               size="small"
               data-testid="draft-geo-map-open"
               disabled={busy}
@@ -45,11 +48,13 @@ export function DraftGeometryPanel({ draft, busy = false, readOnly = false, onOp
           </div>
         ) : null}
       </div>
-      <p className="ta-geo-panel__hint">
-        {readOnly
-          ? '草稿已过期或已处理，仅可查看坐标概览。'
-          : '在线解析、选择候选地点和手动标点请打开「地图选点」。'}
-      </p>
+      {needsAttention || readOnly ? (
+        <p className="ta-geo-panel__hint">
+          {readOnly
+            ? '草稿已过期或已处理，仅可查看坐标概览。'
+            : '可在地图中在线解析、选择候选地点或手动标点。'}
+        </p>
+      ) : null}
     </section>
   );
 }

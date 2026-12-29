@@ -2,6 +2,7 @@
  * 视觉回归固定的静态数据：与网络、系统时钟、本机存储无关。
  */
 import type {
+  AiConnectionTestView,
   DraftView,
   Expense,
   ItineraryVersionDetail,
@@ -63,11 +64,12 @@ export const FIXTURE_PLAN: OnlinePlanSummary = {
   budget_estimate_yuan: 4380,
 };
 
-export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'draft-review-walk' | 'budget-review';
+export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'draft-review-walk' | 'budget-review' | 'settings-ai-test';
 
 export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
   if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading' || value === 'plans-opening') return value;
   if (value === 'profile-participant' || value === 'draft-review-walk' || value === 'budget-review') return value;
+  if (value === 'settings-ai-test') return value;
   return 'default';
 }
 
@@ -536,8 +538,26 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
       downloadReceipt: unsupported,
     },
     drafts,
+    account: {
+      getStatus: async () => ({
+        status: 'none',
+        requested_at: null,
+        scheduled_at: null,
+        cooling_off_days: 7,
+        blockers: [],
+      }),
+      request: unsupported,
+      cancel: unsupported,
+    },
     ai: {
-      testMyAiConfig: unsupported,
+      getMyAiConfigs: async () => [],
+      testMyAiConfig: mode === 'settings-ai-test' ? async (): Promise<AiConnectionTestView> => ({
+        ok: true,
+        code: null,
+        message: '连接成功',
+        latency_ms: 120,
+        tested_at: '2031-05-01T01:30:00.000Z',
+      }) : unsupported,
       listMyAiModels: async () => [],
       getChannels: async () => ({
         mcp: { enabled: false, endpoint: '/api/mcp', token_ready: false },

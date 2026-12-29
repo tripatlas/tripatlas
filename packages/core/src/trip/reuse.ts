@@ -1,6 +1,11 @@
 import { addDaysToIsoDate } from '../services/draftPlanSync.js';
 import { TRIP_MOVE_MODE_LABELS } from './types.js';
-import type { Trip, TripCost, TripDay, TripMealSlot, TripPlace } from './types.js';
+import type { Trip, TripCost, TripDay, TripMealSlot, TripPlace, TripStep } from './types.js';
+
+/** 复用预览只展示脱敏路线中保留的交通和活动说明。 */
+export function reusableStepDescription(step: TripStep): string {
+  return [step.move?.how, step.do].filter(Boolean).join('，');
+}
 
 export function routeEndDate(dateFrom: string, days: number): string {
   if (days > 365) throw new Error('行程不能超过 365 天');

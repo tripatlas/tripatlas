@@ -201,6 +201,7 @@ export function SharePage(): JSX.Element {
     return (
       <div className="ta-share-page" style={{ maxWidth: 520, margin: '0 auto' }}>
         <div className="ta-notice ta-notice--danger" role="alert">{message}</div>
+        {status === 'unavailable' && <p>请向分享者索取新链接。</p>}
         {status === 'error' ? <Button sx={{ mt: 2 }} variant="outlined" onClick={retry}>重试</Button> : null}
       </div>
     );
@@ -229,7 +230,7 @@ export function SharePage(): JSX.Element {
               onChange={(event) => setPassword(event.target.value)}
               type="password"
               error={Boolean(passwordError)}
-              helperText={passwordError || undefined}
+              helperText={passwordError || '请向分享者索取密码。'}
               disabled={submittingPassword}
               autoComplete="current-password"
               data-testid="share-password"

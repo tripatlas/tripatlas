@@ -6,7 +6,7 @@
  * - 旧状态超出新版本天数时回落「全部」并同步 store；
  * - 不同计划 scope 互不影响。
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { TripSurface } from '@tripatlas/ui/online';
 import {
@@ -17,6 +17,7 @@ import { buildReferenceTrip } from './support/data/referenceTrip';
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 function hostOf(container: HTMLElement): HTMLElement {
@@ -35,6 +36,13 @@ describe('TripSurface 状态回放', () => {
     const host = hostOf(container);
     expect(window.__tripRendererGetState?.(host)?.day).toBe(2);
     const third = host.querySelector<HTMLButtonElement>('#daybar button[data-day="3"]')!;
+    const bar = third.parentElement!;
+    Object.defineProperties(bar, { clientWidth: { value: 120 }, scrollWidth: { value: 300 } });
+    bar.getBoundingClientRect = () => new DOMRect(10, 0, 120, 44);
+    third.getBoundingClientRect = () => new DOMRect(100 - bar.scrollLeft, 6, 44, 32);
+    third.focus();
+    expect(bar.scrollLeft).toBe(14);
+    expect(window.__tripRendererGetState?.(host)?.day).toBe(2);
     fireEvent.click(third);
     rerender(<TripSurface {...props} data={{ ...trip, title: `${trip.title} · 更新` }} />);
     expect(third.isConnected).toBe(false);
@@ -68,6 +76,48 @@ describe('TripSurface 状态回放', () => {
     expect(nextHost.querySelector('#daybar button[data-day="0"]')?.classList.contains('on')).toBe(
       false,
     );
+  });
+
+  it('预算回放到最后一个类别时，重建的横向筛选条自动滚到完整可见', () => {
+    const trip = buildReferenceTrip();
+    const props = { enableMap: false, renderStateScope: 'plan-cost-category-replay' };
+    const { container, rerender } = render(<TripSurface {...props} data={trip} />);
+    const host = hostOf(container);
+    fireEvent.click(host.querySelector<HTMLInputElement>('[data-tab-key="tab-cost"]')!);
+    const previousBar = host.querySelector<HTMLElement>('#costtypebar')!;
+    const last = previousBar.querySelector<HTMLButtonElement>('button:last-child')!;
+    const category = last.getAttribute('data-ctype');
+    expect(category).toBeTruthy();
+    fireEvent.click(last);
+    expect(window.__tripRendererGetState?.(host)?.ctype).toBe(category);
+
+    const width = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')!.get!;
+    const scrollWidth = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth')!.get!;
+    const rect = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+      return this.id === 'costtypebar' && !this.parentElement?.classList.contains('hidden') ? 120 : width.call(this);
+    });
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.id === 'costtypebar' ? 300 : scrollWidth.call(this);
+    });
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.id === 'costtypebar') return new DOMRect(10, 0, 120, 44);
+      if (this.matches('#costtypebar > button:last-child')) {
+        return new DOMRect(266 - this.parentElement!.scrollLeft, 6, 44, 32);
+      }
+      return rect.call(this);
+    });
+
+    rerender(<TripSurface {...props} data={{ ...trip, title: `${trip.title} · 更新` }} />);
+    const bar = host.querySelector<HTMLElement>('#costtypebar')!;
+    const selected = bar.querySelector('button[aria-pressed="true"]')!;
+    expect(previousBar.isConnected).toBe(false);
+    expect(host.querySelector<HTMLInputElement>('[data-tab-key="tab-cost"]')!.checked).toBe(true);
+    expect(selected).toBe(bar.lastElementChild);
+    expect(selected.getAttribute('data-ctype')).toBe(category);
+    expect(bar.scrollLeft).toBe(180);
+    expect(selected.getBoundingClientRect().left).toBeGreaterThanOrEqual(bar.getBoundingClientRect().left);
+    expect(selected.getBoundingClientRect().right).toBeLessThanOrEqual(bar.getBoundingClientRect().right);
   });
 
   it('不同计划 scope 互不串状态', async () => {

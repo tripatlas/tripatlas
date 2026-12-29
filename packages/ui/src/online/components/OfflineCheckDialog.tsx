@@ -55,6 +55,8 @@ export function OfflineCheckDialog({ planId, check, sync, onClose, onViewRoute, 
                 {missing.length > 0 && <>
                   <Typography>以下 {missing.length} 项待核对，检查时不会下载文件：</Typography>
                   <ul>{missing.map((file, index) => <li key={index}>{file.name}</li>)}</ul>
+                  <Typography variant="body2">请在出发前打开对应账单核对附件。若无法打开，请向提供者索取原文件。</Typography>
+                  <Button variant="outlined" onClick={() => setAttempt(n => n + 1)}>重新检查</Button>
                 </>}
               </section>
               <section>

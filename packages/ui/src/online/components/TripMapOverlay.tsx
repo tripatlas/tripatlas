@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { DayFilterChips } from './DayFilterChips.js';
 import {
   mapDirectory,
   type MapDirectoryEntry,
@@ -361,7 +362,7 @@ export function TripMapOverlay({
           role="group"
           aria-label="按天筛选地图与列表"
         >
-          <div className="ta-day-filter__chips">
+          <DayFilterChips>
             <button
               type="button"
               className={`ta-day-chip${dayFilter === 0 ? ' ta-day-chip--on' : ''}`}
@@ -383,7 +384,7 @@ export function TripMapOverlay({
                 D{dayNo}
               </button>
             ))}
-          </div>
+          </DayFilterChips>
         </div>
       ) : null}
       {pickBar && !effectiveCollapsed ? (

@@ -641,7 +641,10 @@ async function runLayoutChecks(serial, page, results, imported) {
     '更多菜单项顺序固定、触控目标不小于 44px 且遮罩覆盖底栏',
     Boolean(menuMetrics.menu) &&
       menuItemIds.join('|') ===
-        ['menu-archives', 'menu-ai-open', 'menu-profile', 'delete-plan'].join('|') &&
+        [
+          'menu-archives', 'menu-ai-open', 'menu-profile',
+          'menu-reuse-route', 'menu-offline-check', 'delete-plan',
+        ].join('|') &&
       menuMetrics.menuItems.every((item) => item.width >= 43.5 && item.height >= 43.5) &&
       Boolean(menuMetrics.more) &&
       menuMetrics.more.ariaExpanded === 'true' &&

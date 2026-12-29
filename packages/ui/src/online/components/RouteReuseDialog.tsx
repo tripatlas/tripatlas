@@ -8,7 +8,7 @@ import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import TextField from '@mui/material/TextField';
 import { newId } from '@tripatlas/core/format';
-import { buildReusableRoute, routeEndDate, TRIP_MOVE_MODE_LABELS, type Trip } from '@tripatlas/core/trip';
+import { buildReusableRoute, reusableStepDescription, routeEndDate, TRIP_MOVE_MODE_LABELS, type Trip } from '@tripatlas/core/trip';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { BackDialog } from './BackOverlays.js';
 import PlatformDatePicker from './PlatformDatePicker.js';
@@ -84,8 +84,8 @@ export function RouteReuseDialog({ trip, onClose, onCreate }: RouteReuseDialogPr
       aria-labelledby={heading} onClose={() => { if (!pending.current) onClose(); }}>
       <DialogTitle id={heading} className="ta-apply-dialog__head">复用路线</DialogTitle>
       <DialogContent className="ta-apply-dialog__content" dividers>
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 2, overflowWrap: 'anywhere' }}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))', gap: 2, pt: 1 }}>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, overflowWrap: 'anywhere' }}>
+          <Box className="ta-pair" sx={{ gap: 2, pt: 1 }}>
             <TextField fullWidth required size="small" label="新计划名称" value={name} disabled={saving}
               onChange={(event) => setName(event.target.value)} error={!title}
               helperText={!title ? '请输入新计划名称' : undefined} />
@@ -109,6 +109,12 @@ export function RouteReuseDialog({ trip, onClose, onCreate }: RouteReuseDialogPr
           {route && (
             <section aria-label="路线预览">
               <strong>路线预览 · {route.days.length} 天</strong>
+              {dates.length > 0 && (
+                <Box aria-live="polite" sx={{ mt: 1, p: 1.5, bgcolor: 'var(--soft)', borderRadius: 2 }}>
+                  <strong>新行程：{dates[0]}{dates.length > 1 && ` 至 ${dates[dates.length - 1]}`}</strong>
+                  <div className="ta-small">带入：地点、交通{includeBudget && '、预算'}{includeDescriptions && '、公开说明'}</div>
+                </Box>
+              )}
               {!dateFrom && <div className="ta-muted ta-small">选择新出发日期后，可查看每天的日期。</div>}
               <Box component="ol" sx={{ listStyle: 'none', m: 0, mt: 1, p: 0, bgcolor: 'var(--card)', border: '1px solid var(--line)', borderRadius: 2 }}>
                 {route.days.map((day, index) => (
@@ -117,19 +123,20 @@ export function RouteReuseDialog({ trip, onClose, onCreate }: RouteReuseDialogPr
                     <Box sx={{ color: 'primary.main', fontWeight: 700, mb: 0.5 }}>
                       第 {index + 1} 天{dates[index] && <> · <time dateTime={dates[index]}>{dates[index]}</time></>}
                     </Box>
-                    {day.steps.map((step, i) => (
-                      <span key={step.id}>
+                    {day.steps.map((step, i) => {
+                      const description = includeDescriptions ? reusableStepDescription(step) : '';
+                      return <span key={step.id}>
                         {i > 0 && ' → '}
                         {step.move?.from && step.move.from !== day.steps[i - 1]?.place && (
                           <>{route.places[step.move.from]?.name} → </>
                         )}
                         {step.move && <span className="ta-muted ta-small">{TRIP_MOVE_MODE_LABELS[step.move.mode]}至 </span>}
                         {route.places[step.place]?.name}
-                        {includeDescriptions && (step.move?.how || step.do) && (
-                          <span className="ta-muted ta-small">（{[step.move?.how, step.do].filter(Boolean).join('，')}）</span>
+                        {description && (
+                          <span className="ta-muted ta-small">（{description}）</span>
                         )}
-                      </span>
-                    ))}
+                      </span>;
+                    })}
                     {!day.steps.length && '暂无地点'}
                     {day.night && <div className="ta-muted ta-small">住宿：{route.places[day.night.hotel ?? day.night.area]?.name}</div>}
                   </Box>

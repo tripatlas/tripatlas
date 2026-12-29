@@ -207,22 +207,20 @@ export function PlanListPage(): JSX.Element {
           </p>
         </div>
         <div className="ta-pagehead__actions ta-planlist__actions">
-          <TextField
-            select
-            label="排序"
-            size="small"
-            value={sort}
-            onChange={(event) => setSort(event.target.value as 'created_at' | 'start_date')}
-            sx={{
-              flex: { xs: '1 1 0', sm: 'none' },
-              width: { xs: 'auto', sm: 132 },
-              minWidth: 0,
-            }}
-            SelectProps={{ inputProps: { 'data-testid': 'plan-sort' } }}
-          >
-            <MenuItem value="created_at">最新创建</MenuItem>
-            <MenuItem value="start_date">出发日期</MenuItem>
-          </TextField>
+          {count >= 2 && (
+            <TextField
+              select
+              label="排序"
+              size="small"
+              value={sort}
+              onChange={(event) => setSort(event.target.value as 'created_at' | 'start_date')}
+              sx={{ flex: { xs: '1 1 108px', sm: 'none' }, width: { xs: 'auto', sm: 132 } }}
+              SelectProps={{ inputProps: { 'data-testid': 'plan-sort' } }}
+            >
+              <MenuItem value="created_at">最新创建</MenuItem>
+              <MenuItem value="start_date">出发日期</MenuItem>
+            </TextField>
+          )}
           <Button
             variant="outlined"
             onClick={() => setRecycleOpen(true)}
