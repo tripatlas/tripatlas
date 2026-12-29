@@ -145,7 +145,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     return dayDates.includes(today) ? today : dayDates[0];
   }, [dayDates]);
 
-  /** 账单、快照和冲突一起重试，避免用过期的余额解释新账单。 */
+  /** 结算重试一起刷新账单、快照和冲突；成员仅在读取失败时重试，行程分类单独重试。 */
   const loadError = expensesError ?? membersError ?? settlementSnapshot.error ?? expenseConflicts.error;
   const retrySettlementData = (): void => {
     void refreshExpensesAndConflicts();

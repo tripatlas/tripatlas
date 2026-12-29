@@ -252,6 +252,8 @@ export function SettingsPage(): JSX.Element {
         setDataNotice({ warning, message: `已导出备份：${file.filename}。${attachmentStats(summary)}${warning ? '缺失文件无法从此备份恢复，请补齐附件后重新导出。' : '附件文件齐全。'}` });
         return;
       }
+      // 提交前失败由数据层回滚；提交后若附件或绑定清理未完成，重启续做，不可重复写入。
+      // 恢复不会补回备份缺失的文件，也不会沿用原同步绑定；继续同步需重新绑定。
       if (restorePlan) {
         const result = await dataAdmin.restoreBackup(restorePlan.text);
         setDataNotice({ message: `恢复完成：${result.plans} 个计划、${result.expenses} 条账单、${result.versions} 个版本。正在重新加载…` });

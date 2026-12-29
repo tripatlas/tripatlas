@@ -468,6 +468,9 @@ describe('ExpenseTab · role-filtered settlement snapshot', () => {
     expectNoConclusion();
     await act(async () => retry.resolve(balancedTeam));
     expect(document.body.textContent).toContain('小周 → 小林 ¥60');
+    expect(harness.listExpensesAll).toHaveBeenCalledTimes(2);
+    expect(harness.listSyncConflicts).toHaveBeenCalledTimes(2);
+    expect(harness.listMembers).toHaveBeenCalledTimes(1);
     expect(harness.getActiveItinerary).toHaveBeenCalledTimes(1);
   });
 });

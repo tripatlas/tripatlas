@@ -12,13 +12,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** 异步数据状态。 */
 export interface AsyncDataState<T> {
-  /** 数据（未就绪时为 null）。 */
+  /** 初始值或最近成功值。刷新中和失败时均保留，不能单凭非空判断数据有效。 */
   data: T | null;
   /** 加载中。 */
   loading: boolean;
   /** 错误。 */
   error: Error | null;
-  /** 重新加载，并在本次读取完成后返回结果。 */
+  /** 可等待本次读取。失败返回 error 而非抛出；被新请求取代、停用或卸载后返回 stale，不覆盖状态。 */
   reload: () => Promise<AsyncReloadResult>;
 }
 
