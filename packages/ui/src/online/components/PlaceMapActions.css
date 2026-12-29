@@ -6,42 +6,44 @@
   box-shadow: none;
 }
 
-.ta-place-map-action {
+/* 只在标题行预留热区；名称与类型保持行内排版，正文沿用卡片原有宽度。 */
+.trip-render-host .nodebody > div:has(> .ta-place-map-action) {
   position: relative;
-  display: inline-grid;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding-block-start: 3px;
+  padding-inline-end: 44px;
+  overflow-wrap: anywhere;
+}
+
+.ta-place-map-action {
+  position: absolute;
+  inset-block-start: -1px;
+  inset-inline-end: 6px;
+  display: grid;
   place-items: center;
-  width: 24px;
-  height: 22px;
-  margin-inline-start: 4px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
-  background: transparent;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
   color: var(--accent);
-  vertical-align: middle;
   cursor: pointer;
 }
 
+.ta-place-map-action::after {
+  position: absolute;
+  inset: -6px;
+  content: '';
+}
+
 .ta-place-map-action:hover {
-  background: var(--soft);
-  box-shadow: 0 0 0 1px var(--accent-line);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .ta-place-map-action:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-@media (max-width: 768px), (pointer: coarse) {
-  .ta-place-map-action {
-    /* 横向留出热区，只纵向外扩按钮，避免覆盖编辑按钮。 */
-    width: 44px;
-    margin-inline-start: 0;
-  }
-
-  .ta-place-map-action::after {
-    position: absolute;
-    inset: -11px 0;
-    content: '';
-  }
 }

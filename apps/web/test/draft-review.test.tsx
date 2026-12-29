@@ -715,7 +715,7 @@ describe('草稿工作台 · 对比', () => {
 });
 
 describe('草稿工作台 · 地图', () => {
-  it('手机从草稿地点箭头定位当前草稿，返回时恢复焦点且保留未保存编辑', async () => {
+  it('手机从草稿地点的定位按钮打开当前草稿地图，返回时恢复焦点且保留未保存编辑', async () => {
     vi.stubGlobal('matchMedia', (media: string) => ({
       media, matches: media.includes('max-width'), addEventListener() {}, removeEventListener() {},
       addListener() {}, removeListener() {},
@@ -727,19 +727,20 @@ describe('草稿工作台 · 地图', () => {
     const { container } = renderWorkspace();
     await screen.findByTestId('draft-workspace');
     editSlot(await waitEditable(container), '草稿未保存的游览安排');
-    const arrow = await screen.findByRole('button', { name: '在地图上查看草稿专属古城' });
-    const row = arrow.closest<HTMLElement>('.nodebody')!;
+    const locate = await screen.findByRole('button', { name: '在地图上查看草稿专属古城' });
+    const row = locate.closest<HTMLElement>('.nodebody')!;
+    expect(row.querySelector('[data-place-type]')?.nextElementSibling).toBe(locate);
     expect(within(row).getByRole('button', { name: '编辑地点' })).toBeTruthy();
     fireEvent.click(row.querySelector('.spot')!);
     expect(screen.queryByTestId('trip-map-overlay')).toBeNull();
-    fireEvent.click(arrow);
+    fireEvent.click(locate);
     const map = await screen.findByTestId('trip-map-overlay');
     expect(within(map).getByRole('button', { name: 'D1' }).getAttribute('aria-pressed')).toBe('true');
     expect(within(map).getByLabelText('行程站点').textContent).toContain('草稿专属古城');
     expect(within(map).queryByText('云岭古城')).toBeNull();
     fireEvent.click(within(map).getByRole('button', { name: '关闭地图' }));
     await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
-    expect(document.activeElement).toBe(arrow);
+    expect(document.activeElement).toBe(locate);
     expect((screen.getByTestId('draft-edit-save') as HTMLButtonElement).disabled).toBe(false);
     expect(container.textContent).toContain('草稿未保存的游览安排');
     expect(draftsApi.update).not.toHaveBeenCalled();

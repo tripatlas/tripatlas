@@ -75,19 +75,25 @@ describe('主行程打开意图', () => {
     fireEvent.click(stop);
     expect(screen.queryByTestId('trip-map-overlay')).toBeNull();
     expect(state()?.spot).toBe('');
-    const arrow = await within(stop.closest<HTMLElement>('.nodebody')!).findByRole('button', { name: '在地图上查看听松客栈' });
+    const locate = await within(stop.closest<HTMLElement>('.nodebody')!).findByRole('button', { name: '在地图上查看听松客栈' });
+    expect(locate.getAttribute('aria-haspopup')).toBe('dialog');
+    const type = stop.nextElementSibling!;
+    expect(type.matches('[data-place-type]')).toBe(true);
+    expect(type.nextElementSibling).toBe(locate);
     expect(stop.getAttribute('role')).toBeNull();
     expect(stop.tabIndex).toBe(-1);
-    fireEvent.click(arrow);
+    fireEvent.click(type);
+    expect(screen.queryByTestId('trip-map-overlay')).toBeNull();
+    fireEvent.click(locate.querySelector('svg')!);
     expect(await screen.findByTestId('trip-map-overlay')).toBeTruthy();
     expect(state()?.spot).toBe('p2');
     fireEvent.click(screen.getByText('回到行程'));
     await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
     expect(stop.isConnected).toBe(true);
-    expect(document.activeElement).toBe(arrow);
+    expect(document.activeElement).toBe(locate);
     expect(side.scrollTop).toBe(230);
     expect(details.open).toBe(true);
-    fireEvent.click(arrow);
+    fireEvent.click(locate);
     expect(await screen.findByTestId('trip-map-overlay')).toBeTruthy();
     fireEvent.click(screen.getByTestId('trip-map-days').querySelector('[data-day-no="2"]')!);
     const next = screen.getAllByTestId('map-directory-item').find(item => item.dataset.entryKind === 'spot')!;
@@ -104,17 +110,18 @@ describe('主行程打开意图', () => {
     const { host, state } = open('map-inline');
     const unlocated = host.querySelector<HTMLElement>('[data-place-key="p1"]')!;
     const located = host.querySelector<HTMLElement>('[data-place-key="p2"]')!;
-    const arrow = await within(located).findByRole('button', { name: '在地图上查看听松客栈' });
+    const locate = await within(located).findByRole('button', { name: '在地图上查看听松客栈' });
+    expect(locate.hasAttribute('aria-haspopup')).toBe(false);
     expect(within(unlocated).queryByRole('button', { name: /在地图上查看/ })).toBeNull();
     fireEvent.click(located.querySelector('.spot')!);
     expect(state()?.spot).toBe('');
-    fireEvent.click(arrow);
+    fireEvent.click(locate);
     expect(state()?.spot).toBe('p2');
     expect(screen.queryByTestId('trip-map-overlay')).toBeNull();
     expect(within(screen.getByLabelText('行程站点')).getByText('查看这一站')).toBeTruthy();
   });
 
-  it('从全部日期打开重复站点时，浮层默认显示箭头所在的那天', async () => {
+  it('从全部日期打开重复站点时，浮层默认显示定位按钮所在的那天', async () => {
     vi.stubGlobal('matchMedia', (media: string) => ({
       media, matches: media.includes('max-width'), addEventListener() {}, removeEventListener() {},
       addListener() {}, removeListener() {},

@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useId, useState, type ReactNode, type Ref } from 'react';
+import { useSheetDrag } from '../hooks/useSheetDrag.js';
 import DialogContent from '@mui/material/DialogContent';
 import { BackDrawer } from './BackOverlays.js';
 import { getFloatingLayer } from './FloatingNotice.js';
@@ -16,24 +17,28 @@ interface ExpenseSheetProps {
   backRef?: Ref<HTMLButtonElement>;
   backLabel?: string;
   backDisabled?: boolean;
+  detail?: boolean;
+  nested?: boolean;
 }
 
 /** 记账与行程共用手机抽屉。表单的 body 是唯一滚动区，操作栏与其平级。 */
 export function ExpenseSheet({
-  open, title, busy, onBack, children, context, panelId, backRef, backLabel, backDisabled = false,
+  open, title, busy, onBack, children, context, panelId, backRef, backLabel, backDisabled = false, detail = false, nested = false,
 }: ExpenseSheetProps): JSX.Element {
   const heading = useId();
   const [sheet, setSheet] = useState<HTMLDivElement | null>(null);
-  const dragStart = useRef<number | null>(null);
-  const suppressClick = useRef(false);
   useLayoutEffect(() => {
-    if (!sheet) return;
+    if (!sheet || !open) return;
+    sheet.removeAttribute('data-drag-closed');
     const layer = getFloatingLayer();
     if (!layer) return;
+    const previous = layer.parentElement;
     sheet.appendChild(layer);
     layer.removeAttribute('aria-hidden');
-    return () => { document.body.appendChild(layer); };
-  }, [sheet]);
+    return () => {
+      if (layer.parentElement === sheet) (previous?.isConnected ? previous : document.body).appendChild(layer);
+    };
+  }, [sheet, open]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -68,6 +73,7 @@ export function ExpenseSheet({
     if (!backDisabled) onBack();
   }
 
+  const suppressClick = useSheetDrag(sheet, open && !busy && !backDisabled, back, nested);
   return (
     <BackDrawer anchor="bottom" open={open} onClose={back}
       ModalProps={{
@@ -78,7 +84,7 @@ export function ExpenseSheet({
       }}
       PaperProps={{
         ref: setSheet,
-        className: 'ta-expense-drawer',
+        className: detail ? 'ta-expense-drawer ta-bill-detail' : 'ta-expense-drawer',
         role: 'dialog',
         'aria-modal': true,
         'aria-labelledby': heading,
@@ -89,22 +95,6 @@ export function ExpenseSheet({
         disabled={busy || backDisabled} aria-label={backLabel ?? '返回'}
         data-testid={panelId ? 'record-close' : 'expense-dialog-close'}
         onMouseDown={(event) => event.preventDefault()}
-        onPointerDown={(event) => {
-          if (!event.isPrimary || event.button !== 0) return;
-          suppressClick.current = false;
-          dragStart.current = event.clientY;
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-        }}
-        onPointerCancel={() => { dragStart.current = null; }}
-        onPointerUp={(event) => {
-          if (!event.isPrimary) return;
-          const start = dragStart.current;
-          dragStart.current = null;
-          if (start === null) return;
-          const distance = event.clientY - start;
-          suppressClick.current = Math.abs(distance) > 10;
-          if (distance >= 60) back();
-        }}
         onClick={(event) => {
           if (event.detail === 0 || !suppressClick.current) back();
           suppressClick.current = false;

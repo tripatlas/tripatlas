@@ -43,6 +43,7 @@ npm run visual:docker:update -- --target=mobile --page=plans-delete-confirm
 
 - 新增页面、弹层、表单、空态、错误态、加载态或其它影响视觉/布局的交互时，在 `tools/visual/run.mjs` 增加场景，在 `tools/visual/src/fixtureData.ts` 提供确定性数据；等待业务就绪使用稳定 `data-testid` 或明确结构选择器，固定延迟只允许用于字体与动画收尾，不能用来掩盖业务状态未就绪。
 - 场景可声明 `fixture`、多步 `steps`（`waitFor` / `click` / `press` / `scrollTo` / `fill`，可按 `targets` 区分桌面与移动端）与额外的 `checks`（见上文可用检查）。
-- 每日行程与草稿地图场景用实际键盘事件触发地点箭头；草稿编辑另检查手机地点地图按钮的 44px 热区及其与编辑按钮不重叠。
+- 每日行程与草稿地图场景用实际键盘事件触发地点定位按钮；草稿编辑另检查手机地点地图按钮的 44px 热区及其与编辑按钮不重叠。
+- 手机账单详情、记账和行程快记场景用 Chromium 触控事件验证拖动中的位移、遮罩渐隐与短拖复位，再截图比较。
 - 场景必须先在固定镜像中运行并查看实际图与 diff，确认变化符合预期后再用 `--update` 写入基线；不要通过删除场景、覆盖基线或放宽断言/阈值来让失败通过。
 - 影响渲染、布局或交互呈现的共享 UI 改动，提交前运行完整 `npm run visual:docker:test`；仅调试时使用 `--target` / `--page` 定向运行。

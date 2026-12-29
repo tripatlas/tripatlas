@@ -29,6 +29,8 @@
   min-width: 0;
 }
 .ta-ledger__amount {
+  justify-items: end;
+  font-variant-numeric: tabular-nums;
   text-align: right;
   font-size: 14px;
   flex-shrink: 0;
@@ -46,7 +48,9 @@
 }
 button.ta-ledger__bill,
 .ta-ledger__open { cursor: pointer; }
-.ta-ledger__open { padding: 6px 0; }
+.ta-ledger__open { padding: 6px 0; text-align: right; }
+.ta-ledger__table tbody tr:focus-within,
+.ta-ledger__table tbody tr:has(.ta-ledger__open:hover) { background: var(--surface-2); }
 .ta-ledger__table {
   width: 100%;
   border-collapse: collapse;
@@ -83,19 +87,38 @@ button.ta-ledger__bill:hover { background: color-mix(in srgb, var(--accent) 8%, 
   padding: 8px;
 }
 .ta-bill-detail__body {
+  min-height: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
   font-size: 14px;
   overflow-y: auto;
-  padding: 8px 12px 16px;
+  padding: 8px 18px 16px;
 }
-.ta-bill-detail__note { display: block; font-size: 17px; margin: 6px 0; }
-.ta-bill-detail .ta-bill-pair { padding: 10px 0; border-bottom: 1px solid var(--line); }
-.ta-bill-detail .ta-bill-pair b { max-width: 65%; text-align: right; }
+.ta-bill-detail__receipt {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 4px;
+  padding: 8px 0 18px;
+  margin-bottom: 4px;
+  border-bottom: 1px dashed var(--line-strong);
+}
+.ta-bill-detail__note { font-size: 17px; }
+.ta-bill-detail__total { font-size: 30px; margin-top: 6px; line-height: 1.25; }
+.ta-bill-detail__body .ta-bill-pair { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ta-bill-detail__body .ta-bill-pair b { max-width: 65%; text-align: right; }
+.ta-bill-detail__share b { color: var(--accent); font-size: 18px; }
+.ta-bill-detail__body p { line-height: 1.6; margin-block: 10px 18px; }
 .ta-bill-detail__actions {
   flex: none;
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
 }
 .ta-bill-detail__actions .MuiButton-root { min-height: 44px; }
+:is(.ta-bill-detail__actions, .ta-ledger__actions) .MuiButton-textError:not(:hover, :focus-visible, :disabled) {
+  color: var(--muted);
+  font-weight: 400;
+}
 @media (min-width: 769px) {
   /* 左右独立滚动，右侧从结算切到明细时不改变流水的可视位置。 */
   .ta-expense-page.ta-ledger {
@@ -133,7 +156,7 @@ button.ta-ledger__bill:hover { background: color-mix(in srgb, var(--accent) 8%, 
     margin: 0;
     padding: 12px 0 6px;
     font-size: 14px;
-    color: var(--ink);
+    color: var(--sub);
     white-space: pre-wrap;
   }
   .ta-ledger__bill {
@@ -144,5 +167,12 @@ button.ta-ledger__bill:hover { background: color-mix(in srgb, var(--accent) 8%, 
     font-size: 14px;
   }
   .ta-ledger__date + .ta-ledger__bill { border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+  div:is(:last-child, :has(+ div > .ta-ledger__date)) > .ta-ledger__bill {
+    border-bottom: 0;
+    border-bottom-left-radius: var(--radius-sm);
+    border-bottom-right-radius: var(--radius-sm);
+  }
+  button.ta-ledger__bill:active { background: color-mix(in srgb, var(--accent) 13%, var(--card)); }
+  button.ta-ledger__bill:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .ta-ledger__bill b { font-size: 16px; }
 }

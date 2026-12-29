@@ -10458,10 +10458,6 @@ body[data-plan-shell="focus"]{
   box-shadow: var(--shadow-lg);
 }
 
-.ta-expense-drawer > .ta-sheet-handle{
-  margin: 8px auto 2px;
-}
-
 .ta-expense-drawer .ta-expense-dialog__content.MuiDialogContent-root{
   flex: 1 1 auto;
   min-height: 0;
@@ -10517,7 +10513,9 @@ body[data-plan-shell="focus"]{
 /* ══════════ PC 记账对话框：底部操作条与表单字段对齐，不再顶到弹窗边缘 ══════════ */
 .ta-expense-dialog-desktop .ta-expense-form__actions{
   display: flex;
-  position: static;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   justify-content: flex-end;
   gap: 8px;
   margin: 16px -24px 0 !important;

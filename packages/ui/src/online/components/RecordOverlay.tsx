@@ -29,6 +29,7 @@ import { ADD_PLACE_TESTID } from '../lib/inlineEdit.js';
 import { trimRowActions } from '../lib/rowActions.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { ExpenseSheet } from './ExpenseSheet.js';
+import './expenseEntry.css';
 import { useBackOverlay } from './BackOverlays.js';
 import { FloatingNotice, FloatingNotices } from './FloatingNotice.js';
 import { RecordPaymentDetails, RecordPaymentSummary } from './RecordPaymentDetails.js';
@@ -774,31 +775,10 @@ export function RecordOverlay({
             ) : null}
           </div>
         ) : null}
-        <div className="ta-rec__grid">
-          <TextField
-            select
-            fullWidth
-            size="small"
-            label="分类"
-            disabled={busy}
-            value={form.category}
-            onChange={(event) => {
-              const next = event.target.value as ExpenseCategory;
-              changeDraft({
-                category: next,
-                budgetItemId: suggestBudgetItemId(trip, dayNo, next, node?.key),
-              });
-            }}
-            SelectProps={{ inputProps: { 'data-testid': 'record-category' } }}
-          >
-            {EXPENSE_CATEGORIES.map((item) => (
-              <MenuItem key={item} value={item}>
-                {item}
-              </MenuItem>
-            ))}
-          </TextField>
-          <label className="ta-rec__field">
+        <div className="ta-rec__grid ta-entry-quick">
+          <label className="ta-rec__field ta-entry-amount">
             <span className="ta-rec__label">金额（元）</span>
+            <span aria-hidden="true" className="ta-entry-yen">¥</span>
             <input
               className="ta-rec__input"
               data-testid="record-amount"
@@ -810,9 +790,34 @@ export function RecordOverlay({
               onChange={(event) => changeDraft({ amount: event.target.value })}
             />
           </label>
+          <div className="ta-entry-rows">
+            <TextField
+              select
+              fullWidth
+              size="small"
+              label="分类"
+              disabled={busy}
+              value={form.category}
+              onChange={(event) => {
+                const next = event.target.value as ExpenseCategory;
+                changeDraft({
+                  category: next,
+                  budgetItemId: suggestBudgetItemId(trip, dayNo, next, node?.key),
+                });
+              }}
+              SelectProps={{ inputProps: { 'data-testid': 'record-category' } }}
+            >
+              {EXPENSE_CATEGORIES.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {item}
+                </MenuItem>
+              ))}
+            </TextField>
+          </div>
         </div>
         {categoryItems.length > 0 || missingBudgetItem ? (
           <TextField
+            className="ta-entry-budget"
             select
             fullWidth
             size="small"
@@ -990,6 +995,7 @@ export function RecordOverlay({
         backRef={returnRef}
         backLabel={viewing ? (node ? '返回原地点' : '返回当天') : details ? '返回快记' : '返回'}
         backDisabled={details && specialPricing}
+        nested={!!viewing || details}
         busy={busy}
         onBack={back}
       >

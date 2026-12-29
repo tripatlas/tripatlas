@@ -201,17 +201,36 @@ describe('账单提交防重入', () => {
     const sheet = await screen.findByRole('dialog', { name: '记一笔' });
     expect(sheet.querySelector('.ta-expense-sheet__handle')).toBe(screen.getByRole('button', { name: '返回' }));
     expect(sheet.querySelector('.MuiDialogTitle-root')).toBeNull();
+    const body = sheet.querySelector<HTMLElement>('.ta-expense-form__body')!;
+    const point = (clientY: number) => ({ clientX: 30, clientY });
+    const pull = () => {
+      fireEvent.touchStart(body, { touches: [point(10)] });
+      fireEvent.touchMove(body, { touches: [point(170)] });
+    };
+    body.scrollTop = 50;
+    pull();
+    expect(sheet.style.translate).toBeFalsy();
+    fireEvent.touchEnd(body, { changedTouches: [point(170)] });
+    body.scrollTop = 0;
+    pull();
+    expect(sheet.style.translate).toBe('0 160px');
+    fireEvent.touchCancel(body);
+    expect(sheet.style.translate).toBeFalsy();
     expect(screen.getByRole('heading', { name: '记一笔' }).classList.contains('ta-sr-only')).toBe(true);
     const back = screen.getByRole('button', { name: '返回' }) as HTMLButtonElement;
     fillAmount();
     fireEvent.click(submitButton());
     expect(back.disabled).toBe(true);
+    pull();
+    expect(sheet.style.translate).toBeFalsy();
+    fireEvent.touchEnd(body, { changedTouches: [point(170)] });
     fireEvent.click(back);
     fireEvent.keyDown(sheet, { key: 'Escape' });
     expect(screen.getByTestId('expense-form')).toBeTruthy();
     await act(async () => pending.reject(new Error('保存失败')));
     expect(back.disabled).toBe(false);
-    fireEvent.click(back);
+    pull();
+    fireEvent.touchEnd(body, { changedTouches: [point(170)] });
     await waitFor(() => expect(screen.queryByTestId('expense-form')).toBeNull());
   });
 

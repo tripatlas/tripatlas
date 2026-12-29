@@ -1,10 +1,16 @@
+.ta-expense-drawer[data-drag-closed] {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .ta-expense-sheet__handle {
   display: grid;
   place-items: center;
   flex: none;
   align-self: center;
-  width: 80px;
-  height: 44px;
+  width: 100%;
+  height: 32px;
+  position: relative;
   padding: 0;
   border: 0;
   border-radius: var(--radius-xl);
@@ -12,6 +18,17 @@
   color: var(--line-strong);
   cursor: grab;
   touch-action: none;
+}
+
+.ta-expense-sheet__handle::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 -12px;
+}
+
+.ta-expense-drawer .ta-bill-detail__body {
+  min-height: 0;
+  overscroll-behavior: contain;
 }
 
 .ta-expense-sheet__handle::before {

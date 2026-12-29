@@ -62,7 +62,7 @@ const PATHS: Record<IconName, string> = {
 };
 
 /** 同源渲染宿主也可用同一套图标路径。 */
-export const ARROW_UP_RIGHT_PATH = 'M6 18 18 6M9 6h9v9';
+export const MAP_PIN_PATH = PATHS['map-pin'];
 
 /** 图标属性。 */
 export interface IconProps {

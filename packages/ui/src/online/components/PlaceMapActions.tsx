@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { TripData } from '@tripatlas/core/types';
-import { ARROW_UP_RIGHT_PATH } from './Icon.js';
+import { MAP_PIN_PATH } from './Icon.js';
 import type { StopRef } from './ItineraryMap.js';
 import './PlaceMapActions.css';
 
@@ -15,11 +15,11 @@ function createButton(doc: Document): HTMLButtonElement {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = doc.createElementNS(ns, 'svg');
   for (const [name, value] of Object.entries({
-    viewBox: '0 0 24 24', width: '15', height: '15', fill: 'none', stroke: 'currentColor',
+    viewBox: '0 0 24 24', width: '18', height: '18', fill: 'none', stroke: 'currentColor',
     'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false',
   })) svg.setAttribute(name, value);
   const path = doc.createElementNS(ns, 'path');
-  path.setAttribute('d', ARROW_UP_RIGHT_PATH);
+  path.setAttribute('d', MAP_PIN_PATH);
   svg.append(path);
   button.append(svg);
   return button;
@@ -49,8 +49,8 @@ export function PlaceMapActions({ host, places, dialog, onLocate }: {
         title.removeAttribute('role');
         title.tabIndex = -1;
         const place = placeByKey.get(title.dataset.key ?? '');
-        const sibling = title.nextElementSibling;
-        const currentButton = sibling instanceof HTMLButtonElement && sibling.matches(BUTTON) ? sibling : null;
+        const heading = title.parentElement!;
+        const currentButton = heading.querySelector<HTMLButtonElement>(`:scope > ${BUTTON}`);
         if (!place || place.geo_status === 'unresolved' ||
             typeof place.lat !== 'number' || typeof place.lng !== 'number' ||
             !Number.isFinite(place.lat) || !Number.isFinite(place.lng) ||
@@ -64,14 +64,14 @@ export function PlaceMapActions({ host, places, dialog, onLocate }: {
         button.title = label;
         if (opensDialog) button.setAttribute('aria-haspopup', 'dialog');
         else button.removeAttribute('aria-haspopup');
-        if (!currentButton) title.after(button);
+        if (!currentButton) heading.append(button);
       }
       observer.observe(host, { subtree: true, childList: true });
     };
     const onClick = (event: MouseEvent): void => {
       const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(BUTTON) : null;
       if (!button) return;
-      const key = button.previousElementSibling?.getAttribute('data-key');
+      const key = button.closest<HTMLElement>('.nodebody')?.dataset.placeKey;
       const dayNo = Number(button.closest<HTMLElement>('.daycard')?.dataset.d);
       if (key && dayNo > 0) latest.current.onLocate({ dayNo, key }, button);
     };

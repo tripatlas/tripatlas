@@ -1,0 +1,97 @@
+.ta-expense-dialog-desktop .ta-entry.ta-expense-form__body { gap: 10px; }
+.ta-expense-dialog-desktop .ta-entry .ta-expense-form__amount-field { padding-block: 6px; }
+
+.ta-entry .ta-expense-form__section,
+.ta-rec__form .ta-entry-quick {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.ta-entry .ta-expense-form__amount-field,
+.ta-rec__form .ta-entry-amount {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0 8px;
+  padding: 12px 16px;
+  background: var(--card);
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.ta-entry .ta-expense-form__amount-field > *,
+.ta-entry-amount .ta-rec__label { grid-column: 1 / -1; }
+.ta-entry .ta-expense-form__amount-field .MuiInputBase-root { padding: 0; gap: 8px; align-items: baseline; }
+.ta-entry-yen { color: var(--accent); font-size: 23px; font-weight: 600; }
+.ta-entry .ta-expense-form__amount-field input,
+.ta-rec__form .ta-entry-amount.ta-rec__field input.ta-rec__input {
+  height: auto;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  font-size: clamp(30px, 9vw, 36px);
+  line-height: 1.3;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ta-entry-rows,
+.ta-rec__form .ta-entry-budget.MuiTextField-root {
+  background: var(--card);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+  padding-inline: 12px;
+  margin: 0;
+}
+
+.ta-entry-rows > .MuiFormControl-root,
+.ta-rec__form .ta-entry-budget.MuiTextField-root {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 8px;
+  align-items: center;
+  min-height: 46px;
+}
+
+.ta-entry-rows > .MuiFormControl-root + .MuiFormControl-root { border-top: 1px solid var(--line); }
+:is(.ta-entry-rows, .ta-entry-budget, .ta-expense-form__amount-field) .MuiInputLabel-root {
+  position: static;
+  transform: none;
+  max-width: none;
+  font-size: 13px;
+  pointer-events: auto;
+}
+
+:is(.ta-entry-rows, .ta-entry-budget, .ta-expense-form__amount-field) .MuiFormHelperText-root {
+  grid-column: 1 / -1;
+  margin: 0 0 6px;
+}
+
+:is(.ta-entry-rows, .ta-entry-budget, .ta-expense-form__amount-field) :is(.MuiOutlinedInput-notchedOutline, .MuiPickersOutlinedInput-notchedOutline) { border: 0; }
+:is(.ta-entry-rows, .ta-entry-budget) :is(.MuiInputBase-root, .MuiPickersInputBase-root) { min-width: 0; font-size: 14px; }
+:is(.ta-entry-rows, .ta-entry-budget) .MuiInputBase-root .MuiInputBase-input {
+  padding-block: 10px;
+  padding-left: 0;
+  text-align: right;
+}
+
+:is(.ta-entry-rows, .ta-entry-budget) .MuiInputBase-root .MuiSelect-select { padding-right: 26px; }
+:is(.ta-entry-rows, .ta-entry-budget) .MuiSelect-icon { right: 0; color: var(--muted); }
+:is(.ta-entry-rows, .ta-entry-budget) :is(.MuiInputBase-root, .MuiPickersInputBase-root).Mui-focused,
+.ta-entry .ta-expense-form__amount-field:focus-within,
+.ta-rec__form .ta-entry-amount:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ta-rec__form .ta-entry-amount.ta-rec__field input.ta-rec__input:focus { outline: none; }
+
+.ta-entry .ta-expense-form__total { font-size: 12px; color: var(--muted); }
+.ta-entry .ta-expense-form__total b { color: var(--accent); font-size: 14px; }
+.ta-entry .ta-expense-form__splits { padding: 6px 12px; }
+.ta-entry .ta-expense-splitrow__share { font-variant-numeric: tabular-nums; }
+.ta-entry .ta-expense-splitrow__name { overflow-wrap: anywhere; }
+.ta-rec__form .ta-rec__actions:has([data-testid="record-payment-summary"]) {
+  border-block: 1px solid var(--line);
+  padding-block: 6px;
+  gap: 8px;
+}
+
+.ta-rec__form .ta-rec__actions [data-testid="record-payment-summary"] { font-size: 13px; color: var(--ink); }

@@ -15,6 +15,7 @@ import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
+import './expenseEntry.css';
 import {
   EXPENSE_CATEGORIES,
   PAYMENT_METHODS,
@@ -414,11 +415,24 @@ export function ExpenseForm({
 
   return (
     <form onSubmit={handleSubmit} data-testid="expense-form" className="ta-expense-form">
-      <div className="ta-expense-form__body">
+      <div className="ta-expense-form__body ta-entry">
         {/* 金额优先：先确认「多少钱 / 怎么计价」，再补日期、类别与分摊人 */}
         <section className="ta-expense-form__section">
-          <div className="ta-expense-form__section-title">金额</div>
-          <div className="ta-grid-auto">
+          <TextField
+            className="ta-expense-form__amount-field"
+            label={basis === 'per_group' ? '金额（元）' : '单价（元）'}
+            type="number"
+            placeholder="0.00"
+            InputLabelProps={{ shrink: true }}
+            InputProps={{ startAdornment: <span className="ta-entry-yen" aria-hidden="true">¥</span> }}
+            value={unitPriceYuan}
+            onChange={(event) => setUnitPriceYuan(event.target.value)}
+            inputProps={{ inputMode: 'decimal', min: 0, step: '0.01', 'data-testid': 'expense-unit-price' }}
+            error={visibleUnitPriceError !== null}
+            helperText={visibleUnitPriceError ?? undefined}
+            required
+          />
+          <div className="ta-entry-rows">
             <TextField
               label="计价口径"
               select
@@ -430,17 +444,6 @@ export function ExpenseForm({
               <MenuItem value="per_person">按人（单价 × 人数）</MenuItem>
               <MenuItem value="per_item">按件（单价 × 件数）</MenuItem>
             </TextField>
-            <TextField
-              className="ta-expense-form__amount-field"
-              label={basis === 'per_group' ? '金额（元）' : '单价（元）'}
-              type="number"
-              value={unitPriceYuan}
-              onChange={(event) => setUnitPriceYuan(event.target.value)}
-              inputProps={{ min: 0, step: '0.01', 'data-testid': 'expense-unit-price' }}
-              error={visibleUnitPriceError !== null}
-              helperText={visibleUnitPriceError ?? undefined}
-              required
-            />
             {basis !== 'per_group' ? (
               <TextField
                 label={basis === 'per_person' ? '人数' : '件数'}
@@ -451,7 +454,7 @@ export function ExpenseForm({
               />
             ) : null}
           </div>
-          <div className="ta-notice ta-notice--info ta-expense-form__total" data-testid="expense-basis-hint">
+          <div className="ta-expense-form__total" data-testid="expense-basis-hint">
             <span>{basisHint(category, basis).replace(/\*\*/g, '')}</span>
             <b>总额 {money(totalCents)}</b>
           </div>
@@ -459,7 +462,7 @@ export function ExpenseForm({
 
         <section className="ta-expense-form__section">
           <div className="ta-expense-form__section-title">基本信息</div>
-          <div className="ta-grid-auto">
+          <div className="ta-entry-rows">
             <PlatformDatePicker
               label="日期"
               value={occurredOn}
@@ -527,7 +530,7 @@ export function ExpenseForm({
 
         <section className="ta-expense-form__section">
           <div className="ta-expense-form__section-title">付款与分摊</div>
-          <div className="ta-grid-auto">
+          <div className="ta-entry-rows">
             <TextField
               label="付款人"
               select

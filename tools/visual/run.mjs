@@ -385,6 +385,15 @@ const PAGES = [
     targets: STANDARD_TARGETS,
   },
   {
+    name: 'expenses-detail',
+    path: '/plans/p1/expenses',
+    ready: '[data-testid="plan-workspace-header"]',
+    steps: [{ waitFor: '[data-testid="expense-card-e1"]', click: '[data-testid="expense-card-e1"]' }],
+    readyAfter: '[data-testid="expense-detail"]',
+    targets: MOBILE_TARGETS,
+    checks: [workspaceChromeCheck({ requireBackdrop: true }), { type: 'sheet-drag' }],
+  },
+  {
     name: 'expenses-undo',
     path: '/plans/p1/expenses',
     ready: '[data-testid="plan-workspace-header"]',
@@ -422,6 +431,7 @@ const PAGES = [
     settle: { ms: 500 },
     targets: KEY_TARGETS,
     checks: [
+      { type: 'sheet-drag', targets: MOBILE_TARGETS },
       workspaceChromeCheck({ requireBackdrop: true }),
       { type: 'visible-within-viewport', selector: '[role="dialog"]' },
     ],
@@ -437,6 +447,7 @@ const PAGES = [
     settle: { ms: 500 },
     targets: KEY_TARGETS,
     checks: [
+      { type: 'sheet-drag', targets: MOBILE_TARGETS },
       workspaceChromeCheck({ requireBackdrop: true }),
       {
         type: 'visible-within-viewport',
@@ -945,6 +956,34 @@ async function runLayoutChecks(page, pageDef, targetName) {
       }
       continue;
     }
+    if (check.type === 'sheet-drag') {
+      const handle = page.locator('.ta-expense-sheet__handle');
+      const box = await handle.boundingBox();
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      const session = await page.context().newCDPSession(page);
+      const touch = (type, dy) => session.send('Input.dispatchTouchEvent', {
+        type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }],
+      });
+      try {
+        await touch('touchStart', 0);
+        await touch('touchMove', 18);
+        const moved = await handle.boundingBox();
+        const opacity = await page.locator('.ta-expense-drawer').evaluate((paper) =>
+          Number(getComputedStyle(paper.parentElement.querySelector('.MuiBackdrop-root')).opacity));
+        await touch('touchEnd');
+        if (Math.abs(moved.y - box.y - 18) > 2 || opacity >= 1 || opacity <= 0) {
+          throw new Error(`抽屉拖动未跟手或遮罩未渐隐：${moved.y - box.y}px，opacity=${opacity}`);
+        }
+        await page.waitForFunction((top) => {
+          const current = document.querySelector('.ta-expense-sheet__handle')?.getBoundingClientRect();
+          return current && Math.abs(current.y - top) < 1;
+        }, box.y, { timeout: 1200 });
+      } finally {
+        await session.detach();
+      }
+      continue;
+    }
     if (check.type === 'expense-sheet-notice') {
       const dialog = page.getByRole('dialog', { name: '记一笔' });
       const undo = dialog.getByRole('button', { name: '撤销', exact: true });
@@ -966,12 +1005,14 @@ async function runLayoutChecks(page, pageDef, targetName) {
         const hit = getComputedStyle(button, '::after');
         const top = box.top + Number.parseFloat(hit.top);
         const right = box.right - Number.parseFloat(hit.right);
+        const left = box.left + Number.parseFloat(hit.left);
         const bottom = box.bottom - Number.parseFloat(hit.bottom);
         const centerX = box.left + box.width / 2;
         return {
-          width: box.width,
+          width: right - left,
           height: bottom - top,
-          hit: [top + 2, bottom - 2].every((y) => button.contains(document.elementFromPoint(centerX, y))),
+          hit: [top + 2, bottom - 2].every((y) => [left + 2, centerX, right - 2].every((x) =>
+            button.contains(document.elementFromPoint(x, y)))),
           editClear: Boolean(edit && right < edit.getBoundingClientRect().left),
         };
       });
