@@ -3,7 +3,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Expense, Member, TripData } from '@tripatlas/core/types';
 import referenceFixture from '../../core/src/__fixtures__/reference-sample.json';
-import { useLiveRecord, type LiveRecordInput, type UseLiveRecordOptions } from '../src/online/hooks/useLiveRecord.js';
+import { liveRecordAmountCents, useLiveRecord, type LiveRecordInput, type UseLiveRecordOptions } from '../src/online/hooks/useLiveRecord.js';
 import { OnlineApiError, type OnlineServices } from '../src/online/services.js';
 import { createStubServices } from './support/serviceStubs.js';
 
@@ -54,6 +54,13 @@ function setup() {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+});
+
+it('允许尚未补零的金额原文，不接受重复小数点或额外小数位', () => {
+  expect(liveRecordAmountCents('268.')).toBe(26800);
+  expect(liveRecordAmountCents('0.29')).toBe(29);
+  expect(liveRecordAmountCents('268.25.')).toBeNull();
+  expect(liveRecordAmountCents('268.125')).toBeNull();
 });
 
 it('选择小林付款和两位参与者后提交金额原文、日期、节点与预算归属，流水和节点都能读到该笔', async () => {
@@ -121,8 +128,9 @@ it('等待新账号的成员列表，不接受前一账号的选项，失去权�
   await act(async () => { hold.resolve(roster); });
   expect(result.current.expensePayerId).toBe('lin');
   expect(result.current.expenseParticipantIds).toEqual(['lin', 'self', 'companion']);
+  const beforeRevocation = result.current.recordDay;
   rerender({ ...options, userId: 'u-lin', myMemberId: 'lin', canRecord: false });
-  expect(await result.current.recordDay(1, input)).toMatchObject({ ok: false, message: '没有记账权限' });
+  expect(await beforeRevocation(1, input)).toMatchObject({ ok: false, message: '没有记账权限' });
   expect(create).not.toHaveBeenCalled();
 });
 
