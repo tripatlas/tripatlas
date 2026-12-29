@@ -8,7 +8,7 @@
  * - 地图：宿主注入凭证时启用真实在线地图；未配置仍降级为示意图，不会白屏。
  */
 
-import { useCallback, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useSearchParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
@@ -28,6 +28,7 @@ type PasswordGate = 'required' | 'wrong' | 'cooldown';
 
 interface PasswordFailure {
   gate: PasswordGate;
+  retryAfterMinutes?: number;
   message: string;
   passwordError: string;
 }
@@ -55,6 +56,7 @@ function classifyPasswordFailure(cause: OnlineApiError): PasswordFailure | null 
         : null;
     return {
       gate: 'cooldown',
+      ...(minutes !== null ? { retryAfterMinutes: minutes } : {}),
       message:
         minutes !== null
           ? `密码错误次数过多，请 ${minutes} 分钟后再试。`
@@ -76,20 +78,42 @@ function classifyPasswordFailure(cause: OnlineApiError): PasswordFailure | null 
   };
 }
 
+/** 到时只开放手动检查；未返回等待时长时也由访客主动检查。 */
+function PasswordCooldown({ message, minutes, retry }: {
+  message: string; minutes: number | undefined; retry: () => void;
+}): JSX.Element {
+  const [elapsed, setElapsed] = useState(false);
+  useEffect(() => {
+    if (minutes === undefined) return;
+    const timer = setTimeout(() => setElapsed(true), minutes * 60_000);
+    return () => clearTimeout(timer);
+  }, [minutes]);
+  return (
+    <div role="status">
+      <div className="ta-notice ta-notice--warn" style={{ marginBottom: 14 }}>
+        {elapsed ? '等待时间已到，请重新验证。' : message}
+      </div>
+      {elapsed || minutes === undefined ? (
+        <Button variant="contained" onClick={retry}>重新验证</Button>
+      ) : null}
+    </div>
+  );
+}
+
 /** 分享页。 */
 export function SharePage(): JSX.Element {
   const services = useOnlineServices();
   const { token = '' } = useParams<{ token: string }>();
   const [searchParams] = useSearchParams();
   const [data, setData] = useState<OnlinePublicPlanDTO | null>(null);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'locked'>('loading');
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'unavailable' | 'locked'>('loading');
+  const [cooldown, setCooldown] = useState<{ requestId: number; minutes: number | undefined } | null>(null);
   const [message, setMessage] = useState('');
   const [password, setPassword] = useState('');
   /** 窄屏全屏地图浮层（与行程页 / 草稿完整预览同一套入口）。 */
   const [mapOpen, setMapOpen] = useState(false);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
-  const [passwordGate, setPasswordGate] = useState<PasswordGate>('required');
   const [passwordError, setPasswordError] = useState('');
   const [submittingPassword, setSubmittingPassword] = useState(false);
   const requestSeqRef = useRef(0);
@@ -120,17 +144,19 @@ export function SharePage(): JSX.Element {
       const requestId = ++requestSeqRef.current;
       if (mode === 'initial') {
         setStatus('loading');
+        setPassword('');
       } else {
         setSubmittingPassword(true);
         setPasswordError('');
       }
-      if (pwd !== undefined) applySharePassword(pwd);
+      // 重试和重新验证只检查链接状态，不沿用上次提交的口令。
+      applySharePassword(pwd);
       try {
         const result = await services.share.getPublicPlan(token);
         if (requestSeqRef.current !== requestId) return;
         if (!result) {
           setData(null);
-          setStatus('error');
+          setStatus('unavailable');
           setMessage('链接不存在、已撤销或已过期。');
           setSubmittingPassword(false);
           return;
@@ -148,14 +174,14 @@ export function SharePage(): JSX.Element {
           if (failure) {
             setData(null);
             setStatus('locked');
-            setPasswordGate(failure.gate);
+            setCooldown(failure.gate === 'cooldown' ? { requestId, minutes: failure.retryAfterMinutes } : null);
             setMessage(failure.message);
             setPasswordError(failure.passwordError);
             return;
           }
         }
         setData(null);
-        setStatus('error');
+        setStatus(cause instanceof OnlineApiError && cause.status === 410 ? 'unavailable' : 'error');
         setMessage(cause instanceof Error ? cause.message : String(cause));
       }
     },
@@ -168,11 +194,8 @@ export function SharePage(): JSX.Element {
     setData(null);
     setMessage('');
     setPasswordError('');
-    setPasswordGate('required');
-    setPassword('');
+    setCooldown(null);
     setSubmittingPassword(false);
-    setStatus('loading');
-    applySharePassword(undefined);
     void load(undefined, 'initial');
     return () => {
       requestSeqRef.current += 1;
@@ -182,7 +205,7 @@ export function SharePage(): JSX.Element {
 
   const submitPassword = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (submittingPassword || passwordGate === 'cooldown') return;
+    if (submittingPassword || cooldown) return;
     void load(password, 'submit');
   };
 
@@ -190,10 +213,12 @@ export function SharePage(): JSX.Element {
     return <div className="ta-share-page ta-muted ta-small">加载中…</div>;
   }
 
-  if (status === 'error') {
+  const retry = (): void => { void load(undefined, 'initial'); };
+  if (status === 'error' || status === 'unavailable') {
     return (
       <div className="ta-share-page" style={{ maxWidth: 520, margin: '0 auto' }}>
-        <div className="ta-notice ta-notice--danger">{message}</div>
+        <div className="ta-notice ta-notice--danger" role="alert">{message}</div>
+        {status === 'error' ? <Button sx={{ mt: 2 }} variant="outlined" onClick={retry}>重试</Button> : null}
       </div>
     );
   }
@@ -201,12 +226,14 @@ export function SharePage(): JSX.Element {
   if (status === 'locked') {
     return (
       <div className="ta-share-page" style={{ maxWidth: 420, margin: '0 auto' }}>
-        {message ? (
+        {cooldown ? (
+          <PasswordCooldown key={cooldown.requestId} message={message} minutes={cooldown.minutes} retry={retry} />
+        ) : message ? (
           <div className="ta-notice ta-notice--warn" style={{ marginBottom: 14 }}>
             {message}
           </div>
         ) : null}
-        {passwordGate !== 'cooldown' ? (
+        {!cooldown ? (
           <form
             onSubmit={submitPassword}
             data-testid="share-password-form"

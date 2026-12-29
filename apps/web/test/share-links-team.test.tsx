@@ -6,7 +6,7 @@
  * - 链接列表展示完整配置（预算/成员/备注/版本/地图/有效期），新链接不再出现重复提示框；
  * - 复制使用解析后的完整 URL；清空有效期发送 expires_at: null。
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { TeamTab } from '@tripatlas/ui/online';
@@ -176,6 +176,39 @@ describe('团队页 · 分享链接权限与配置展示', () => {
   afterEach(() => {
     cleanup();
     fakeServer.uninstall();
+  });
+
+  it('仅有效且能取回地址的链接可复制，无法取回时说明撤销影响并允许撤销', async () => {
+    seedBase([
+      seededLink({ id: 'available', token: 'copyable', created_by: OWNER_ID }),
+      seededLink({ id: 'missing', token: '', created_by: OWNER_ID }),
+      seededLink({ id: 'expired', token: 'old', created_by: OWNER_ID, expires_at: '2000-01-01T00:00:00Z' }),
+      seededLink({ id: 'full', token: 'full', created_by: OWNER_ID, view_count: 1, max_views: 1 }),
+    ]);
+    signIn('owner@share.local');
+    renderTeam('owner');
+    const available = within(await screen.findByTestId('share-link-available'));
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('无法写入')).mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      fireEvent.click(available.getByRole('button', { name: '复制' }));
+      expect((await available.findByRole('alert')).textContent).toContain('复制失败');
+      fireEvent.click(available.getByRole('button', { name: '复制' }));
+      expect(await screen.findByText('分享链接已复制')).toBeTruthy();
+      expect(available.queryByRole('alert')).toBeNull();
+      expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/s/copyable`);
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+    for (const id of ['missing', 'expired', 'full']) {
+      expect(within(screen.getByTestId(`share-link-${id}`)).queryByRole('button', { name: '复制' })).toBeNull();
+    }
+    const missing = within(screen.getByTestId('share-link-missing'));
+    expect(missing.getByText(/撤销后旧链接失效，新链接需重新发送/)).toBeTruthy();
+    fireEvent.click(missing.getByRole('button', { name: '撤销' }));
+    await waitFor(() => expect(screen.queryByTestId('share-link-missing')).toBeNull());
   });
 
   it('participant 只看到自己的链接、不出现加载失败，创建时没有成员名单选项且默认值为推荐值', async () => {

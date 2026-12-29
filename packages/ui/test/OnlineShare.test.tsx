@@ -129,15 +129,19 @@ describe('共享在线页面 · 公开分享', () => {
     expect(await screen.findByText('链接不存在、已撤销或已过期。')).toBeTruthy();
   });
 
-  it('其他错误展示错误消息', async () => {
-    renderShare(
-      makeServices({
-        getPublicPlan: vi.fn(async () => {
-          throw new OnlineApiError(500, '服务暂时不可用');
-        }),
-      }),
-    );
+  it('其他错误展示错误消息，手动重试可在网络恢复后打开行程', async () => {
+    const getPublicPlan = vi.fn()
+      .mockRejectedValueOnce(new OnlineApiError(500, '服务暂时不可用'))
+      .mockRejectedValueOnce(new TypeError('网络中断'))
+      .mockResolvedValueOnce(makeTitledDto('网络恢复后的行程'));
+    renderShare(makeServices({ getPublicPlan }));
     expect(await screen.findByText('服务暂时不可用')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('网络中断')).toBeTruthy();
+    expect(getPublicPlan).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByRole('heading', { name: '网络恢复后的行程', level: 1 })).toBeTruthy();
+    expect(getPublicPlan).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -271,6 +275,48 @@ describe('共享在线页面 · 公开分享状态', () => {
     await waitFor(() => expect(setSharePassword).toHaveBeenLastCalledWith('secret'));
     expect((await screen.findAllByText('恢复后的行程')).length).toBeGreaterThan(0);
     expect(getPublicPlan).toHaveBeenCalledTimes(3);
+  });
+
+  it('冷却到期仅开放手动验证，服务端可延长等待，检查时不重发密码', async () => {
+    const required = new OnlineApiError(423, '需要密码', 'PASSWORD_REQUIRED');
+    const locked = (minutes: number) => new OnlineApiError(423, '暂时锁定', 'PASSWORD_LOCKED', {
+      retry_after_minutes: minutes,
+    });
+    const getPublicPlan = vi.fn()
+      .mockRejectedValueOnce(required)
+      .mockRejectedValueOnce(locked(1))
+      .mockRejectedValueOnce(locked(2))
+      .mockRejectedValueOnce(required);
+    const setSharePassword = vi.fn();
+    renderShare(makeServices({ getPublicPlan, setSharePassword }));
+    fireEvent.change(await screen.findByLabelText('访问密码'), { target: { value: 'wrong' } });
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(screen.getByTestId('share-password-form')); });
+      for (const minutes of [1, 2]) {
+        expect(screen.queryByLabelText('访问密码')).toBeNull();
+        act(() => { vi.advanceTimersByTime(minutes * 60_000 - 1); });
+        expect(screen.queryByRole('button', { name: '重新验证' })).toBeNull();
+        act(() => { vi.advanceTimersByTime(1); });
+        expect(getPublicPlan).toHaveBeenCalledTimes(minutes + 1);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新验证' })); });
+        expect(setSharePassword).toHaveBeenLastCalledWith(undefined);
+      }
+      expect((screen.getByLabelText('访问密码') as HTMLInputElement).value).toBe('');
+      expect(getPublicPlan).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('未返回冷却时长时可主动检查，服务端解除限制后才显示密码表单', async () => {
+    const getPublicPlan = vi.fn()
+      .mockRejectedValueOnce(new OnlineApiError(423, '请稍后再试', 'PASSWORD_LOCKED'))
+      .mockRejectedValueOnce(new OnlineApiError(423, '需要密码', 'PASSWORD_REQUIRED'));
+    renderShare(makeServices({ getPublicPlan }));
+    fireEvent.click(await screen.findByRole('button', { name: '重新验证' }));
+    expect(await screen.findByLabelText('访问密码')).toBeTruthy();
+    expect(getPublicPlan).toHaveBeenCalledTimes(2);
   });
 
   it.each([
