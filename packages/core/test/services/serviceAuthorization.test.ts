@@ -15,6 +15,7 @@ import { createExpenseService } from '../../src/services/expenseService.js';
 import { createItineraryService } from '../../src/services/itineraryService.js';
 import { createMemberService } from '../../src/services/memberService.js';
 import type { WorkspaceOperatorBinding } from '../../src/services/operatorContext.js';
+import { createPlanService } from '../../src/services/planService.js';
 import { loadReferenceTrip } from '../helpers/fixture.js';
 import { createMemoryWorkspaceStore } from '../helpers/memoryWorkspaceStore.js';
 
@@ -158,12 +159,13 @@ async function setup() {
   const clock = { nowIso: () => LATER };
   const ids = { newId: () => 'generated-id' };
   const operatorBinding = () => binding;
+  const plans = createPlanService({ store, clock, ids, operatorBinding, ownerDisplayName: '拥有者' });
   const expenses = createExpenseService({ store, clock, ids, operatorBinding });
   const members = createMemberService({ store, clock, ids, operatorBinding });
   const files = memoryFiles();
   const attachments = createAttachmentService({ store, clock, ids, files, operatorBinding });
   const itinerary = createItineraryService({ store, clock, ids });
-  return { store, plan, bind, expenses, members, attachments, files, itinerary };
+  return { store, plan, bind, plans, expenses, members, attachments, files, itinerary };
 }
 
 describe('core 服务账单 self 作用域授权', () => {
@@ -345,12 +347,23 @@ describe('core 服务多币种账单口径', () => {
 });
 
 describe('core 服务结算快照授权与金额校验', () => {
-  it('participant 账单列表含付款人本人或本人参与的明细，但结算仍使用全量账单', async () => {
-    const { store, bind, expenses } = await setup();
+  it('participant 的列表与计划摘要只含本人付款或参与的明细，结算仍使用全量账单', async () => {
+    const { store, bind, plans, expenses } = await setup();
     bind('m-owner');
     const ownerExpense = (await store.expenses.findById('p1', 'e-owner'))!;
     const unrelated = { ...ownerExpense, id: 'e-unrelated', participants: ['m-owner'], shares: { 'm-part': 10000 } };
     await store.expenses.insert(unrelated);
+    await store.expenses.insert({
+      ...ownerExpense,
+      id: 'e-zero-share',
+      currency: 'USD',
+      amount: 100,
+      amount_cny: 800,
+      fx_rate: 8,
+      split_mode: 'by_amount',
+      shares: { 'm-owner': 800, 'm-part': 0 },
+    });
+    await store.expenses.insert({ ...ownerExpense, id: 'e-deleted', deletedAt: LATER });
     const payerOnly = await expenses.create('p1', {
       occurred_on: '2026-05-01',
       category: '购物',
@@ -365,7 +378,7 @@ describe('core 服务结算快照授权与金额校验', () => {
 
     bind('m-part');
     const visible = await expenses.list('p1');
-    expect(visible.map((expense) => expense.id).sort()).toEqual(['e-owner', 'e-part', payerOnly.id]);
+    expect(visible.map((expense) => expense.id).sort()).toEqual(['e-owner', 'e-part', 'e-zero-share', payerOnly.id]);
     expect(visible.some((expense) => expense.id === unrelated.id)).toBe(false);
 
     const snapshot = await expenses.settlementSnapshot('p1');
@@ -375,6 +388,18 @@ describe('core 服务结算快照授权与金额校验', () => {
       transfers: [],
       balanced: true,
     });
+
+    for (const [memberId, role, total] of [
+      ['m-part', 'participant', 23800],
+      ['m-other', 'participant', 0],
+      ['m-owner', 'owner', 33800],
+      ['m-admin', 'admin', 33800],
+    ] as const) {
+      bind(memberId);
+      const expected = { id: 'p1', my_role: role, expense_total_cents: total };
+      expect(await plans.list()).toMatchObject([expected]);
+      expect(await plans.getSummary('p1')).toMatchObject(expected);
+    }
   });
 
   it('participant 仅获本人余额、无转账，但 balanced 反映整个结算', async () => {

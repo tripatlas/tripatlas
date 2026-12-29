@@ -42,6 +42,7 @@ import type { ExpenseSettlementSnapshot } from '../contracts/services.js';
 import {
   planOperatorCan,
   planOperatorCanActOnExpense,
+  planOperatorCanSeeExpense,
   resolvePlanOperator,
   type OperatorBindingProvider,
   type PlanOperatorAccess,
@@ -345,9 +346,7 @@ export function createExpenseService(deps: {
     async list(planId: string, query?: ExpenseQuery): Promise<ExpenseWithPhase[]> {
       const { access } = await requireAccess(planId);
       const records = (await store.expenses.listByPlan(planId, query?.includeDeleted === true))
-        .filter((record) => access.role !== 'participant'
-          || record.payer_id === access.memberId
-          || record.participants.includes(access.memberId ?? ''));
+        .filter((record) => planOperatorCanSeeExpense(access, record));
       const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
       const context = activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null;
       return records

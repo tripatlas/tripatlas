@@ -6,6 +6,7 @@ import {
   isPlanOperatorReadOnly,
   planOperatorCan,
   planOperatorCanActOnExpense,
+  planOperatorCanSeeExpense,
   resolvePlanOperatorForBinding,
   type WorkspaceOperatorBinding,
 } from '../src/services/operatorContext';
@@ -152,6 +153,20 @@ describe('操作者上下文解析（core）', () => {
     expect(access.canRead).toBe(false);
     expect(access.source).toBe('none');
     expect(access.actions).toEqual([]);
+  });
+
+  it('participant 缺少本人 ID 时不可通过账单上的空 ID 匹配', () => {
+    const participant = resolvePlanOperatorForBinding('p1', members(), {
+      state: 'bound',
+      accountId: 'acct-part',
+      memberIdByPlan: { p1: 'm-part' },
+    });
+    for (const memberId of [null, '']) {
+      expect(planOperatorCanSeeExpense({ ...participant, memberId }, {
+        payer_id: '',
+        participants: [''],
+      })).toBe(false);
+    }
   });
 
   it('self 作用域仅允许参与角色改删自己付款的账单，owner/admin 不受付款人限制', () => {

@@ -1,4 +1,4 @@
-import type { MemberRole, MemberView } from '../domain/types.js';
+import type { ExpenseRecord, MemberRole, MemberView } from '../domain/types.js';
 import { hasCapability, isSelfScopedCapability, type Capability } from '../permissions/index.js';
 
 /**
@@ -220,6 +220,17 @@ export async function resolvePlanOperator(
 /** 当前操作者是否可执行指定计划级操作。 */
 export function planOperatorCan(access: PlanOperatorAccess, action: PlanOperatorAction): boolean {
   return access.canRead && access.actions.includes(action);
+}
+
+/** participant 只能看自己付款或参与的账单，即使自己的分摊份额为零。 */
+export function planOperatorCanSeeExpense(
+  access: PlanOperatorAccess,
+  expense: Pick<ExpenseRecord, 'payer_id' | 'participants'>,
+): boolean {
+  const { canRead, role, memberId } = access;
+  if (!canRead || !role) return false;
+  if (role !== 'participant') return true;
+  return !!memberId && (expense.payer_id === memberId || expense.participants.includes(memberId));
 }
 
 /** 受账单付款人归属约束的操作；`attachment:remove` 复用 `expense:update` 能力。 */

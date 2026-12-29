@@ -6,6 +6,7 @@ import { normalizeTripCoords } from '../trip/validate.js';
 import { summarizePlanMetrics } from './planSummary.js';
 import {
   planOperatorCan,
+  planOperatorCanSeeExpense,
   resolvePlanOperator,
   type OperatorBindingProvider,
   type PlanOperatorAccess,
@@ -115,10 +116,9 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
         ...(active ? { latestActiveVersionId: active.id, activeVersionData: active.data } : {}),
         ...(latest ? { latestVersionTitle: latest.title } : {}),
         travelers: plan.travelers,
-        expenseTotalCents: expenses.reduce(
-          (sum, expense) => sum + (expense.amount_cny ?? expense.amount),
-          0,
-        ),
+        expenseTotalCents: expenses
+          .filter((expense) => planOperatorCanSeeExpense(access, expense))
+          .reduce((sum, expense) => sum + (expense.amount_cny ?? expense.amount), 0),
       }),
     };
   }
