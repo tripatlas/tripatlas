@@ -474,10 +474,10 @@ export function renderSkeleton(
   ].join('');
 
   const costTypeChips = [
-    `<button type="button" class="chip on" data-ctype="">全部</button>`,
+    `<button type="button" class="chip on" data-ctype="" aria-pressed="true">全部</button>`,
     ...ctx.costCategories.map(
       (category) =>
-        `<button type="button" class="chip" data-ctype="${escapeHtml(category)}">${escapeHtml(
+        `<button type="button" class="chip" data-ctype="${escapeHtml(category)}" aria-pressed="false">${escapeHtml(
           category,
         )}</button>`,
     ),
