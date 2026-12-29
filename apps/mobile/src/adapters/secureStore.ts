@@ -93,6 +93,8 @@ export async function clearSyncCredentials(
   let removed = 0;
   for (const key of keys) {
     if (!key.startsWith(prefix)) continue;
+    // 默认空间的账号 ID 可能恰好是另一空间的 ID；只删除当前命名空间的直接子键。
+    if (scope && (key.length === prefix.length || key.includes(':', prefix.length))) continue;
     await store.remove(key);
     removed += 1;
   }

@@ -164,6 +164,9 @@ describe('移动端同步凭证存储', () => {
     expect(await credentials.read(scopeSpaceA)).toBeNull();
     expect(await credentials.read(scopeSpaceB)).not.toBeNull();
     expect(await credentials.read(scopeDefault)).not.toBeNull();
+    // 默认空间账号与另一空间 ID 同名时，不能跨层清理。
+    expect(await credentials.clearSyncCredentials({ instanceId: 'inst-1', accountId: 'space_b' })).toBe(0);
+    expect(await credentials.read(scopeSpaceB)).toMatchObject({ token: 'token-space-b' });
   });
 
   it('只清指定作用域或全部同步凭证，绝不触碰 AI Key', async () => {
