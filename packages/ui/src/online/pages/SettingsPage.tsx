@@ -21,6 +21,7 @@ import type { WorkspaceInfo } from '@tripatlas/core';
 import { AiConfigProfiles } from '../components/AiConfigProfiles.js';
 import { AppUpdateCard } from '../components/AppUpdateCard.js';
 import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
+import { RouteLeaveGuard } from '../components/RouteLeaveGuard.js';
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { downloadText } from '../lib/clipboard.js';
@@ -78,7 +79,9 @@ export function SettingsPage(): JSX.Element {
   const [spacesBusy, setSpacesBusy] = useState(false);
   const [spacesNotice, setSpacesNotice] = useState<string | null>(null);
   const [spacesError, setSpacesError] = useState<string | null>(null);
-  const [deleteSpaceId, setDeleteSpaceId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Target | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteBusyRef = useRef(false);
 
   // 本地备份/恢复
   const [dataBusy, setDataBusy] = useState(false);
@@ -175,21 +178,38 @@ export function SettingsPage(): JSX.Element {
     }
   };
 
+  const closeDeleteSpace = (): void => {
+    if (!deleteBusyRef.current) setDeleteTarget(null);
+  };
+
   const handleDeleteSpace = async (): Promise<void> => {
-    if (!workspaceAdmin?.deleteSpace || !deleteSpaceId) return;
+    if (!workspaceAdmin?.deleteSpace || !workspaceAdmin.listSpaces || !deleteTarget ||
+        deleteBusyRef.current || spacesBusy || workspaceBusy || dataBusy) return;
+    deleteBusyRef.current = true;
     setSpacesBusy(true);
+    setDeleteError(null);
     setSpacesError(null);
     setSpacesNotice(null);
     try {
-      await workspaceAdmin.deleteSpace(deleteSpaceId);
-      setDeleteSpaceId(null);
-      setSpaces(await workspaceAdmin.listSpaces?.() ?? []);
-      setSpacesNotice('本地空间已删除。');
+      const latestSpaces = await workspaceAdmin.listSpaces();
+      const target = latestSpaces.find((space) => space.id === deleteTarget.id);
+      if (!target || target.name !== deleteTarget.name || target.active || target.bound) {
+        setSpaces(latestSpaces);
+        setDeleteError('目标空间已变更或不能删除。请取消并重新核对本地空间。');
+        return;
+      }
+      await workspaceAdmin.deleteSpace(deleteTarget.id);
     } catch (cause) {
-      setSpacesError(cause instanceof Error ? cause.message : String(cause));
+      setDeleteError(cause instanceof Error ? cause.message : String(cause));
+      return;
     } finally {
+      deleteBusyRef.current = false;
       setSpacesBusy(false);
     }
+    setDeleteTarget(null);
+    setSpaces((current) => current.filter((space) => space.id !== deleteTarget.id));
+    setSpacesNotice('本地空间已删除。');
+    void loadSpaces();
   };
 
   const handleRename = async (): Promise<void> => {
@@ -281,6 +301,7 @@ export function SettingsPage(): JSX.Element {
 
   return (
     <Box sx={{ maxWidth: 860, mx: 'auto', width: '100%', px: { xs: 2, md: 3 }, py: 3 }} data-testid="settings-page">
+      <RouteLeaveGuard shouldBlock={() => deleteBusyRef.current} onBlocked={async () => false} />
       <TaskReturnBar />
       <Stack spacing={2}>
         <div>
@@ -376,8 +397,12 @@ export function SettingsPage(): JSX.Element {
                       size="small"
                       variant="text"
                       color="error"
-                      onClick={() => setDeleteSpaceId(space.id)}
-                      disabled={spacesBusy || space.active || space.bound}
+                      onClick={() => {
+                        if (deleteBusyRef.current) return;
+                        setDeleteError(null);
+                        setDeleteTarget({ id: space.id, name: space.name });
+                      }}
+                      disabled={spacesBusy || workspaceBusy || dataBusy || space.active || space.bound}
                       data-testid={`space-delete-${space.id}`}
                     >
                       删除
@@ -407,17 +432,20 @@ export function SettingsPage(): JSX.Element {
             </Stack>
             {spacesError ? <Alert severity="error" sx={{ mt: 1 }} data-testid="spaces-error">{spacesError}</Alert> : null}
             {spacesNotice ? <Alert severity="success" sx={{ mt: 1 }} data-testid="spaces-notice">{spacesNotice}</Alert> : null}
-            <Dialog open={Boolean(deleteSpaceId)} onClose={() => setDeleteSpaceId(null)} data-testid="space-delete-dialog">
+            <Dialog open={deleteTarget !== null} onClose={closeDeleteSpace} data-testid="space-delete-dialog">
               <DialogTitle>删除本地空间</DialogTitle>
               <DialogContent>
+                <Typography fontWeight={600}>将删除的本地空间：{deleteTarget?.name}</Typography>
+                <Typography variant="body2" color="text.secondary">空间 ID：{deleteTarget?.id}</Typography>
                 <DialogContentText>
                   将删除该空间的本地数据库与附件，且不可恢复。正在使用的空间或已绑定同步账号的空间不能删除。
                 </DialogContentText>
+                {deleteError ? <Alert severity="error">{deleteError}</Alert> : null}
               </DialogContent>
               <DialogActions>
-                <Button onClick={() => setDeleteSpaceId(null)}>取消</Button>
-                <Button color="error" variant="contained" onClick={() => void handleDeleteSpace()} data-testid="space-delete-confirm">
-                  确认删除
+                <Button autoFocus disabled={spacesBusy} onClick={closeDeleteSpace}>取消</Button>
+                <Button color="error" variant="contained" disabled={spacesBusy || workspaceBusy || dataBusy} onClick={() => void handleDeleteSpace()} data-testid="space-delete-confirm">
+                  {spacesBusy ? '删除中…' : `确认删除「${deleteTarget?.name}」`}
                 </Button>
               </DialogActions>
             </Dialog>

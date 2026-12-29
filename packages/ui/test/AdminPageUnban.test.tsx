@@ -4,10 +4,12 @@
  * 重试成功后刷新用户列表。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { AdminPlanListItem, AdminUserListItem, AuditLog, PagedResponse, Session } from '@tripatlas/core/contracts';
 import { AdminPage } from '../src/online/pages/AdminPage.js';
+import { getHostPort, setHostPort } from '../src/online/host.js';
+import { createBackHandlerController } from '../src/online/lib/backHandler.js';
 import { OnlineServicesProvider, type OnlineServices } from '../src/online/services.js';
 import { OnlineAuthProvider, SessionProvider, type AuthPort } from '../src/online/session.js';
 import { createStubServices } from './support/serviceStubs.js';
@@ -48,10 +50,33 @@ const BANNED_USER: AdminUserListItem = {
   has_plans: true,
 };
 
+const originalHost = getHostPort();
 afterEach(() => {
   cleanup();
+  setHostPort(originalHost);
   vi.restoreAllMocks();
 });
+
+function renderAdmin(overrides: Partial<OnlineServices['admin']>) {
+  const services = createStubServices(async () => { throw new Error('not mocked'); });
+  services.admin = {
+    ...services.admin,
+    listPlans: vi.fn(async () => emptyPage<AdminPlanListItem>()),
+    listAuditLogs: vi.fn(async () => emptyPage<AuditLog>()),
+    ...overrides,
+  };
+  render(
+    <OnlineAuthProvider auth={makeAuth(SESSION_ADMIN)}>
+      <SessionProvider>
+        <OnlineServicesProvider services={services}>
+          <MemoryRouter initialEntries={['/admin?tab=users']}>
+            <AdminPage />
+          </MemoryRouter>
+        </OnlineServicesProvider>
+      </SessionProvider>
+    </OnlineAuthProvider>,
+  );
+}
 
 describe('AdminPage 解除封禁', () => {
   it('请求中禁用按钮，失败展示可重试错误，重试成功后刷新列表', async () => {
@@ -71,32 +96,7 @@ describe('AdminPage 解除封禁', () => {
         page: 1,
         page_size: 20,
       });
-    const services: OnlineServices = {
-      ...createStubServices(async () => {
-        throw new Error('not mocked');
-      }),
-      admin: {
-        ...createStubServices(async () => {
-          throw new Error('not mocked');
-        }).admin,
-        listPlans: vi.fn(async () => emptyPage<AdminPlanListItem>()),
-        listUsers,
-        listAuditLogs: vi.fn(async () => emptyPage<AuditLog>()),
-        unbanUser,
-      },
-    };
-
-    render(
-      <OnlineAuthProvider auth={makeAuth(SESSION_ADMIN)}>
-        <SessionProvider>
-          <OnlineServicesProvider services={services}>
-            <MemoryRouter initialEntries={['/admin?tab=users']}>
-              <AdminPage />
-            </MemoryRouter>
-          </OnlineServicesProvider>
-        </SessionProvider>
-      </OnlineAuthProvider>,
-    );
+    renderAdmin({ listUsers, unbanUser });
 
     const unban = await screen.findByTestId('unban-u1');
     expect(unban.textContent).toContain('解除封禁');
@@ -133,4 +133,50 @@ describe('AdminPage 解除封禁', () => {
     expect(screen.getByText(/已解除 封禁用户 的封禁/)).toBeTruthy();
     expect(screen.queryByTestId('admin-unban-error')).toBeNull();
   });
+});
+
+it('管理员理由框核对目标，就地验证和重试；提交中不重复写入或响应返回关闭', async () => {
+  const exitApp = vi.fn();
+  const controller = createBackHandlerController({ getHistoryIdx: () => 0, go: vi.fn(), exitApp });
+  setHostPort({ ...originalHost, backHandler: controller });
+  const firstUser = { ...BANNED_USER, display_name: '同名用户', status: 'active' as const };
+  const target = { ...firstUser, id: 'u2', email_masked: 't***@example.com' };
+  const listUsers = vi.fn()
+    .mockResolvedValueOnce({ ...emptyPage<AdminUserListItem>(), items: [firstUser, target], total: 2 })
+    .mockRejectedValueOnce(new Error('刷新失败'));
+  let rejectWrite!: (cause: Error) => void;
+  const banUser = vi.fn()
+    .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectWrite = reject; }))
+    .mockResolvedValueOnce(undefined);
+  renderAdmin({ listUsers, banUser });
+
+  fireEvent.click(await screen.findByTestId('ban-u2'));
+  const dialog = screen.getByRole('dialog', { name: '禁用用户' });
+  expect(dialog.textContent).toContain('同名用户（t***@example.com，账号 ID：u2）');
+  expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: '取消' }));
+  const reason = within(dialog).getByRole('textbox', { name: '理由（必填）' }) as HTMLTextAreaElement;
+  const confirm = within(dialog).getByRole('button', { name: '确认' }) as HTMLButtonElement;
+  fireEvent.change(reason, { target: { value: '  ' } });
+  fireEvent.click(confirm);
+  expect(within(dialog).getByText('必须填写理由。')).toBeTruthy();
+  expect(reason.getAttribute('aria-invalid')).toBe('true');
+  expect(banUser).not.toHaveBeenCalled();
+
+  fireEvent.change(reason, { target: { value: '  重复违规  ' } });
+  act(() => { fireEvent.click(confirm); fireEvent.click(confirm); });
+  expect(banUser).toHaveBeenCalledExactlyOnceWith('u2', '重复违规');
+  expect(confirm.disabled).toBe(true);
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  await act(() => controller.dispatchBack());
+  expect(screen.getByRole('dialog')).toBe(dialog);
+  expect(exitApp).not.toHaveBeenCalled();
+
+  await act(async () => rejectWrite(new Error('暂时无法禁用')));
+  expect(within(dialog).getByRole('alert').textContent).toContain('暂时无法禁用');
+  expect(reason.value).toBe('  重复违规  ');
+  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(banUser.mock.calls).toEqual([['u2', '重复违规'], ['u2', '重复违规']]);
+  expect(await screen.findByText('已封禁 同名用户。')).toBeTruthy();
+  expect((await screen.findByTestId('admin-users-error')).textContent).toContain('刷新失败');
 });

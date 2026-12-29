@@ -23,8 +23,13 @@ function describeError(cause: unknown): string {
 
 /** 邀请接受页。 */
 export function InviteAcceptPage(): JSX.Element {
-  const services = useOnlineServices();
   const { token = '' } = useParams();
+  // 路由令牌变化时丢弃当前确认状态；旧请求只能更新已卸载的实例。
+  return <InviteAcceptance key={token} token={token} />;
+}
+
+function InviteAcceptance({ token }: { token: string }): JSX.Element {
+  const services = useOnlineServices();
   const [pending, setPending] = useState(false);
   const [joined, setJoined] = useState<OnlineMember | null>(null);
   const [error, setError] = useState<string | null>(null);

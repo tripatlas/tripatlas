@@ -11,11 +11,13 @@
 
 import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
 import Paper from '@mui/material/Paper';
 import Tab from '@mui/material/Tab';
@@ -29,6 +31,7 @@ import { useSession } from '../session.js';
 import { AdminAiSettings } from '../components/AdminAiSettings.js';
 import { AdminMcpSettings } from '../components/AdminMcpSettings.js';
 import { AdminAccessSettings } from '../components/AdminAccessSettings.js';
+import { RouteLeaveGuard } from '../components/RouteLeaveGuard.js';
 import type {
   AdminPlanListItem,
   AdminUserListItem,
@@ -57,6 +60,10 @@ export function AdminPage(): JSX.Element {
   const [reasonAction, setReasonAction] = useState<ReasonAction | null>(null);
   const [reasonTarget, setReasonTarget] = useState<AdminUserListItem | null>(null);
   const [reason, setReason] = useState('');
+  const [reasonMissing, setReasonMissing] = useState(false);
+  const [reasonError, setReasonError] = useState<string | null>(null);
+  const [reasonSaving, setReasonSaving] = useState(false);
+  const reasonSavingRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [unbanningUserId, setUnbanningUserId] = useState<string | null>(null);
   const [unbanError, setUnbanError] = useState<{ target: AdminUserListItem; message: string } | null>(null);
@@ -78,19 +85,29 @@ export function AdminPage(): JSX.Element {
 
   /** 打开「填写理由」对话框。 */
   const openReason = (action: ReasonAction, target: AdminUserListItem): void => {
+    if (reasonSavingRef.current) return;
     setReasonAction(action);
     setReasonTarget(target);
     setReason('');
+    setReasonMissing(false);
+    setReasonError(null);
+  };
+
+  const closeReason = (): void => {
+    if (!reasonSavingRef.current) setReasonAction(null);
   };
 
   /** 提交需要理由的操作。 */
   const submitReason = async (): Promise<void> => {
-    if (!reasonAction || !reasonTarget) return;
+    if (!reasonAction || !reasonTarget || reasonSavingRef.current) return;
     const trimmed = reason.trim();
     if (!trimmed) {
-      setNotice('必须填写理由。');
+      setReasonMissing(true);
       return;
     }
+    reasonSavingRef.current = true;
+    setReasonSaving(true);
+    setReasonError(null);
     try {
       if (reasonAction === 'ban') {
         await services.admin.banUser(reasonTarget.id, trimmed);
@@ -104,9 +121,12 @@ export function AdminPage(): JSX.Element {
       }
       setReasonAction(null);
       setReasonTarget(null);
-      await users.reload();
+      void users.reload();
     } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : String(cause));
+      setReasonError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      reasonSavingRef.current = false;
+      setReasonSaving(false);
     }
   };
 
@@ -133,6 +153,7 @@ export function AdminPage(): JSX.Element {
 
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto' }}>
+      <RouteLeaveGuard shouldBlock={() => reasonSavingRef.current} onBlocked={async () => false} />
       <div
         style={{
           display: 'flex',
@@ -430,26 +451,38 @@ export function AdminPage(): JSX.Element {
       ) : null}
       </div>
 
-      <Dialog open={reasonAction !== null} onClose={() => setReasonAction(null)} maxWidth="xs" fullWidth>
+      <Dialog open={reasonAction !== null} onClose={closeReason} maxWidth="xs" fullWidth>
         <DialogTitle>
           {reasonAction === 'ban' ? '禁用用户' : reasonAction === 'grant' ? '授予超管' : '回收超管'}
         </DialogTitle>
         <DialogContent>
+          <DialogContentText>
+            目标账号：{reasonTarget?.display_name}（{reasonTarget?.email_masked}，账号 ID：{reasonTarget?.id}）
+          </DialogContentText>
           <TextField
+            id="admin-reason"
             label="理由（必填）"
             value={reason}
-            onChange={(event) => setReason(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setReason(next);
+              if (next.trim()) setReasonMissing(false);
+            }}
+            disabled={reasonSaving}
+            error={reasonMissing}
+            helperText={reasonMissing ? '必须填写理由。' : undefined}
             multiline
             minRows={3}
             fullWidth
             style={{ marginTop: 8 }}
             inputProps={{ 'data-testid': 'reason-input' }}
           />
+          {reasonError ? <Alert severity="error">{reasonError}</Alert> : null}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setReasonAction(null)}>取消</Button>
-          <Button variant="contained" onClick={() => void submitReason()} data-testid="reason-submit">
-            确认
+          <Button autoFocus disabled={reasonSaving} onClick={closeReason}>取消</Button>
+          <Button variant="contained" disabled={reasonSaving} onClick={() => void submitReason()} data-testid="reason-submit">
+            {reasonSaving ? '提交中…' : '确认'}
           </Button>
         </DialogActions>
       </Dialog>

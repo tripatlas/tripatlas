@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -87,6 +87,39 @@ const RESET_AVAILABLE_POLICY: OnlinePublicRegistrationPolicy = {
 };
 
 describe('注册策略与找回密码界面', () => {
+  it('登录与注册页签有名称和面板关联，方向键与 Home/End 切换选中项及焦点', async () => {
+    renderLogin(makeAuth());
+    const tablist = await screen.findByRole('tablist', { name: '登录与注册' });
+    const loginTab = within(tablist).getByRole('tab', { name: '登录' });
+    const registerTab = within(tablist).getByRole('tab', { name: '注册' });
+
+    const expectSelected = (active: HTMLElement, inactive: HTMLElement, name: string): void => {
+      const panel = screen.getByRole('tabpanel', { name });
+      expect(screen.getAllByRole('tabpanel')).toEqual([panel]);
+      expect(panel.id).toBe(active.getAttribute('aria-controls'));
+      expect(panel.getAttribute('aria-labelledby')).toBe(active.id);
+      expect(document.getElementById(inactive.getAttribute('aria-controls')!)?.hidden).toBe(true);
+      expect(active.getAttribute('aria-selected')).toBe('true');
+      expect(inactive.getAttribute('aria-selected')).toBe('false');
+      expect(active.tabIndex).toBe(0);
+      expect(inactive.tabIndex).toBe(-1);
+      expect(document.activeElement).toBe(active);
+    };
+
+    loginTab.focus();
+    expectSelected(loginTab, registerTab, '登录');
+    fireEvent.keyDown(loginTab, { key: 'ArrowRight' });
+    expectSelected(registerTab, loginTab, '注册');
+    fireEvent.keyDown(registerTab, { key: 'ArrowRight' });
+    expectSelected(loginTab, registerTab, '登录');
+    fireEvent.keyDown(loginTab, { key: 'ArrowLeft' });
+    expectSelected(registerTab, loginTab, '注册');
+    fireEvent.keyDown(registerTab, { key: 'Home' });
+    expectSelected(loginTab, registerTab, '登录');
+    fireEvent.keyDown(loginTab, { key: 'End' });
+    expectSelected(registerTab, loginTab, '注册');
+  });
+
   it('禁止注册时展示暂停提示并禁用注册提交', async () => {
     const auth = makeAuth({
       getRegistrationPolicy: vi.fn(async () => CLOSED_POLICY),
@@ -225,6 +258,44 @@ describe('注册策略与找回密码界面', () => {
       code: '123456',
       new_password: 'new-password-456',
     });
+    expect((await screen.findByTestId('login-notice')).textContent).toContain('密码已重置');
+  });
+
+  it('忘记密码：末字段回车只提交一次，不触发发送验证码或登录', async () => {
+    let finishReset!: (result: { message: string }) => void;
+    const confirmPasswordReset = vi.fn(() => new Promise<{ message: string }>((resolve) => {
+      finishReset = resolve;
+    }));
+    const requestPasswordReset = vi.fn();
+    const auth = makeAuth({
+      getRegistrationPolicy: vi.fn(async () => RESET_AVAILABLE_POLICY),
+      requestPasswordReset,
+      confirmPasswordReset,
+    });
+    renderLogin(auth);
+    fireEvent.click(await screen.findByRole('button', { name: '忘记密码？' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '忘记密码' }));
+    const newPassword = ['reset', 'test', 'fixture'].join('-');
+    fireEvent.change(dialog.getByTestId('forgot-email'), { target: { value: 'lin@example.com' } });
+    fireEvent.change(dialog.getByLabelText(/邮箱验证码/), { target: { value: '123456' } });
+    fireEvent.change(dialog.getByLabelText(/^新密码/), { target: { value: newPassword } });
+    const lastInput = dialog.getByLabelText(/确认新密码/);
+    fireEvent.change(lastInput, { target: { value: newPassword } });
+    lastInput.focus();
+
+    fireEvent.keyDown(lastInput, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(lastInput, { key: 'Enter', repeat: true });
+    expect(confirmPasswordReset).not.toHaveBeenCalled();
+    fireEvent.keyDown(lastInput, { key: 'Enter' });
+    fireEvent.keyDown(lastInput, { key: 'Enter' });
+    fireEvent.click(dialog.getByRole('button', { name: '重置中…' }));
+    expect(confirmPasswordReset).toHaveBeenCalledExactlyOnceWith({
+      email: 'lin@example.com', code: '123456', new_password: newPassword,
+    });
+    expect(requestPasswordReset).not.toHaveBeenCalled();
+    expect(auth.signIn).not.toHaveBeenCalled();
+
+    await act(async () => finishReset({ message: '密码已重置' }));
     expect((await screen.findByTestId('login-notice')).textContent).toContain('密码已重置');
   });
 });

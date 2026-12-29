@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { getPlanUiState, patchPlanUiState } from '../src/online/lib/planUiStore.js';
+import { createBackHandlerController } from '../src/online/lib/backHandler.js';
 import type { SyncPort } from '@tripatlas/core';
 import {
   CapabilityProvider,
@@ -280,6 +281,69 @@ describe('共享设置页（本地模式）', () => {
     expect(screen.queryByTestId('app-update-card')).toBeNull();
     expect(services.ai.getMyAiConfigs).not.toHaveBeenCalled();
     expect(services.sync!.readConnection).not.toHaveBeenCalled();
+  });
+
+  it('删除前核对同名空间的 ID，并在提交时重新核对名称及删除资格', async () => {
+    const { services } = makeServices();
+    const active = localSpace('space-active');
+    let target = localSpace('space-target', false);
+    const deleteSpace = vi.fn(async () => undefined);
+    services.workspace = { ...services.workspace!, listSpaces: async () => [active, target], deleteSpace };
+    renderSettings(services);
+    fireEvent.click(await screen.findByTestId('space-delete-space-target'));
+    const dialog = screen.getByRole('dialog', { name: '删除本地空间' });
+    expect(within(dialog).getByText('将删除的本地空间：家庭旅行')).toBeTruthy();
+    expect(within(dialog).getByText('空间 ID：space-target')).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: '取消' }));
+    const confirm = within(dialog).getByRole('button', { name: '确认删除「家庭旅行」' });
+
+    target = { ...target, name: '已改名空间' };
+    fireEvent.click(confirm);
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('目标空间已变更');
+    expect(deleteSpace).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    fireEvent.click(screen.getByTestId('space-delete-space-target'));
+    target = { ...target, bound: true };
+    fireEvent.click(screen.getByTestId('space-delete-confirm'));
+    expect((await within(screen.getByRole('dialog')).findByRole('alert')).textContent).toContain('不能删除');
+    expect(deleteSpace).not.toHaveBeenCalled();
+  });
+
+  it('删除请求期间连点与返回不会隐藏目标，写入失败可重试，刷新失败不会重复删除', async () => {
+    const { services } = makeServices();
+    const go = vi.fn();
+    const controller = createBackHandlerController({ getHistoryIdx: () => 1, go });
+    setHostPort({ ...defaultHost, backHandler: controller });
+    const active = localSpace('space-active');
+    const target = localSpace('space-target', false);
+    const listSpaces = vi.fn().mockResolvedValue([active, target]);
+    let rejectWrite!: (cause: Error) => void;
+    const deleteSpace = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectWrite = reject; }))
+      .mockImplementationOnce(async () => { listSpaces.mockRejectedValueOnce(new Error('刷新空间失败')); });
+    services.workspace = { ...services.workspace!, listSpaces, deleteSpace };
+    renderSettings(services);
+    fireEvent.click(await screen.findByTestId('space-delete-space-target'));
+    const confirm = screen.getByTestId('space-delete-confirm') as HTMLButtonElement;
+    await act(async () => { fireEvent.click(confirm); fireEvent.click(confirm); });
+    expect(deleteSpace).toHaveBeenCalledExactlyOnceWith('space-target');
+    expect(confirm.disabled).toBe(true);
+    const dialog = screen.getByRole('dialog');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await act(() => controller.dispatchBack());
+    expect(go).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBe(dialog);
+
+    await act(async () => rejectWrite(new Error('附件仍在使用')));
+    expect(within(dialog).getByRole('alert').textContent).toContain('附件仍在使用');
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(deleteSpace.mock.calls).toEqual([['space-target'], ['space-target']]);
+    expect(screen.queryByTestId('space-row-space-target')).toBeNull();
+    expect(screen.getByTestId('space-row-space-active')).toBeTruthy();
+    expect((await screen.findByTestId('spaces-error')).textContent).toContain('刷新空间失败');
+    expect(screen.getByTestId('spaces-notice').textContent).toContain('本地空间已删除');
   });
 
   it('恢复备份先预检并展示摘要，确认后才调用恢复并重新加载', async () => {

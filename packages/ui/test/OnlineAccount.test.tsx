@@ -1,20 +1,30 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SyncConnectionView, SyncPort, SyncStatusView } from '@tripatlas/core';
+import type { AiConfigProfileInput, AiConfigTestInput } from '@tripatlas/core/contracts/ai';
 import {
   AccountPage,
   OnlineAuthProvider,
   OnlineServicesProvider,
   SessionProvider,
+  getHostPort,
+  setHostPort,
   type AuthPort,
+  type OnlineAccountDeletionStatus,
   type OnlineServices,
   type AiConfigProfileView,
 } from '../src/online/index.js';
+import { createBackHandlerController } from '../src/online/lib/backHandler.js';
+import { AdminAiSettings } from '../src/online/components/AdminAiSettings.js';
 import { createStubServices } from './support/serviceStubs.js';
 
-afterEach(cleanup);
+const originalHost = getHostPort();
+afterEach(() => {
+  cleanup();
+  setHostPort(originalHost);
+});
 
 const PROFILE: AiConfigProfileView = {
   id: 'cfg-1',
@@ -80,14 +90,12 @@ const auth: AuthPort = {
   signOut: async () => undefined,
 };
 
-function renderAccount(services: OnlineServices, authPort: AuthPort = auth): void {
+function renderAccount(services: OnlineServices, authPort: AuthPort = auth, router?: ReturnType<typeof createMemoryRouter>): void {
   render(
     <OnlineAuthProvider auth={authPort}>
       <SessionProvider>
         <OnlineServicesProvider services={services}>
-          <MemoryRouter>
-            <AccountPage />
-          </MemoryRouter>
+          {router ? <RouterProvider router={router} /> : <MemoryRouter><AccountPage /></MemoryRouter>}
         </OnlineServicesProvider>
       </SessionProvider>
     </OnlineAuthProvider>,
@@ -226,6 +234,54 @@ describe('共享在线页面 · 个人管理（注入 AI/MCP 服务）', () => {
     await waitFor(() => expect(screen.getByTestId('account-deletion-status').textContent).toContain('未申请注销'));
   });
 
+  it.each([
+    { action: 'request', open: '申请注销账号', title: '确认申请注销账号？', safe: '取消', confirm: '确认申请注销' },
+    { action: 'cancel', open: '撤销注销申请', title: '撤销注销申请？', safe: '保留申请', confirm: '确认撤销' },
+  ] as const)('账号注销确认（$action）显示身份；在途写入锁住返回，失败可在同一框重试', async ({ action, open, title, safe, confirm }) => {
+    const none: OnlineAccountDeletionStatus = { status: 'none', requested_at: null, scheduled_at: null, cooling_off_days: 7, blockers: [] };
+    const pending: OnlineAccountDeletionStatus = { ...none, status: 'pending' };
+    const getStatus = vi.fn(async () => action === 'request' ? none : pending);
+    let rejectWrite!: (cause: Error) => void;
+    const write = vi.fn()
+      .mockImplementationOnce(() => new Promise<OnlineAccountDeletionStatus>((_resolve, reject) => { rejectWrite = reject; }))
+      .mockResolvedValueOnce(action === 'request' ? pending : none);
+    const otherAction = vi.fn();
+    const account = action === 'request' ? { getStatus, request: write, cancel: otherAction } : { getStatus, request: otherAction, cancel: write };
+    const router = createMemoryRouter([
+      { path: '/', element: <div>来源页面</div> },
+      { path: '/account', element: <AccountPage /> },
+    ], { initialEntries: ['/', '/account'] });
+    const go = vi.fn();
+    const controller = createBackHandlerController({ getHistoryIdx: () => 1, go });
+    setHostPort({ ...originalHost, backHandler: controller });
+    renderAccount({ ...makeServices(), account }, auth, router);
+
+    fireEvent.click(await screen.findByRole('button', { name: open }));
+    const dialog = screen.getByRole('dialog', { name: title });
+    expect(dialog.textContent).toContain('目标账号：小林（lin@example.com） · 账号 ID：u1');
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: safe }));
+    const confirmButton = within(dialog).getByRole('button', { name: confirm }) as HTMLButtonElement;
+    act(() => { fireEvent.click(confirmButton); fireEvent.click(confirmButton); });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(confirmButton.disabled).toBe(true);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await act(() => controller.dispatchBack());
+    expect(go).not.toHaveBeenCalled();
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe('/account');
+    expect(screen.getByRole('dialog')).toBe(dialog);
+
+    await act(async () => rejectWrite(new Error('服务暂时不可用')));
+    expect(within(dialog).getByRole('alert').textContent).toContain('服务暂时不可用');
+    fireEvent.click(confirmButton);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(otherAction).not.toHaveBeenCalled();
+    expect(screen.getByTestId('account-deletion-status').textContent).toContain(action === 'request' ? '已申请注销' : '未申请注销');
+    await act(() => router.navigate(-1));
+    expect(await screen.findByText('来源页面')).toBeTruthy();
+  });
+
   it('加载失败展示错误与重试', async () => {
     const services = makeServices({
       ai: { getMyAiConfigs: vi.fn().mockRejectedValueOnce(new Error('网络异常')).mockResolvedValueOnce([PROFILE]) },
@@ -282,5 +338,69 @@ describe('共享在线页面 · 个人管理（注入 AI/MCP 服务）', () => {
     expect(await screen.findByTestId('sync-panel')).toBeTruthy();
     expect(await screen.findByTestId('sync-connection-summary')).toBeTruthy();
     expect(screen.getByTestId('sync-now')).toBeTruthy();
+  });
+});
+
+describe('在线 AI 配置测试保留未保存的编辑', () => {
+  it.each(['personal', 'platform'] as const)('%s 使用已保存的凭证测试后，仍可保存刚编辑的名称', async (scope) => {
+    let profile = { ...PROFILE, updated_by: null };
+    const list = vi.fn(async () => [profile]);
+    const testedAt = '2026-01-02T00:00:00.000Z';
+    const test = vi.fn(async (_input: AiConfigTestInput) => {
+      profile = { ...profile, last_test: { ok: true, code: null, tested_at: testedAt } };
+      return { ok: true, code: null, message: 'ok', latency_ms: 12, tested_at: testedAt };
+    });
+    const update = vi.fn(async (_id: string, input: AiConfigProfileInput) => {
+      profile = { ...profile, name: input.name ?? profile.name };
+      return profile;
+    });
+    const services = makeServices({ ai: { getMyAiConfigs: list, testMyAiConfig: test, updateMyAiConfig: update } });
+    const prefix = scope === 'personal' ? 'my-ai' : 'admin-ai';
+    if (scope === 'personal') {
+      renderAccount(services);
+    } else {
+      render(
+        <OnlineServicesProvider services={{
+          ...services,
+          admin: {
+            ...services.admin,
+            getAiConfigs: list,
+            testAiConfig: test,
+            updateAiConfig: update,
+            getAiSettings: async () => ({
+              daily_limit: 10,
+              max_concurrency: 1,
+              geocode_during_generation: false,
+              geocoding_providers: [],
+              updated_at: null,
+              updated_by: null,
+            }),
+          },
+        }}>
+          <AdminAiSettings />
+        </OnlineServicesProvider>,
+      );
+      fireEvent.change(await screen.findByTestId('admin-ai-daily-limit'), { target: { value: '24' } });
+    }
+
+    const name = (await screen.findByTestId(`${prefix}-name`)) as HTMLInputElement;
+    expect(name.value).toBe('默认配置');
+    fireEvent.change(name, { target: { value: '出行主力配置' } });
+    fireEvent.click(screen.getByTestId(`${prefix}-test`));
+    expect((await screen.findByTestId(`${prefix}-test-result`)).textContent).toContain('连接成功（12 ms）');
+    await waitFor(() => expect(screen.getByTestId(`${prefix}-status`).textContent).toContain('最近测试：通过'));
+    expect(test).toHaveBeenCalledWith(expect.objectContaining({ config_id: 'cfg-1', model: 'model-a' }));
+    expect(test.mock.calls[0]?.[0]).not.toHaveProperty('api_key');
+    expect(update).not.toHaveBeenCalled();
+    expect(name.value).toBe('出行主力配置');
+    if (scope === 'platform') {
+      expect((screen.getByTestId('admin-ai-daily-limit') as HTMLInputElement).value).toBe('24');
+    } else {
+      expect(screen.getByTestId('my-ai-dirty')).toBeTruthy();
+    }
+
+    fireEvent.click(screen.getByTestId(`${prefix}-save`));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('cfg-1', expect.objectContaining({ name: '出行主力配置' })));
+    expect((await screen.findByTestId(`${prefix}-notice`)).textContent).toContain('已保存');
   });
 });

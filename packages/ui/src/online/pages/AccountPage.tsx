@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
@@ -19,6 +20,7 @@ import { McpAccessCard } from '../components/McpAccessCard.js';
 import { AppUpdateCard } from '../components/AppUpdateCard.js';
 import { ClientDownloadCard } from '../components/ClientDownloadCard.js';
 import { SignOutDialog } from '../components/SignOutDialog.js';
+import { RouteLeaveGuard } from '../components/RouteLeaveGuard.js';
 import { SyncPanel } from './SyncPanel.js';
 import { useSession } from '../session.js';
 import { useOnlineServices } from '../services.js';
@@ -31,6 +33,7 @@ import { returnIntentFromState, returnToSourceEntry, sanitizeReturnTo } from '..
 /** 个人管理页。 */
 export function AccountPage(): JSX.Element {
   const { session, signOut } = useSession();
+  const user = session?.user;
   const services = useOnlineServices();
   const location = useLocation();
   const navigate = useNavigate();
@@ -53,8 +56,9 @@ export function AccountPage(): JSX.Element {
   const [deletionSaving, setDeletionSaving] = useState(false);
   const [deletionError, setDeletionError] = useState<string | null>(null);
   const [deletionNotice, setDeletionNotice] = useState<string | null>(null);
-  const [confirmDeletion, setConfirmDeletion] = useState(false);
-  const [confirmCancelDeletion, setConfirmCancelDeletion] = useState(false);
+  const [deletionTarget, setDeletionTarget] = useState<{ action: 'request' | 'cancel'; userId: string } | null>(null);
+  const deletionBusyRef = useRef(false);
+  const deletionAction = deletionTarget?.userId === user?.id ? deletionTarget?.action : undefined;
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -97,43 +101,41 @@ export function AccountPage(): JSX.Element {
     Boolean(taskReturnTo),
   );
 
-  const handleRequestDeletion = async (): Promise<void> => {
-    if (!services.account) return;
-    setDeletionSaving(true);
+  const openDeletionConfirmation = (action: 'request' | 'cancel'): void => {
+    if (!user || deletionBusyRef.current) return;
     setDeletionError(null);
-    setDeletionNotice(null);
-    try {
-      const next = await services.account.request();
-      setDeletionStatus(next);
-      setConfirmDeletion(false);
-      setDeletionNotice('已提交注销申请，冷静期内可随时撤销。');
-    } catch (cause) {
-      setDeletionError(cause instanceof Error ? cause.message : String(cause));
-      setConfirmDeletion(false);
-      try {
-        setDeletionStatus(await services.account.getStatus());
-      } catch {
-        // 刷新阻塞项失败不影响展示本次错误。
-      }
-    } finally {
-      setDeletionSaving(false);
-    }
+    setDeletionTarget({ action, userId: user.id });
   };
 
-  const handleCancelDeletion = async (): Promise<void> => {
-    if (!services.account) return;
+  const closeDeletionConfirmation = (): void => {
+    if (!deletionBusyRef.current) setDeletionTarget(null);
+  };
+
+  const handleDeletion = async (): Promise<void> => {
+    const account = services.account;
+    if (!account || !deletionAction || !deletionStatus || deletionBusyRef.current) return;
+    const requesting = deletionAction === 'request';
+    if (requesting ? deletionStatus.status !== 'none' || deletionStatus.blockers.length > 0 : deletionStatus.status !== 'pending') return;
+    deletionBusyRef.current = true;
     setDeletionSaving(true);
     setDeletionError(null);
     setDeletionNotice(null);
     try {
-      const next = await services.account.cancel();
+      const next = await (requesting ? account.request() : account.cancel());
       setDeletionStatus(next);
-      setConfirmCancelDeletion(false);
-      setDeletionNotice('已撤销注销申请，账号保持正常可用。');
+      setDeletionTarget(null);
+      setDeletionNotice(requesting ? '已提交注销申请，冷静期内可随时撤销。' : '已撤销注销申请，账号保持正常可用。');
     } catch (cause) {
       setDeletionError(cause instanceof Error ? cause.message : String(cause));
-      setConfirmCancelDeletion(false);
+      if (requesting) {
+        try {
+          setDeletionStatus(await account.getStatus());
+        } catch {
+          // 刷新阻塞项失败不影响展示本次错误。
+        }
+      }
     } finally {
+      deletionBusyRef.current = false;
       setDeletionSaving(false);
     }
   };
@@ -151,9 +153,9 @@ export function AccountPage(): JSX.Element {
     }
   };
 
-  const user = session?.user;
   return (
     <div style={{ maxWidth: 860, margin: '0 auto' }} data-testid="account-page">
+      <RouteLeaveGuard shouldBlock={() => deletionBusyRef.current} onBlocked={async () => false} />
       <TaskReturnBar />
       <h1 style={{ margin: '0 0 14px', fontSize: 20 }}>个人管理</h1>
 
@@ -314,15 +316,6 @@ export function AccountPage(): JSX.Element {
               <div className="ta-small ta-muted" style={{ marginBottom: 12 }}>
                 注销申请有冷静期，到期后系统会吊销登录态与设备凭证、解除协作账号链接并匿名化账号信息；个人 AI 配置等个人数据会同时清除。
               </div>
-              {deletionError ? (
-                <div
-                  className="ta-notice ta-notice--danger"
-                  style={{ marginBottom: 10 }}
-                  data-testid="account-deletion-error"
-                >
-                  {deletionError}
-                </div>
-              ) : null}
               {deletionNotice ? (
                 <div
                   className="ta-notice ta-notice--info"
@@ -336,8 +329,8 @@ export function AccountPage(): JSX.Element {
                 {deletionStatus.status === 'pending' ? (
                   <Button
                     variant="outlined"
-                    onClick={() => setConfirmCancelDeletion(true)}
-                    disabled={deletionSaving}
+                    onClick={() => openDeletionConfirmation('cancel')}
+                    disabled={deletionSaving || !user}
                     data-testid="account-deletion-cancel"
                   >
                     撤销注销申请
@@ -346,11 +339,8 @@ export function AccountPage(): JSX.Element {
                   <Button
                     variant="outlined"
                     color="error"
-                    onClick={() => {
-                      setDeletionError(null);
-                      setConfirmDeletion(true);
-                    }}
-                    disabled={deletionSaving || deletionStatus.blockers.length > 0}
+                    onClick={() => openDeletionConfirmation('request')}
+                    disabled={deletionSaving || !user || deletionStatus.blockers.length > 0}
                     data-testid="account-deletion-request"
                   >
                     申请注销账号
@@ -373,45 +363,36 @@ export function AccountPage(): JSX.Element {
         onConfirm={() => void handleSignOut()}
       />
 
-      <Dialog open={confirmDeletion} onClose={() => setConfirmDeletion(false)}>
-        <DialogTitle>确认申请注销账号？</DialogTitle>
+      <Dialog open={deletionAction !== undefined} onClose={closeDeletionConfirmation}>
+        <DialogTitle>{deletionAction === 'cancel' ? '撤销注销申请？' : '确认申请注销账号？'}</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            提交后进入 {deletionStatus?.cooling_off_days ?? 7} 天冷静期，期间可随时撤销申请；
-            到期后账号会被匿名化并无法恢复，所有登录态、设备凭证与协作账号链接都会被清除。
-            请确认名下计划已转移或彻底删除。
+            目标账号：{user?.display_name}{user?.email ? `（${user.email}）` : ''} · 账号 ID：{user?.id}
           </DialogContentText>
+          {deletionAction === 'cancel' ? (
+            <DialogContentText>撤销后账号保持正常可用，之后仍可重新提交注销申请。</DialogContentText>
+          ) : (
+            <DialogContentText>
+              提交后进入 {deletionStatus?.cooling_off_days ?? 7} 天冷静期，期间可随时撤销申请；
+              到期后账号会被匿名化并无法恢复，所有登录态、设备凭证与协作账号链接都会被清除。
+              请确认名下计划已转移或彻底删除。
+            </DialogContentText>
+          )}
+          {deletionError ? <Alert severity="error" data-testid="account-deletion-error">{deletionError}</Alert> : null}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirmDeletion(false)} disabled={deletionSaving}>
-            取消
+          <Button autoFocus onClick={closeDeletionConfirmation} disabled={deletionSaving}>
+            {deletionAction === 'cancel' ? '保留申请' : '取消'}
           </Button>
           <Button
-            color="error"
-            onClick={() => void handleRequestDeletion()}
-            disabled={deletionSaving}
-            data-testid="account-deletion-confirm"
+            color={deletionAction === 'cancel' ? 'primary' : 'error'}
+            onClick={() => void handleDeletion()}
+            disabled={deletionSaving || !deletionStatus || (deletionAction === 'cancel'
+              ? deletionStatus.status !== 'pending'
+              : deletionStatus.status !== 'none' || deletionStatus.blockers.length > 0)}
+            data-testid={deletionAction === 'cancel' ? 'account-deletion-cancel-confirm' : 'account-deletion-confirm'}
           >
-            确认申请注销
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      <Dialog open={confirmCancelDeletion} onClose={() => setConfirmCancelDeletion(false)}>
-        <DialogTitle>撤销注销申请？</DialogTitle>
-        <DialogContent>
-          <DialogContentText>撤销后账号保持正常可用，之后仍可重新提交注销申请。</DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirmCancelDeletion(false)} disabled={deletionSaving}>
-            保留申请
-          </Button>
-          <Button
-            onClick={() => void handleCancelDeletion()}
-            disabled={deletionSaving}
-            data-testid="account-deletion-cancel-confirm"
-          >
-            确认撤销
+            {deletionSaving ? '提交中…' : deletionAction === 'cancel' ? '确认撤销' : '确认申请注销'}
           </Button>
         </DialogActions>
       </Dialog>

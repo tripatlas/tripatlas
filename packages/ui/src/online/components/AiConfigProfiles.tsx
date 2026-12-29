@@ -395,7 +395,12 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
       setTestResult(result);
       if (selected?.has_key && !form.api_key.trim()) {
         try {
-          await load(selected.id);
+          const latest = (await adapter.list()).find((profile) => profile.id === selected.id);
+          if (latest) {
+            setProfiles((current) => current.map((profile) =>
+              profile.id === selected.id ? { ...profile, last_test: latest.last_test } : profile,
+            ));
+          }
         } catch {
           // 最近测试时间只是附加信息。
         }

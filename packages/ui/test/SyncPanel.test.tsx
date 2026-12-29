@@ -114,6 +114,34 @@ function makeSync() {
   return { sync: sync as unknown as SyncPort, beginBind, confirmBind };
 }
 
+describe('SyncPanel 初始状态读取', () => {
+  afterEach(cleanup);
+
+  it.each(['readConnection', 'readStatus'] as const)('%s 失败后保留未知状态，重试成功后清除错误', async (read) => {
+    const { sync } = makeSync();
+    vi.mocked(sync[read]).mockRejectedValueOnce(new Error('同步状态暂时无法读取'));
+
+    render(
+      <MemoryRouter>
+        <SyncPanel sync={sync} />
+      </MemoryRouter>,
+    );
+
+    expect((await screen.findByRole('alert')).textContent).toContain('同步状态暂时无法读取');
+    expect(screen.queryByText('正在读取同步状态…')).toBeNull();
+    expect(screen.queryByText(/绑定状态：/)).toBeNull();
+    expect(screen.queryByTestId('sync-bind-begin')).toBeNull();
+    expect(sync[read]).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }));
+    expect(await screen.findByText(/绑定状态：未绑定/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: '重试读取' })).toBeNull();
+    expect(sync.readConnection).toHaveBeenCalledTimes(2);
+    expect(sync.readStatus).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('SyncPanel 绑定预览过期', () => {
   afterEach(() => cleanup());
   it('确认时遇到 PREVIEW_STALE 会重新预览并要求再次确认，不静默重试确认', async () => {

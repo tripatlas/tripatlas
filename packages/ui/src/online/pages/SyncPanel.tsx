@@ -97,6 +97,8 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
   );
   const [lastPass, setLastPass] = useState<SyncPassResultView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [retryingRead, setRetryingRead] = useState(false);
   const [notice, setNoticeState] = useState<string | null>(() => readOutcome(sync).notice);
   const commitBindResult = useCallback(
     (next: SyncBindResultView | null): void => {
@@ -126,17 +128,25 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
 
   const refresh = useCallback(async (): Promise<void> => {
     const id = ++requestId.current;
-    const [nextConnection, nextStatus, nextConflicts] = await Promise.all([
-      sync.readConnection(),
-      sync.readStatus(),
-      sync.listConflicts().catch(() => []),
-    ]);
+    let snapshot: [SyncConnectionView, SyncStatusView, SyncConflictView[]];
+    try {
+      snapshot = await Promise.all([
+        sync.readConnection(),
+        sync.readStatus(),
+        sync.listConflicts().catch(() => []),
+      ]);
+    } catch (cause) {
+      if (id === requestId.current) setReadError(describeLocalSyncError(cause));
+      return;
+    }
     if (id !== requestId.current) return;
+    const [nextConnection, nextStatus, nextConflicts] = snapshot;
     setConnection(nextConnection);
     setStatus(nextStatus);
     setConflicts(nextConflicts);
-    if (nextConnection.serverUrl) setServerUrl((prev) => prev || nextConnection.serverUrl || '');
-    if (nextConnection.phase === 'connected_signed_in' && !nextConnection.requiresRelogin) {
+    setReadError(null);
+    if (nextConnection?.serverUrl) setServerUrl((prev) => prev || nextConnection.serverUrl || '');
+    if (nextConnection?.phase === 'connected_signed_in' && !nextConnection.requiresRelogin) {
       try {
         const nextDevices = await sync.listDevices();
         if (id === requestId.current) {
@@ -155,13 +165,14 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
     }
   }, [sync]);
 
-  const refreshSafe = useCallback(async (): Promise<void> => {
+  const retryRead = async (): Promise<void> => {
+    setRetryingRead(true);
     try {
       await refresh();
-    } catch (cause) {
-      setError(describeLocalSyncError(cause));
+    } finally {
+      setRetryingRead(false);
     }
-  }, [refresh]);
+  };
 
   useEffect(() => {
     const syncOutcome = (): void => {
@@ -171,14 +182,17 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
     };
     syncOutcome();
     const unsubscribe = subscribeOutcome(sync, syncOutcome);
-    void refreshSafe();
-    return unsubscribe;
-  }, [refreshSafe, sync]);
+    void refresh();
+    return () => {
+      requestId.current += 1;
+      unsubscribe();
+    };
+  }, [refresh, sync]);
 
   useEffect(() => {
     const handle = (event: SyncChangeEvent): void => {
       if (event.type === 'data-changed' || event.type === 'binding' || event.type === 'conflict') {
-        void refreshSafe();
+        void refresh();
         if (event.type === 'data-changed') {
           if (event.removedPlanIds && event.removedPlanIds.length > 0) {
             setNotice(`已清理 ${event.removedPlanIds.length} 个共享计划本地副本（成员移除、账号解绑或计划不可用）。`);
@@ -192,7 +206,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
       }
     };
     return sync.subscribe(handle);
-  }, [sync, refreshSafe, onDataChanged]);
+  }, [sync, refresh, onDataChanged]);
 
   const run = async (action: () => Promise<void>): Promise<void> => {
     setBusy(true);
@@ -326,7 +340,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
       const pass = await sync.syncNow({ reason: 'manual' });
       setLastPass(pass);
       if (pass.notices && pass.notices.length > 0) setNotice(pass.notices.join(' '));
-      await refreshSafe();
+      await refresh();
     });
   };
 
@@ -368,19 +382,35 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
     });
   };
 
-  if (!connection) {
+  const readFailure = readError ? (
+    <Alert severity="error" data-testid="sync-read-error">
+      <div>读取同步状态失败：{readError}</div>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={() => void retryRead()}
+        disabled={busy || retryingRead}
+      >
+        重试读取
+      </Button>
+    </Alert>
+  ) : null;
+
+  if (!connection || !status) {
     return (
       <Paper variant="outlined" sx={{ p: 2 }} data-testid="sync-panel">
-        <Typography variant="body2" color="text.secondary">
-          正在读取同步状态…
-        </Typography>
+        {readFailure ?? (
+          <Typography variant="body2" color="text.secondary">
+            正在读取同步状态…
+          </Typography>
+        )}
       </Paper>
     );
   }
 
   const signedOut = connection.phase === 'connected_signed_out' || connection.requiresRelogin;
   const signedIn = connection.phase === 'connected_signed_in' && !connection.requiresRelogin;
-  const bound = status?.binding === 'bound';
+  const bound = status.binding === 'bound';
   const activeDevices = devices
     .filter((device) => !device.revokedAt)
     .sort((left, right) => Number(right.isThisDevice) - Number(left.isThisDevice));
@@ -422,6 +452,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
           </Typography>
         </div>
 
+        {readFailure}
         {error ? (
           <Alert severity="error" onClose={() => setError(null)} data-testid="sync-error">
             {error}
@@ -659,7 +690,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
               size="small"
               variant="outlined"
               sx={{ mt: 1 }}
-              onClick={() => void refreshSafe()}
+              onClick={() => void refresh()}
               disabled={busy}
               data-testid="sync-devices-retry"
             >

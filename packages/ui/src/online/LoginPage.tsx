@@ -14,7 +14,7 @@
  * - 忘记密码使用邮箱验证码重置（不受注册策略限制，但要求邮件服务已验证）。
  */
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -34,9 +34,11 @@ import { isOnlineAccountBannedError, useSession } from './session.js';
 import { ClientDownloadLink } from './components/ClientDownloadCard.js';
 import { SlidingTabList } from './components/SlidingTabs.js';
 import { useTabSlide } from './hooks/useTabSlide.js';
+import { handleHorizontalTabKeys } from './lib/tabKeyboard.js';
 
 /** 当前表单：登录 or 注册。 */
-type AuthTab = 'login' | 'register';
+const AUTH_TABS = ['login', 'register'] as const;
+type AuthTab = (typeof AUTH_TABS)[number];
 
 const DEFAULT_POLICY: OnlinePublicRegistrationPolicy = {
   mode: 'open',
@@ -93,7 +95,11 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
   const location = useLocation();
 
   const [tab, setTab] = useState<AuthTab>(initialTab ?? 'login');
-  const formSlideClass = useTabSlide(tab, ['login', 'register']);
+  const authId = useId();
+  const tabIdPrefix = `${authId}-tab`;
+  const panelIdPrefix = `${authId}-panel`;
+  const forgotTitleId = `${authId}-forgot-title`;
+  const formSlideClass = useTabSlide(tab, AUTH_TABS);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -171,6 +177,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
   const [forgotCodeBusy, setForgotCodeBusy] = useState(false);
   const [forgotCooldown, setForgotCooldown] = useState(0);
   const [forgotSubmitting, setForgotSubmitting] = useState(false);
+  const forgotSubmitInFlight = useRef(false);
   const [forgotNotice, setForgotNotice] = useState<string | null>(null);
   const [forgotError, setForgotError] = useState<string | null>(null);
   useEffect(() => {
@@ -393,6 +400,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
   };
 
   const handleForgotSubmit = async (): Promise<void> => {
+    if (forgotSubmitInFlight.current) return;
     setForgotError(null);
     const trimmedEmail = forgotEmail.trim();
     const trimmedCode = forgotCode.trim();
@@ -416,6 +424,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
       setForgotError('当前环境不支持找回密码');
       return;
     }
+    forgotSubmitInFlight.current = true;
     setForgotSubmitting(true);
     try {
       const result = await confirmPasswordReset({
@@ -431,6 +440,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
     } catch (cause) {
       setForgotError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      forgotSubmitInFlight.current = false;
       setForgotSubmitting(false);
     }
   };
@@ -450,10 +460,19 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
         </div>
 
         {/* 登录 / 注册切换 */}
-        <SlidingTabList activeKey={tab} role="tablist" style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
+        <SlidingTabList
+          activeKey={tab}
+          role="tablist"
+          aria-label="登录与注册"
+          onKeyDown={(event) => handleHorizontalTabKeys(event, AUTH_TABS, tab, switchTab, tabIdPrefix)}
+          style={{ display: 'flex', gap: 8, marginBottom: 18 }}
+        >
           <Button
             role="tab"
+            id={`${tabIdPrefix}-login`}
             aria-selected={tab === 'login'}
+            aria-controls={`${panelIdPrefix}-login`}
+            tabIndex={tab === 'login' ? 0 : -1}
             variant={tab === 'login' ? 'contained' : 'outlined'}
             size="small"
             fullWidth
@@ -464,7 +483,10 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
           </Button>
           <Button
             role="tab"
+            id={`${tabIdPrefix}-register`}
             aria-selected={tab === 'register'}
+            aria-controls={`${panelIdPrefix}-register`}
+            tabIndex={tab === 'register' ? 0 : -1}
             variant={tab === 'register' ? 'contained' : 'outlined'}
             size="small"
             fullWidth
@@ -483,8 +505,15 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
           登录框是自动填充的高发区，所以这里把标签固定成「已浮动」：
           标签永远在边框缺口上，不会和输入内容抢同一行。
         */}
-        {tab === 'login' ? (
-          <form onSubmit={(event) => void handleSubmit(event)} className={formSlideClass}>
+        <form
+          id={`${panelIdPrefix}-login`}
+          role="tabpanel"
+          aria-labelledby={`${tabIdPrefix}-login`}
+          hidden={tab !== 'login'}
+          onSubmit={(event) => void handleSubmit(event)}
+          className={formSlideClass}
+        >
+          {tab === 'login' ? (
             <div className="ta-auth-form-fields">
               {loginNotice ? (
                 <div className="ta-notice ta-notice--info" data-testid="login-notice">
@@ -540,9 +569,17 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
                 </Button>
               ) : null}
             </div>
-          </form>
-        ) : (
-          <form onSubmit={(event) => void handleRegister(event)} className={formSlideClass}>
+          ) : null}
+        </form>
+        <form
+          id={`${panelIdPrefix}-register`}
+          role="tabpanel"
+          aria-labelledby={`${tabIdPrefix}-register`}
+          hidden={tab !== 'register'}
+          onSubmit={(event) => void handleRegister(event)}
+          className={formSlideClass}
+        >
+          {tab === 'register' ? (
             <div className="ta-auth-form-fields">
               {!policy.registration_enabled ? (
                 <div className="ta-notice ta-notice--warn" data-testid="register-closed">
@@ -690,8 +727,8 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
                 新账号默认为普通用户；管理员权限只能由服务端授予（环境变量或平台治理页）。
               </div>
             </div>
-          </form>
-        )}
+          ) : null}
+        </form>
 
         <div className="ta-notice ta-notice--info ta-auth-tip">
           <div>
@@ -702,8 +739,14 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
       </Paper>
 
       {/* 忘记密码：邮箱验证码重置 */}
-      <Dialog open={forgotOpen} onClose={() => (forgotSubmitting ? undefined : setForgotOpen(false))} maxWidth="xs" fullWidth>
-        <DialogTitle>忘记密码</DialogTitle>
+      <Dialog
+        open={forgotOpen}
+        onClose={() => (forgotSubmitting ? undefined : setForgotOpen(false))}
+        maxWidth="xs"
+        fullWidth
+        aria-labelledby={forgotTitleId}
+      >
+        <DialogTitle id={forgotTitleId}>忘记密码</DialogTitle>
         <DialogContent>
           <div className="ta-muted ta-small" style={{ marginBottom: 12 }}>
             通过邮箱验证码重置密码。验证码 10 分钟内有效；重置成功后所有设备需重新登录。
@@ -775,6 +818,11 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
               type="password"
               value={forgotConfirm}
               onChange={(event) => setForgotConfirm(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                event.preventDefault();
+                if (!event.repeat) void handleForgotSubmit();
+              }}
               required
               fullWidth
               size="small"

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -157,6 +157,51 @@ describe('在线共享页面通过注入服务完成用例', () => {
     fireEvent.click(screen.getByTestId('invite-accept'));
     const error = await screen.findByTestId('invite-error');
     expect(error.textContent).toContain('邀请链接已过期或已失效');
+  });
+
+  it.each(['先成功', '延迟成功', '延迟失败'] as const)('同路由切换邀请：A %s不影响 B 的手动确认', async (outcome) => {
+    const memberA = { id: 'mem-a', plan_id: 'plan-a', display_name: '成员甲', role: 'participant' as const };
+    const memberB = { id: 'mem-b', plan_id: 'plan-b', display_name: '成员乙', role: 'participant' as const };
+    let resolveA!: (member: typeof memberA) => void;
+    let rejectA!: (cause: Error) => void;
+    const pendingA = new Promise<typeof memberA>((resolve, reject) => {
+      resolveA = resolve;
+      rejectA = reject;
+    });
+    const acceptInvitation = vi.fn((token: string) => token === 'invitation-a' ? pendingA : Promise.resolve(memberB));
+    render(
+      <OnlineServicesProvider services={makeServices({ members: { acceptInvitation } })}>
+        <MemoryRouter initialEntries={['/invite/invitation-a']}>
+          <Link to="/invite/invitation-b">前往邀请 B</Link>
+          <Routes>
+            <Route path="/invite/:token" element={<InviteAcceptPage />} />
+          </Routes>
+        </MemoryRouter>
+      </OnlineServicesProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '接受邀请' }));
+    expect(acceptInvitation).toHaveBeenCalledExactlyOnceWith('invitation-a');
+    if (outcome === '先成功') {
+      resolveA(memberA);
+      expect((await screen.findByTestId('invite-open-plan')).getAttribute('href')).toBe('/plans/plan-a');
+    }
+
+    fireEvent.click(screen.getByRole('link', { name: '前往邀请 B' }));
+    const acceptB = screen.getByRole('button', { name: '接受邀请' }) as HTMLButtonElement;
+    expect(acceptB.disabled).toBe(false);
+    expect(screen.queryByTestId('invite-open-plan')).toBeNull();
+
+    await act(async () => {
+      if (outcome === '延迟成功') resolveA(memberA);
+      if (outcome === '延迟失败') rejectA(new Error('邀请 A 处理失败'));
+    });
+    expect(screen.queryByTestId('invite-open-plan')).toBeNull();
+    expect(screen.queryByTestId('invite-error')).toBeNull();
+    expect(acceptInvitation).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(acceptB);
+    expect((await screen.findByTestId('invite-open-plan')).getAttribute('href')).toBe('/plans/plan-b');
+    expect(acceptInvitation).toHaveBeenNthCalledWith(2, 'invitation-b');
   });
 
   it('计划列表通过注入服务加载、删除后可撤销恢复', async () => {
