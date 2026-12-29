@@ -169,6 +169,8 @@ export const appTheme: Theme = createTheme({
           fontSize: 13.5,
           minHeight: 42,
           paddingInline: 12,
+          // Tabs 的滚动容器会裁切外轮廓；内收并避开底部选中指示条。
+          '&.Mui-focusVisible': { outlineOffset: -5 },
         },
       },
     },

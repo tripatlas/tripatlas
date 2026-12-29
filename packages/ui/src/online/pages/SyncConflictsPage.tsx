@@ -234,7 +234,7 @@ export function SyncConflictsPage(): JSX.Element {
     }
   }
 
-  const loadingBlock = state.loading;
+  const loadingBlock = state.loading || (!permissions.ready && !noAccess && !permissions.error && !state.error);
   const showResults = !state.loading && !state.error && state.data && permissions.ready && !permissions.error;
   const showHeader = !noAccess;
 
@@ -251,7 +251,7 @@ export function SyncConflictsPage(): JSX.Element {
               size="small"
               className="ta-touch-target"
               onClick={state.reload}
-              disabled={state.loading}
+              disabled={loadingBlock}
               data-testid="sync-conflicts-refresh"
             >
               刷新
@@ -265,9 +265,10 @@ export function SyncConflictsPage(): JSX.Element {
         sx={{ maxWidth: 960, mx: 'auto', width: '100%', px: { xs: 2, md: 3 }, pt: 0, pb: 3 }}
         data-testid="sync-conflicts-page"
       >
-      {loadingBlock || (!permissions.ready && !noAccess && !permissions.error && !state.error) ? (
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-          <CircularProgress />
+      {loadingBlock ? (
+        <Box role="status" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.5, py: 6 }}>
+          <CircularProgress size={20} aria-hidden="true" />
+          <Typography variant="body2">{state.loading ? '正在读取同步冲突…' : '正在核对处理权限…'}</Typography>
         </Box>
       ) : null}
 

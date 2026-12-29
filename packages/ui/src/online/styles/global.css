@@ -69,16 +69,17 @@ a:hover{
 }
 
 @media (prefers-reduced-motion: reduce){
-  :is(button, a[href], summary, [role="button"], .MuiButtonBase-root){
-    transition-duration: 0s !important;
+  *, *::before, *::after{
+    transition: none !important;
+    animation: none !important;
   }
   .MuiTouchRipple-root{
     display: none;
   }
-  .MuiButtonBase-root:active:not(.Mui-disabled){
+  .MuiButtonBase-root:active:not(.Mui-disabled, [aria-disabled="true"]){
     filter: brightness(.9);
   }
-  .ta-pe-group__summary:active{
+  .ta-pe-group__summary, .ta-plancard{
     transform: none !important;
   }
 }
@@ -1144,9 +1145,6 @@ article.daycard > .ta-rec__panel{
   to{ transform: rotate(360deg); }
 }
 
-@media (prefers-reduced-motion: reduce){
-  .ta-map-loading::before{ animation: none; }
-}
 
 /* 地图点击看板（落点 / 看点）：默认锚定在标记上方，贴边时翻转并夹在容器内 */
 .ta-map-popup{
@@ -1191,9 +1189,6 @@ article.daycard > .ta-rec__panel{
 }
 .ta-map-popup{
   animation: ta-map-popup-in 0.16s ease-out;
-}
-@media (prefers-reduced-motion: reduce){
-  .ta-map-popup{ animation: none; }
 }
 .ta-map-popup__head{ display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 .ta-map-popup__head b{ flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; }
@@ -1960,12 +1955,6 @@ article.daycard > .ta-rec__panel{
   white-space: pre-wrap;
 }
 
-.ta-change-line__before{
-  color: var(--muted, var(--ink));
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent);
-}
-
 .ta-change-line__arrow{
   color: var(--accent);
   font-weight: 600;
@@ -1985,7 +1974,6 @@ article.daycard > .ta-rec__panel{
 
 .ta-change-line--removed .ta-change-line__value{
   color: var(--muted, var(--ink));
-  text-decoration: line-through;
 }
 
 .ta-preview-pane{
@@ -2562,10 +2550,6 @@ article.daycard > .ta-rec__panel{
   color: var(--card);
 }
 
-.ta-change-line--removed .ta-change-line__mark{
-  background: var(--city);
-}
-
 .ta-itinerary-view{
   display: flex;
   flex-direction: column;
@@ -2687,12 +2671,6 @@ article.daycard > .ta-rec__panel{
   }
 }
 
-@media (prefers-reduced-motion: reduce){
-  *{
-    transition: none !important;
-    animation: none !important;
-  }
-}
 
 /* ── 计划页草稿 Tab ───────────────────────────────────────────── */
 
@@ -3658,9 +3636,13 @@ article.daycard > .ta-rec__panel{
   background: transparent;
 }
 
-.ta-change-line--removed .ta-change-line__before{
+.ta-change-line--removed .ta-change-line__before,
+.ta-apply-diff__line--removed .ta-apply-diff__value{
   text-decoration: line-through;
   text-decoration-thickness: 1px;
+}
+
+.ta-change-line--removed .ta-change-line__before{
   flex: 1 1 auto;
   padding: 0;
   background: transparent;
@@ -3907,10 +3889,6 @@ article.daycard > .ta-rec__panel{
   background: var(--soft);
 }
 
-.ta-change-line__jump:focus-visible{
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 
 /* 改前 / 改后固定切换条：吸在页签下方，滚动中始终可见并标明当前查看侧 */
 .ta-review-tabs{
@@ -4842,10 +4820,6 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   cursor: not-allowed;
 }
 
-.ta-coord-status:focus-visible{
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 
 .ta-coord-status__icon{
   flex: none;
@@ -5051,11 +5025,11 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   opacity: 1;
   color: var(--ink);
   background: var(--soft);
-  outline: none;
 }
 
 .trip-render-host .ti-edit-drag-handle:focus-visible{
-  box-shadow: 0 0 0 2px var(--accent-line);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .trip-render-host .ti-edit-drag-handle:active{
@@ -5839,7 +5813,6 @@ body.ti-edit-drag-active{
   line-height: 1.6;
   color: var(--accent);
   cursor: pointer;
-  outline: none;
   user-select: none;
   -webkit-appearance: none;
   appearance: none;
@@ -5858,10 +5831,6 @@ body.ti-edit-drag-active{
   transform: scale(.97);
 }
 
-.ta-pe-group__summary:active{
-  transform: scale(.96);
-}
-
 .ta-pe-group__summary::before{
   content: "";
   width: 0;
@@ -5876,9 +5845,8 @@ body.ti-edit-drag-active{
   transform: rotate(90deg);
 }
 
-.ta-pe-group__summary:focus-visible{
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
+.ta-pe-group__summary:active:not(:disabled, [aria-disabled="true"]){
+  background: var(--soft);
 }
 
 .ta-pe-group__collapse{
@@ -8015,7 +7983,6 @@ body .ta-expense-drawer.MuiDrawer-paper .ta-floating-layer{
 
 .ta-apply-diff__before{
   color: var(--muted);
-  text-decoration: line-through;
 }
 
 .ta-apply-diff__after{
@@ -8344,10 +8311,6 @@ body[data-plan-shell="focus"]{
   color: var(--accent);
 }
 
-.ta-plan-inline-action.MuiButton-root:focus-visible{
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
-}
 
 .ta-plan-nav{
   display: flex;
@@ -8750,14 +8713,6 @@ body[data-plan-shell="focus"]{
   }
 }
 
-@media (prefers-reduced-motion: reduce){
-  .ta-floating-notice,
-  .ta-plan-tab,
-  [class*="ta-tab-slide"]{
-    animation: none !important;
-    transition: none !important;
-  }
-}
 
 /* ══════════════════════════════════════════════════════════════════════════
  * UI 回归修复（问题 2 / 3 / 8 / 9 / 17）
@@ -8785,10 +8740,6 @@ body[data-plan-shell="focus"]{
   color: var(--ink);
 }
 
-.ta-plan-more-trigger:focus-visible{
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 
 .ta-plan-more-trigger svg{
   display: block;
@@ -10295,6 +10246,11 @@ label.ta-expense-splitrow .ta-expense-splitrow__name{
 .ta-plan-more-trigger.ta-plan-iconbtn[aria-expanded="true"]{
   background: var(--surface-2);
   color: var(--ink);
+}
+
+.ta-plan-more-trigger.ta-plan-iconbtn:active:not(:disabled, [aria-disabled="true"]){
+  background: var(--line);
+  transition: none;
 }
 
 .ta-plan-more-trigger.ta-plan-iconbtn svg{

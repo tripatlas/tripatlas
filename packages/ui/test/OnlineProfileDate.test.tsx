@@ -93,6 +93,46 @@ async function renderProfile(plan: OnlinePlanDetail) {
   return state;
 }
 
+describe('PlanProfilePage · 软键盘', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it.each([true, false])('仅窄屏随可视区移动操作栏并滚动到备注，收键盘后还原（窄屏：%s）', async (narrow) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: narrow && query === '(max-width: 768px)',
+      addListener: vi.fn(), removeListener: vi.fn(),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    vi.stubGlobal('innerHeight', 923);
+    const viewport = Object.assign(new EventTarget(), { height: 923, offsetTop: 0, scale: 1 });
+    vi.stubGlobal('visualViewport', viewport);
+    await renderProfile(basePlan);
+    const notes = screen.getByRole('textbox', { name: /特别要求/ });
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.contains(screen.getByRole('button', { name: '仅保存' }))).toBe(true);
+    notes.scrollIntoView = vi.fn();
+    notes.focus();
+    viewport.height = 587;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(dialog.style.height).toBe(narrow ? '587px' : '');
+    if (narrow) expect(notes.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    else expect(notes.scrollIntoView).not.toHaveBeenCalled();
+    viewport.offsetTop = 24;
+    viewport.dispatchEvent(new Event('scroll'));
+    expect(dialog.style.top).toBe(narrow ? '24px' : '');
+    viewport.offsetTop = 0;
+    vi.stubGlobal('innerHeight', 587);
+    notes.scrollIntoView = vi.fn();
+    viewport.dispatchEvent(new Event('resize'));
+    expect(dialog.style.height).toBe('');
+    expect(notes.scrollIntoView).toHaveBeenCalledTimes(narrow ? 1 : 0);
+    vi.stubGlobal('innerHeight', 923);
+    viewport.height = 923;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(dialog.style.height).toBe('');
+    expect(dialog.style.top).toBe('');
+  });
+});
+
 describe('PlanProfilePage · 日期控件', () => {
   beforeEach(() => {
     vi.clearAllMocks();

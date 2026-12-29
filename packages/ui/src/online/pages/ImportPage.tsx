@@ -14,6 +14,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
+import useMediaQuery from '@mui/material/useMediaQuery';
 import {
   prepareStoredTrip,
   type Trip,
@@ -29,7 +30,6 @@ import { parseTripV1Json } from '../lib/tripJson.js';
 import { completeTo, navigateBackSafe, navigateWithReturn } from '../lib/navigation.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useBackRoute } from '../hooks/useBackRoute.js';
-import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { useOnlineServices } from '../services.js';
 
 type ParsedImport =
@@ -69,7 +69,8 @@ export function ImportPage(): JSX.Element {
   useBackRoute(handleBack, Boolean(planId));
 
   // 手机端让粘贴内容把输入框撑高，由页面单一滚动；固定 maxRows 会形成输入框内滚动 + 页面滚动双层滚动。
-  const narrowViewport = useIsNarrowViewport();
+  // 旋转后宽度可能越过桌面断点，触屏仍应只滚动页面而不是在文本框中嵌套滚动。
+  const expandInput = useMediaQuery('(max-width: 768px), (any-pointer: coarse)');
   const [text, setText] = useState('');
   const [fileName, setFileName] = useState('');
   const fileReadSequence = useRef(0);
@@ -369,7 +370,7 @@ export function ImportPage(): JSX.Element {
             disabled={busy}
             multiline
             minRows={10}
-            maxRows={narrowViewport ? undefined : 18}
+            maxRows={expandInput ? undefined : 18}
             fullWidth
             value={text}
             onChange={(event) => {

@@ -79,10 +79,6 @@
   gap: 16px;
 }
 
-.ta-expense-drawer :is(.ta-rec__label, .ta-rec__hint) {
-  font-size: 12px;
-}
-
 .ta-expense-drawer .ta-rec__input {
   min-height: 40px;
   padding: 8px 12px;

@@ -282,7 +282,9 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     fireEvent.change(note, { target: { value: '午餐' } });
     fireEvent.change(panel.getByTestId('record-category'), { target: { value: '餐饮' } });
     expect((panel.getByTestId('record-budget-item') as HTMLInputElement).value).toBe('test-meal');
-    expect(panel.getByTestId('record-context').textContent).toContain(`入账日期：${date} · 关联位置：第 1 天 · ${node.text} · 人民币（CNY）`);
+    expect(panel.getByText(node.text)).toBeTruthy();
+    expect(panel.getByTestId('record-context').textContent).toBe(`入账日期：${date} · 关联位置：第 1 天 · 景点`);
+    expect(panel.getByRole('textbox', { name: '金额（元）', description: '人民币（CNY）' })).toBe(amount);
 
     const showDetails = (): void => { fireEvent.click(panel.getByRole('button', { name: '修改' })); };
     await waitFor(() => expect((panel.getByRole('button', { name: '修改' }) as HTMLButtonElement).disabled).toBe(false));
@@ -319,6 +321,23 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     }]);
     await waitFor(() => expect(view.getAllByTestId('record-spend').some((spend) => spend.textContent?.includes('¥268'))).toBe(true));
     expect(panel.getByTestId('record-payment-summary').textContent).toBe('我付款 · 全员参与');
+  });
+
+  it('桌面改绑跨日预算时保留原节点标题和入账日期，显示目标日和地点', async () => {
+    const trip = buildReferenceTrip();
+    const nodes = buildLiveNodes(trip);
+    const source = nodes.find((item) => item.day_no === 1)!;
+    const target = nodes.find((item) => item.day_no === 2)!;
+    trip.budget_items.push({ id: 'next-day', day_no: 1, category: '餐饮', item: '次日预订', low: 100, high: 120, node_key: target.key });
+    const view = render(<Harness trip={trip} />);
+    const buttons = await view.findAllByTestId('record-button');
+    fireEvent.click(buttons.find((button) => button.getAttribute('data-live-record') === source.key)!);
+    const panel = within(await view.findByTestId('record-panel'));
+    expect(panel.getByTestId('record-context').textContent).not.toContain(source.text);
+    fireEvent.change(panel.getByTestId('record-category'), { target: { value: '餐饮' } });
+    fireEvent.change(panel.getByTestId('record-budget-item'), { target: { value: 'next-day' } });
+    expect(panel.getByText(source.text)).toBeTruthy();
+    expect(panel.getByTestId('record-context').textContent).toBe(`入账日期：${trip.days[0]!.date} · 关联位置：第 2 天 · ${target.text}`);
   });
 
   it('桌面取消明细不写入，换天重新使用该天日期和付款默认值', async () => {

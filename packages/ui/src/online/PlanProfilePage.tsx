@@ -38,6 +38,7 @@ import {
   sanitizeReturnTo,
 } from './lib/navigation.js';
 import { classifyPlanAccessError } from './lib/planAccess.js';
+import { isTextEntry, isViewportShrunkByKeyboard } from './lib/keyboard.js';
 import {
   useOnlineServices,
   type OnlinePlanDetail,
@@ -73,11 +74,48 @@ function ProfileFrame({
   children: ReactNode;
   footer?: ReactNode;
 }): JSX.Element {
+  const [paper, setPaper] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!narrow || !paper || !viewport) return;
+    // WebView 的键盘可能只缩小可视区，100dvh 不变；让标题和操作栏一起留在可视区。
+    const reset = (): void => {
+      paper.style.position = '';
+      paper.style.top = '';
+      paper.style.height = '';
+    };
+    const fit = (): void => {
+      if (viewport.scale !== 1) return reset();
+      if (isViewportShrunkByKeyboard()) {
+        paper.style.position = 'absolute';
+        paper.style.top = `${viewport.offsetTop}px`;
+        paper.style.height = `${viewport.height}px`;
+      } else {
+        reset();
+      }
+      // adjustResize 下布局视口也会缩小，此时无需再压缩弹窗，仍需把焦点滚回内容区。
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && paper.contains(active) && isTextEntry(active)) {
+        active.scrollIntoView?.({ block: 'nearest' });
+      }
+    };
+    fit();
+    viewport.addEventListener('resize', fit);
+    viewport.addEventListener('scroll', fit);
+    paper.addEventListener('focusin', fit);
+    return () => {
+      viewport.removeEventListener('resize', fit);
+      viewport.removeEventListener('scroll', fit);
+      paper.removeEventListener('focusin', fit);
+      reset();
+    };
+  }, [narrow, paper]);
   return (
     <Dialog
       open
       onClose={onBack}
       fullScreen={narrow}
+      PaperProps={{ ref: setPaper }}
       fullWidth
       maxWidth="md"
       className="ta-profile-dialog"

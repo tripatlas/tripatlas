@@ -6,7 +6,7 @@
  * - 分享内容只含行程（按创建选项可含预算估算），不包含账单明细、结算与成员账目信息。
  */
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -257,6 +257,18 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
   const rows = members ?? [];
   // 撤销的链接记录保留在服务端，但不出现在「可用分享链接」列表里。
   const shareLinks = (links ?? []).filter((link) => !link.revoked);
+  // 只为当前可见列表中最早到期的链接设置计时器，避免停留期间继续展示过期地址。
+  const now = Date.now();
+  const nextExpiry = shareLinks.reduce((next, link) => {
+    const expiry = link.expires_at ? Date.parse(link.expires_at) : 0;
+    return expiry > now ? Math.min(next, expiry) : next;
+  }, Infinity);
+  const [expiryTick, setExpiryTick] = useState(0);
+  useEffect(() => {
+    if (!active || !canShare || !Number.isFinite(nextExpiry)) return;
+    const timer = setTimeout(() => setExpiryTick((tick) => tick + 1), Math.min(nextExpiry - Date.now(), 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [active, canShare, nextExpiry, expiryTick]);
   /** 读取错误（任一数据源失败都提示；无分享权限时不请求分享链接，也不展示其错误）。 */
   const loadError = membersError ?? (canShare ? linksError : null);
 
@@ -779,8 +791,8 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
           ) : null}
           {shareLinks.map((link) => {
             const url = link.token ? resolveShareUrl(`/s/${link.token}`) : '';
-            const remaining = link.expires_at ? formatRemaining(link.expires_at) : '';
-            const expired = remaining === '已过期';
+            const remaining = link.expires_at ? formatRemaining(link.expires_at, now) : '';
+            const expired = Boolean(link.expires_at && Date.parse(link.expires_at) <= now);
             const full = link.max_views != null && link.max_views > 0 && link.view_count >= link.max_views;
             const canCopy = Boolean(url) && !expired && !full;
             const expiryText =

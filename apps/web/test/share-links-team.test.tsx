@@ -7,7 +7,7 @@
  * - 复制使用解析后的完整 URL；清空有效期发送 expires_at: null。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { TeamTab } from '@tripatlas/ui/online';
 import { roleHasCapability, type CapabilityId, type Permissions } from '@tripatlas/ui/online';
@@ -176,6 +176,30 @@ describe('团队页 · 分享链接权限与配置展示', () => {
   afterEach(() => {
     cleanup();
     fakeServer.uninstall();
+  });
+
+  it('保持页面打开时，链接到期即收起地址和复制入口，保留撤销和重新分享提示', async () => {
+    vi.useFakeTimers();
+    try {
+      seedBase([
+        seededLink({ id: 'soon', token: 'temporary', created_by: OWNER_ID, expires_at: new Date(Date.now() + 10_000).toISOString() }),
+        seededLink({ id: 'permanent', token: 'lasting', created_by: OWNER_ID, expires_at: null }),
+      ]);
+      signIn('owner@share.local');
+      renderTeam('owner');
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+      const row = within(screen.getByTestId('share-link-soon'));
+      expect(row.getByRole('button', { name: '复制' })).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(row.queryByRole('button', { name: '复制' })).toBeNull();
+      expect(row.queryByText(/\/s\/temporary/)).toBeNull();
+      expect(row.getByText(/已过期/)).toBeTruthy();
+      expect(row.getByText(/请创建并发送新链接/)).toBeTruthy();
+      expect(row.getByRole('button', { name: '撤销' })).toBeTruthy();
+      expect(within(screen.getByTestId('share-link-permanent')).getByRole('button', { name: '复制' })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('仅有效且能取回地址的链接可复制，无法取回时说明撤销影响并允许撤销', async () => {

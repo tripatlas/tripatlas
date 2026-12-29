@@ -37,7 +37,8 @@ const capabilities = createCapabilityProfile(path === '/settings' ? 'local' : 'c
 const router = createMemoryRouter(createOnlineRoutes(capabilities), {
   initialEntries: [path],
 });
-const services = createFixtureServices(fixtureMode);
+const days = Number(search.get('days'));
+const services = createFixtureServices(fixtureMode, days === 1 || days === 30 ? days : undefined);
 
 const container = document.getElementById('root');
 if (!container) throw new Error('缺少 #root');

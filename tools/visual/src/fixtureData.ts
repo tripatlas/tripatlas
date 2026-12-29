@@ -64,21 +64,22 @@ export const FIXTURE_PLAN: OnlinePlanSummary = {
   budget_estimate_yuan: 4380,
 };
 
-export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'draft-review-walk' | 'budget-review' | 'settings-ai-test' | 'receipt-long' | 'conflicts-long';
+export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'draft-review-walk' | 'budget-review' | 'settings-ai-test' | 'receipt-long' | 'conflicts-long' | 'conflicts-loading' | 'conflicts-denied' | 'offline-missing';
 
 export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
   if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading' || value === 'plans-opening') return value;
   if (value === 'profile-participant' || value === 'draft-review-walk' || value === 'budget-review') return value;
   if (value === 'settings-ai-test' || value === 'receipt-long' || value === 'conflicts-long') return value;
+  if (value === 'conflicts-loading' || value === 'conflicts-denied' || value === 'offline-missing') return value;
   return 'default';
 }
 
 /** 按视觉夹具模式返回当前会话（participant 场景切换为只读成员账号）。 */
 export function createFixtureSession(mode: VisualFixtureMode = 'default'): Session {
-  return mode === 'profile-participant' ? FIXTURE_PARTICIPANT_SESSION : FIXTURE_SESSION;
+  return mode === 'profile-participant' || mode === 'conflicts-denied' ? FIXTURE_PARTICIPANT_SESSION : FIXTURE_SESSION;
 }
 
-export function createFixtureServices(mode: VisualFixtureMode = 'default'): OnlineServices {
+export function createFixtureServices(mode: VisualFixtureMode = 'default', dayCount?: 1 | 30): OnlineServices {
   const listPlans = async (): Promise<OnlinePlanSummary[]> => {
     if (mode === 'plans-empty') return [];
     if (mode === 'plans-error') throw new Error('无法连接服务，请检查网络后重试');
@@ -172,13 +173,23 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
     }),
   };
 
+  if (dayCount) {
+    const last = rawTrip.days.at(-1)!;
+    rawTrip.days = Array.from({ length: dayCount }, (_, index) => {
+      const day = structuredClone(index === dayCount - 1 ? last : rawTrip.days[index % (rawTrip.days.length - 1)]!);
+      day.title = `第 ${index + 1} 天`;
+      day.steps.forEach((step, i) => { step.id = `d${index + 1}-s${i + 1}`; });
+      return day;
+    });
+    rawTrip.title = `云岭${dayCount}日行程`;
+  }
   const planDetail: OnlinePlanDetail = {
     id: 'p1',
-    title: '云岭九日行程',
+    title: dayCount ? rawTrip.title : '云岭九日行程',
     origin: '青川',
     destinations: ['云岭', '白露', '霜溪'],
     date_from: '2031-05-01',
-    date_to: '2031-05-09',
+    date_to: `2031-05-${String(dayCount ?? 9).padStart(2, '0')}`,
     travelers: 3,
     budget_min: 3600,
     budget_max: 5200,
@@ -409,6 +420,11 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
       conflictId: 'conf-visual-1',
       planId: 'p1',
       register: 'plan/title',
+      ...(mode === 'profile-participant' && {
+        resolvable: false,
+        unresolvableReason: 'capability_denied' as const,
+        unresolvableReasonText: '当前角色无权处理此冲突，需对应权限的成员处理',
+      }),
       candidates: [
         {
           opId: 'op_a',
@@ -497,7 +513,16 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
       discardDraft: async () => ({ ...draft, status: 'discarded' as const }),
       geocodeDraft: unsupported,
     };
-    const services = {
+  const services = {
+    offlineCheck: mode === 'offline-missing' ? {
+      checkPlan: async () => ({
+        version: '第 3 版',
+        attachments: [
+          { name: '车票.pdf', readable: true },
+          { name: '云岭至白露接驳车预约确认单-20310502-091500.pdf', readable: false },
+        ],
+      }),
+    } : undefined,
     plans: {
       listPlans,
       listDeletedPlans: async () => [],
@@ -518,7 +543,10 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
       } : unsupported,
     },
     members: {
-      listMembers: async () => members,
+      listMembers: async () => {
+        if (mode === 'conflicts-loading') return new Promise<never>(() => undefined);
+        return mode === 'conflicts-denied' ? members.filter(member => member.user_id !== 'u3') : members;
+      },
       inviteMember: unsupported,
       acceptInvitation: unsupported,
       updateMemberRole: unsupported,

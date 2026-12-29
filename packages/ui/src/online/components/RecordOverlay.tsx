@@ -230,6 +230,7 @@ export function RecordOverlay({
   const [pending, setPending] = useState<{ currentKey: string; retryable: boolean; message: string } | null>(null);
   const [confirmNewDraft, setConfirmNewDraft] = useState<string | null>(null);
   const confirmationId = useId();
+  const currencyId = useId();
   const [viewing, setViewing] = useState<Expense | null>(null);
   const canReadBill = (bill: Pick<Expense, 'payer_id'>): boolean => canReadOthersDetail || (
     expenseSelfMemberId !== '' && expenseSelfMemberId === bill.payer_id
@@ -656,7 +657,7 @@ export function RecordOverlay({
     });
     const attributedNode = attribution.nodeKey ? nodes.find((item) => item.key === attribution.nodeKey) : null;
     const locationLabel = attributedNode
-      ? `第 ${attributedNode.day_no} 天 · ${attributedNode.text}`
+      ? `第 ${attributedNode.day_no} 天 · ${attributedNode.key === node?.key ? attributedNode.label : attributedNode.text}`
       : attribution.nodeKey ?? '不关联具体行程节点';
     const missingBudgetItem = Boolean(form.budgetItemId && !categoryItems.some((item) => item.id === form.budgetItemId));
     const changeDraft = (patch: Partial<LiveRecordInput>): void => {
@@ -796,7 +797,7 @@ export function RecordOverlay({
         </div>
         {!viewingBill && <>
         <span className="ta-rec__hint" data-testid="record-context">
-          入账日期：{recordDate} · 关联位置：{locationLabel} · 人民币（CNY）
+          入账日期：{recordDate} · 关联位置：{locationLabel}
         </span>
         {details ? <RecordPaymentDetails
           members={expenseMembers}
@@ -842,11 +843,15 @@ export function RecordOverlay({
         ) : null}
         <div className="ta-rec__grid ta-entry-quick">
           <label className="ta-rec__field ta-entry-amount">
-            <span className="ta-rec__label">金额（元）</span>
+            <span className="ta-rec__label">
+              金额（元）
+              <span id={currencyId} aria-hidden="true" className="ta-rec__hint">人民币（CNY）</span>
+            </span>
             <span aria-hidden="true" className="ta-entry-yen">¥</span>
             <input
               className="ta-rec__input"
               data-testid="record-amount"
+              aria-describedby={currencyId}
               ref={amountRef}
               inputMode="decimal"
               placeholder="0.00"

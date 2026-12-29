@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 
 const browser = await chromium.launch();
 try {
-  for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 800 }]) {
+  for (const viewport of [{ width: 411, height: 923 }, { width: 1440, height: 900 }, { width: 360, height: 800 }]) {
     const page = await browser.newPage({ viewport, locale: 'zh-CN', reducedMotion: 'reduce' });
     await page.clock.setFixedTime(new Date('2031-04-22T00:00:00Z'));
     await page.route('http://fixture/**', async route => {
@@ -26,6 +26,29 @@ try {
     await tabTo(page.getByTestId('draft-mode-itinerary'));
     await page.keyboard.press('ArrowRight');
     await tabTo(button('逐处审阅'));
+    const removed = page.locator('.ta-change-line--removed:visible');
+    const added = page.locator('.ta-change-line--added:visible');
+    assert.equal(await removed.locator('.ta-change-line__before').evaluate(el => getComputedStyle(el).textDecorationLine), 'line-through');
+    assert.equal(await added.locator('.ta-change-line__after').evaluate(el => getComputedStyle(el).textDecorationLine), 'none');
+    const contrast = await removed.locator('.ta-change-line__mark').evaluate(el => {
+      // 叠在变更行上的半透明底色也要参与对比度计算。
+      const ctx = document.createElement('canvas').getContext('2d');
+      function paint(color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => {
+          const v = byte / 255;
+          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      paint('white');
+      paint(getComputedStyle(el.closest('.ta-change-line')).backgroundColor);
+      const bg = paint(getComputedStyle(el).backgroundColor);
+      const fg = paint(getComputedStyle(el).color);
+      return (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
+    });
+    assert(contrast >= 4.5, `删除标签对比度不足：${contrast}`);
     await page.keyboard.press('Enter');
     const range = page.getByRole('combobox', { name: '审阅范围' });
     assert(await focused(range));

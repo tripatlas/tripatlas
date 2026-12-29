@@ -22,6 +22,7 @@
 
 .ta-entry .ta-expense-form__amount-field > *,
 .ta-entry-amount .ta-rec__label { grid-column: 1 / -1; }
+.ta-entry-amount .ta-rec__label { display: flex; justify-content: space-between; flex-wrap: wrap; }
 .ta-entry .ta-expense-form__amount-field .MuiInputBase-root { padding: 0; gap: 8px; align-items: baseline; }
 .ta-entry-yen { color: var(--accent); font-size: 23px; font-weight: 600; }
 .ta-entry .ta-expense-form__amount-field input,

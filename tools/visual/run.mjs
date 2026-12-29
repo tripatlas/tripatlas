@@ -278,6 +278,36 @@ const PAGES = [
     checks: [{ type: 'fixed-import-layout', targets: MOBILE_TARGETS }],
   },
   {
+    name: 'offline-missing',
+    path: '/plans/p1/itinerary',
+    fixture: 'offline-missing',
+    ready: '[data-testid="detail-more"]',
+    steps: [{ click: '[data-testid="detail-more"]' }, { click: '[data-testid="menu-offline-check"]' }],
+    readyAfter: '[role="dialog"] li',
+    targets: ['mobile'],
+  },
+  {
+    name: 'conflicts-loading',
+    path: '/plans/p1/conflicts',
+    fixture: 'conflicts-loading',
+    ready: '[data-testid="sync-conflicts-page"] [role="status"]:has-text("正在核对处理权限")',
+    targets: ['mobile'],
+  },
+  {
+    name: 'conflicts-denied',
+    path: '/plans/p1/conflicts',
+    fixture: 'conflicts-denied',
+    ready: '[data-testid="plan-no-access-back"]',
+    targets: ['mobile'],
+  },
+  {
+    name: 'conflicts-readonly',
+    path: '/plans/p1/conflicts',
+    fixture: 'profile-participant',
+    ready: '[data-testid="sync-conflict-unresolvable"]',
+    targets: ['mobile'],
+  },
+  {
     name: 'conflicts-long',
     path: '/plans/p1/conflicts',
     fixture: 'conflicts-long',
@@ -1382,6 +1412,29 @@ async function runLayoutChecks(page, pageDef, targetName) {
 
 // 截图后才改变页面状态；直接发送触点，不让 locator 自动改选无遮挡的落点。
 async function checkInteractions(page, scene, target) {
+  if (scene === 'offline-missing') {
+    const dialog = page.getByRole('dialog');
+    const file = dialog.getByRole('listitem');
+    if (!await file.evaluate(node => node.textContent.endsWith('091500.pdf') && node.scrollWidth <= node.clientWidth + 1)) {
+      throw new Error('离线缺件文件名截断或溢出');
+    }
+    await dialog.getByRole('button', { name: '重新检查' }).click();
+    await file.waitFor({ timeout: 2500 });
+  }
+  if (['conflicts-loading', 'conflicts-denied', 'conflicts-readonly'].includes(scene)) {
+    if (await page.locator('[data-testid^="sync-conflict-candidate-"]').count()) {
+      throw new Error('读取权限中、无访问权或只读时不能出现保留候选操作');
+    }
+  }
+  if (scene === 'draft-compare') {
+    const before = page.locator('.ta-change-line__value--pair .ta-change-line__before:visible');
+    if (!await before.count() || await before.evaluateAll(nodes => nodes.some(node => {
+      for (let el = node; el; el = el.parentElement) {
+        if (getComputedStyle(el).textDecorationLine.includes('line-through')) return true;
+      }
+      return false;
+    }))) throw new Error('改前文字缺失或被整段划去');
+  }
   if (scene === 'import' || scene === 'import-pasted') {
     const aligned = await page.locator('[data-testid="import-steps"]').evaluate(list => {
       const steps = [...list.children];
@@ -1389,6 +1442,20 @@ async function checkInteractions(page, scene, target) {
         steps.every(el => el.offsetTop === steps[0].offsetTop && el.scrollWidth <= el.clientWidth + 1);
     });
     if (!aligned) throw new Error('导入步骤应等行排列、标识当前步骤且不溢出');
+    if (scene === 'import-pasted' && target === 'mobile') {
+      const session = await page.context().newCDPSession(page);
+      try {
+        await session.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+        await page.setViewportSize({ width: 923, height: 411 });
+        await page.waitForFunction(() => {
+          const field = document.querySelector('[data-testid="import-input"]');
+          return matchMedia('(any-pointer: coarse)').matches && field.value.split('\n').length === 36 &&
+            field.scrollHeight <= field.clientHeight + 2;
+        }, null, { timeout: 2500 });
+      } finally {
+        await session.detach();
+      }
+    }
   }
   const touchTargets = {
     plans: ['.ta-brand'],
@@ -1409,6 +1476,20 @@ async function checkInteractions(page, scene, target) {
       });
       if (!hit) throw new Error(`触控区域上下边缘未命中：${selector}`);
     }
+  }
+  if (scene === 'draft-compare' && target === 'mobile') {
+    // 只对文本做压力检查，不能替代系统字体缩放。
+    await page.setViewportSize({ width: 320, height: 800 });
+    const fits = await page.locator('.ta-decision-bar__buttons button').evaluateAll(buttons => {
+      const sizes = buttons.map(button => parseFloat(getComputedStyle(button).fontSize));
+      buttons.forEach((button, i) => button.style.setProperty('font-size', `${sizes[i] * 1.5}px`, 'important'));
+      return buttons.length === 3 && buttons.every(button => {
+        const box = button.getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+          box.height >= 44 && button.scrollWidth <= button.clientWidth + 1 && button.scrollHeight <= button.clientHeight + 1;
+      });
+    });
+    if (!fits) throw new Error('草稿决策按钮在 320 宽、150% 文字下被裁切');
   }
   if (scene === 'receipt-long') {
     const fits = await page.getByTestId('receipt-item-r1').evaluate((item, primaryMobile) => {
@@ -1487,12 +1568,24 @@ async function checkInteractions(page, scene, target) {
     });
     if (!visible) throw new Error(`选中的筛选项未完整进入横向滚动区：${chip}`);
   }
-  async function checkSelectedDay() {
+  async function checkSelectedDay(days = 9) {
     const dayStrip = page.locator('#daybar');
     const selectedDay = dayStrip.locator('button[aria-pressed="true"]');
     await assertSelectedChipVisible(selectedDay);
-    await selectedDay.press('End');
-    await assertSelectedChipVisible(dayStrip.getByRole('button').last());
+    const buttons = dayStrip.getByRole('button');
+    if (await buttons.count() !== days + 1) throw new Error(`${days} 天日期栏数量异常`);
+    await selectedDay.focus();
+    for (const [key, index] of [['End', days], ['ArrowLeft', days - 1], ['Home', 0], ['ArrowRight', 1]]) {
+      await page.keyboard.press(key);
+      const expected = buttons.nth(index);
+      await assertSelectedChipVisible(expected);
+      if (scene === 'itinerary' && await dayStrip.locator('[aria-current="date"]').getAttribute('data-day', { timeout: 1500 }) !== '1') {
+        throw new Error('切换选中日不应改变今天标记');
+      }
+      if (await selectedDay.count() !== 1 || !await expected.evaluate(node => document.activeElement === node)) {
+        throw new Error(`${days} 天日期栏 ${key} 后选中与焦点不一致`);
+      }
+    }
   }
   if (scene === 'draft-place-map-editing') {
     await checkSelectedDay();
@@ -1528,6 +1621,14 @@ async function checkInteractions(page, scene, target) {
       // 不让 Playwright 或 focusin 先滚动类别条，单独验证选中态触发的显露。
       await lastCategory.evaluate((button) => button.click());
       await assertSelectedChipVisible(lastCategory);
+      if (target === 'mobile') {
+        const url = new URL(page.url());
+        for (const days of [1, 30]) {
+          url.searchParams.set('days', days);
+          await page.goto(url.href, { waitUntil: 'networkidle' });
+          await checkSelectedDay(days);
+        }
+      }
     } else {
       const dialog = page.getByRole('dialog', { name: '记一笔' });
       const boxes = dialog.getByRole('checkbox');
