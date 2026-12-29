@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { getPlanUiState, patchPlanUiState } from '../src/online/lib/planUiStore.js';
 import type { SyncPort } from '@tripatlas/core';
 import {
   CapabilityProvider,
@@ -252,9 +253,11 @@ describe('共享设置页（本地模式）', () => {
       await waitFor(() => expect(createSpace).toHaveBeenCalledWith('第三空间'));
       expect(await screen.findByTestId('space-row-space_third')).toBeTruthy();
 
+      patchPlanUiState('local-owner', 'same-id', { rendererDay: 4 });
       fireEvent.click(screen.getByTestId('space-switch-space_second'));
       await waitFor(() => expect(switchSpace).toHaveBeenCalledWith('space_second'));
       expect(reloadApp).toHaveBeenCalled();
+      expect(getPlanUiState('local-owner', 'same-id').rendererDay).toBeUndefined();
 
       fireEvent.click(screen.getByTestId('space-delete-space_second'));
       fireEvent.click(await screen.findByTestId('space-delete-confirm'));

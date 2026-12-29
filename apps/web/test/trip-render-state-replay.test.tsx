@@ -24,6 +24,24 @@ function hostOf(container: HTMLElement): HTMLElement {
 }
 
 describe('TripSurface 状态回放', () => {
+  it('链接定位后手选其他日期，结构变化导致运行时重启时按手选结果回放', () => {
+    const trip = buildReferenceTrip();
+    const props = {
+      enableMap: false,
+      renderStateScope: 'plan-link-once',
+      itineraryEntry: { today: 1, day: 2, spot: '' },
+    };
+    const { container, rerender } = render(<TripSurface {...props} data={trip} />);
+    const host = hostOf(container);
+    expect(window.__tripRendererGetState?.(host)?.day).toBe(2);
+    const third = host.querySelector<HTMLButtonElement>('#daybar button[data-day="3"]')!;
+    fireEvent.click(third);
+    rerender(<TripSurface {...props} data={{ ...trip, title: `${trip.title} · 更新` }} />);
+    expect(third.isConnected).toBe(false);
+    expect(window.__tripRendererGetState?.(host)?.day).toBe(3);
+    expect(host.querySelector('#daybar [aria-current="date"]')?.getAttribute('data-day')).toBe('1');
+  });
+
   it('日期与视图状态写入 store，并在数据更新重挂后回放', async () => {
     const trip = buildReferenceTrip();
     const { container, rerender } = render(

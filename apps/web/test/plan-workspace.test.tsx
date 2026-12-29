@@ -30,7 +30,7 @@ import {
   peekPrefetchedPlanRecord,
   prefetchPlanWorkspaceData,
 } from '../../../packages/ui/src/online/lib/prefetchWorkspace';
-import { makeVersion, makePlan } from './support/editHarness';
+import { buildEditTripV1, makeVersion, makePlan } from './support/editHarness';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
@@ -170,6 +170,33 @@ afterEach(() => {
 });
 
 describe('计划工作区持久壳', () => {
+  it('首次定位今天 D3，切到 D4 后往返账单保留选择，仍能一步回今天', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2031, 4, 3, 12));
+      const services = makeServices();
+      const trip = buildEditTripV1();
+      trip.days.push({ title: '第三天', steps: [] }, { title: '第四天', steps: [] });
+      const version = makeVersion(trip);
+      services.plans.getPlanRecord = async () => makePlanRecord({ date_to: '2031-05-04' });
+      services.itinerary.getItineraryBundle = async () => ({ versions: [version], active: version, activeDetail: version });
+      renderWorkspace(services);
+      const chip = (day: number) => document.querySelector<HTMLButtonElement>(`#daybar button[data-day="${day}"]`);
+      await waitFor(() => expect(chip(3)?.classList.contains('on')).toBe(true));
+      fireEvent.click(chip(4)!);
+      fireEvent.click(screen.getByTestId('detail-tab-expenses'));
+      await waitFor(() => expect(document.querySelector('[data-tab-panel="expenses"]')).toBeTruthy());
+      fireEvent.click(screen.getByTestId('detail-tab-itinerary'));
+      await waitFor(() => expect(document.querySelector('[data-tab-panel="itinerary"]')?.hasAttribute('hidden')).toBe(false));
+      expect(chip(4)?.classList.contains('on')).toBe(true);
+      expect(chip(3)?.textContent).toContain('今天');
+      fireEvent.click(chip(3)!);
+      expect(chip(3)?.classList.contains('on')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('切换四个分区时壳 DOM 不变、复用 plan/permissions/bundle；初始加载不播报，切换后播报', async () => {
     const services = makeServices();
     renderWorkspace(services);

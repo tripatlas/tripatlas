@@ -359,17 +359,13 @@ h1, h2, h3, p{
 }
 
 .ta-plancard__cover{
-  position: relative;
   padding: 16px 16px 14px;
   color: var(--card);
   min-height: 92px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 10px;
 }
 
 .ta-plancard__title{
+  overflow-wrap: anywhere;
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.01em;
@@ -381,29 +377,18 @@ h1, h2, h3, p{
   -webkit-box-orient: vertical;
 }
 
+.ta-plancard__date{
+  margin: 6px 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .ta-plancard__route{
   font-size: 12.5px;
   color: color-mix(in srgb, var(--card) 88%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ta-plancard__chips{
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.ta-plancard__chip{
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--card) 20%, transparent);
-  font-size: 11.5px;
-  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -417,7 +402,8 @@ h1, h2, h3, p{
 
 .ta-plancard__meta{
   display: flex;
-  gap: 14px;
+  align-items: center;
+  gap: 4px 14px;
   flex-wrap: wrap;
   font-size: 12.5px;
   color: var(--sub);
@@ -425,12 +411,14 @@ h1, h2, h3, p{
 
 .ta-plancard__meta b{
   color: var(--ink);
+  font-size: 14px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
 
 .ta-plancard__foot{
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: auto;

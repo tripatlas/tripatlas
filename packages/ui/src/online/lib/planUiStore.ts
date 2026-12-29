@@ -153,6 +153,12 @@ export function ensureUiIdentity(identity: string | null | undefined): void {
   emit();
 }
 
+/** 本地空间共享 local-owner；切换成功即清空，不能依赖宿主一定能重载。 */
+export function resetUiForSpaceChange(): void {
+  resetIdentityState(internal.identity);
+  emit();
+}
+
 function notifyEntriesReset(): void {
   for (const listener of entryResetListeners) listener();
 }

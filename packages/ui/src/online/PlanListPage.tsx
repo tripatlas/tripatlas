@@ -26,7 +26,8 @@ import { EmptyState } from './components/EmptyState.js';
 import { RecycleBinDialog } from './components/RecycleBinDialog.js';
 import { Icon } from './components/Icon.js';
 import { hasCapability, MEMBER_ROLE_LABELS } from './lib/capabilities.js';
-import { daysBetween } from './lib/date.js';
+import { planEntry, useCalendarDate } from './lib/planEntry.js';
+import { usePlanUiState } from './lib/planUiStore.js';
 import { money, yuan } from './lib/format.js';
 import {
   consumePendingReturnIntent,
@@ -63,6 +64,8 @@ const LOADING_SKELETON_DELAY_MS = 180;
 /** 计划列表页。 */
 export function PlanListPage(): JSX.Element {
   const services = useOnlineServices();
+  const today = useCalendarDate();
+  const aiEnabled = useAppFeature('externalAi');
   const navigate = useNavigate();
   const location = useLocation();
   const [sort, setSort] = useState<'created_at' | 'start_date'>('created_at');
@@ -285,9 +288,9 @@ export function PlanListPage(): JSX.Element {
       {data && data.length === 0 ? (
         <EmptyState
           title="还没有旅行计划"
-          description="创建一个计划，填写出发地、目的地与日期，随后导入或生成行程。"
-          actionLabel="新建计划"
-          onAction={() => navigate('/plans/new')}
+          description={aiEnabled
+            ? '先起个名字，接下来可粘贴行程，也可让 AI 帮你起草。'
+            : '先起个名字，接下来可粘贴行程。'}
           icon={<Icon name="compass" size={40} />}
         />
       ) : null}
@@ -297,6 +300,7 @@ export function PlanListPage(): JSX.Element {
           <PlanCard
             key={plan.id}
             plan={plan}
+            today={today}
             onPrefetch={() => {
               prefetchPlanWorkspaceData(plan.id, services);
             }}
@@ -372,22 +376,17 @@ export function PlanListPage(): JSX.Element {
   );
 }
 
-/**
- * 计划卡片。
- *
- * 【右上角「⋯」是菜单，不是删除按钮】
- * 早期版本点「⋯」直接软删除计划 —— 一个误触就删掉整趟行程。
- * 现在「⋯」只负责展开菜单（补充资料 / 删除），
- * 删除还要再过一道确认对话框；打开行程保留卡片底部主按钮作为唯一入口。
- */
+/** 卡片底部主按钮是唯一的行程入口，更多菜单只提供补充资料与删除确认。 */
 function PlanCard({
   plan,
+  today,
   onPrefetch,
   onEditProfile,
   onDelete,
   onOpenWorkspace,
 }: {
   plan: OnlinePlanSummary;
+  today: string | null;
   onPrefetch: () => void;
   onEditProfile: () => void;
   onDelete: () => void;
@@ -412,8 +411,11 @@ function PlanCard({
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const hasShare = useAppFeature('publicShare') || useAppFeature('collaboration');
-  const days = plan.date_from && plan.date_to ? daysBetween(plan.date_from, plan.date_to) : null;
+  const publicShare = useAppFeature('publicShare');
+  const collaboration = useAppFeature('collaboration');
+  const hasShare = publicShare || collaboration;
+  const saved = usePlanUiState(plan.id);
+  const { dateLabel, action, todayDay } = planEntry(plan, today, saved);
   const hasItinerary = plan.latest_version_no > 0;
   const hasExpense = plan.expense_total_cents > 0;
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -436,24 +438,13 @@ function PlanCard({
       onFocus={onPrefetch}
     >
       <div className="ta-plancard__cover" style={{ background: coverOf(plan.id) }}>
-        <div>
-          <div className="ta-plancard__title">{plan.title}</div>
+        <div className="ta-plancard__title">{plan.title}</div>
+        <div className="ta-plancard__date">{dateLabel}</div>
+        {todayDay === null || (plan.origin && plan.destinations.length > 0) ? (
           <div className="ta-plancard__route">
             {plan.origin || '出发地待定'} → {plan.destinations.join(' · ') || '目的地待定'}
           </div>
-        </div>
-        <div className="ta-plancard__chips">
-          <span className="ta-plancard__chip">
-            <Icon name="route" size={12} />
-            {hasItinerary ? `行程 v${plan.latest_version_no}` : '暂无行程'}
-          </span>
-          {days ? (
-            <span className="ta-plancard__chip">
-              {days} 天 {Math.max(0, days - 1)} 晚
-            </span>
-          ) : null}
-          <span className="ta-plancard__chip">{plan.travelers} 人</span>
-        </div>
+        ) : null}
       </div>
 
       <div className="ta-plancard__body">
@@ -470,9 +461,8 @@ function PlanCard({
 
         <div className="ta-plancard__meta">
           <Chip size="small" label={MEMBER_ROLE_LABELS[plan.my_role]} variant="outlined" />
-          <span className="ta-muted ta-small">
-            {plan.date_from && plan.date_to ? `${plan.date_from} → ${plan.date_to}` : '出发日期待定'}
-          </span>
+          <span>{plan.travelers} 人</span>
+          <span>{hasItinerary ? `行程 v${plan.latest_version_no}` : '暂无行程'}</span>
         </div>
 
         <div className="ta-plancard__foot">
@@ -484,7 +474,7 @@ function PlanCard({
             onClick={(event) => handleWorkspaceLink(event, itineraryTo)}
             data-testid="open-itinerary"
           >
-            打开行程
+            {action}
           </Button>
           <Button
             size="small"

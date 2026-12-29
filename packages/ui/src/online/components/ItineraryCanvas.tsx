@@ -111,6 +111,7 @@ export interface ItineraryCanvasProps {
   className?: string;
   /** 计划 id：传入时跨重挂持久化渲染器日期与视图 tab。 */
   renderStateScope?: string;
+  itineraryEntry?: TripSurfaceProps['itineraryEntry'];
 }
 
 /** 把时段选择翻译成核心支持的 `TripSlot | undefined`。 */
@@ -214,6 +215,7 @@ export function ItineraryCanvas({
   recordSlot,
   className,
   renderStateScope,
+  itineraryEntry,
 }: ItineraryCanvasProps): JSX.Element {
   const innerHostRef = useRef<HTMLDivElement | null>(null);
   const hostRef = hostRefProp ?? innerHostRef;
@@ -546,6 +548,7 @@ export function ItineraryCanvas({
           {...(onCoordPickStart ? { onCoordPickStart } : {})}
           {...(readonly ? { readOnlyCoords: true } : {})}
           {...(renderStateScope ? { renderStateScope } : {})}
+          {...(itineraryEntry ? { itineraryEntry } : {})}
         />
         {recordSlot}
       </div>

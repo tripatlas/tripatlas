@@ -46,6 +46,7 @@ import type { Permissions } from '../hooks/usePermissions.js';
 import type { Plan } from '../types/domain.js';
 import { LIVE_SLOT_ORDER, type LiveSlot } from '@tripatlas/core/live';
 import { buildReturnState } from '../lib/navigation.js';
+import { calendarDay, useCalendarDate } from '../lib/planEntry.js';
 import { registerDirtyFlusher } from '../lib/planUiStore.js';
 import type { WorkspaceLeaveGuard } from '../lib/workspaceContext.js';
 
@@ -84,6 +85,7 @@ export function ItineraryTab({
   active = true,
 }: ItineraryTabProps): JSX.Element {
   const location = useOptionalLocation();
+  const today = useCalendarDate();
   const returnState = location ? buildReturnState(location) : undefined;
   // Hook 必须无条件调用：注入 shell 时用 null planId 让自建的那份保持惰性。
   const fallback = useTripShell(injected ? null : planId, versionId);
@@ -391,6 +393,12 @@ export function ItineraryTab({
 
   const currentTrip = editing.trip ?? version.trip;
   const currentData = editing.data ?? version.data;
+  const search = new URLSearchParams(location?.search);
+  const day = search.get('day');
+  const place = search.get('place') || shell.state.focusKeys[0] || '';
+  const requestedDay = day !== null && /^\d+$/.test(day) ? Number(day) : shell.state.dayFilter;
+  const placeDay = place && currentData.days.find((item) => item.place_keys?.includes(place));
+  const entryDay = requestedDay ?? (placeDay ? placeDay.day_no : null);
 
   /** 保存状态以悬浮提示呈现：成功自动消失、失败保留到重试或关闭；冲突态必须由用户显式选择，不可关闭。 */
   const inConflict = editing.conflict !== null;
@@ -505,6 +513,13 @@ export function ItineraryTab({
         height="100%"
         layout="embedded"
         renderStateScope={planId}
+        {...(!shell.state.isViewingHistory && !activeMissing ? {
+          itineraryEntry: {
+            today: calendarDay(plan.date_from, plan.date_to, today),
+            day: entryDay,
+            spot: placeDay && placeDay.day_no === entryDay ? place : '',
+          },
+        } : {})}
         actuals={actuals}
         onNodeSelect={handleNodeSelect}
         mapOpen={mapOpen}

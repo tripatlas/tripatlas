@@ -26,6 +26,7 @@ import { useAppFeature } from '../appCapabilities.js';
 import { downloadText } from '../lib/clipboard.js';
 import { getHostPort, pickHostFiles } from '../host.js';
 import { formatDateTime } from '../lib/date.js';
+import { resetUiForSpaceChange } from '../lib/planUiStore.js';
 import { TaskReturnBar } from '../components/TaskReturnBar.js';
 import { useBackRoute } from '../hooks/useBackRoute.js';
 import { returnIntentFromState, returnToSourceEntry, sanitizeReturnTo } from '../lib/navigation.js';
@@ -163,6 +164,7 @@ export function SettingsPage(): JSX.Element {
     setSpacesNotice(null);
     try {
       await workspaceAdmin.switchSpace(spaceId);
+      resetUiForSpaceChange();
       setReloadRequired('已切换空间，请重新打开应用后再操作。');
       setSpacesNotice('已切换本地空间，正在重新加载…');
       getHostPort().reloadApp?.();

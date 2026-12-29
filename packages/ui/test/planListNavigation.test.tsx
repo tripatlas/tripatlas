@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import {
@@ -9,8 +9,11 @@ import {
   SessionProvider,
   createLocalAuthPort,
   type OnlinePlanDetail,
+  type OnlinePlanSummary,
   type OnlineServices,
 } from '../src/online/index.js';
+import { CapabilityProvider, CLOUD_CAPABILITIES } from '../src/online/appCapabilities.js';
+import { patchPlanUiState, resetPlanUiStoreForTests } from '../src/online/lib/planUiStore.js';
 import { createStubServices } from './support/serviceStubs.js';
 
 interface Pending {
@@ -35,11 +38,10 @@ function makeServices(): OnlineServices {
   });
 }
 
-function planSummary(id: string, title: string, role = 'owner'): never {
+function planSummary(id: string, title: string, role: OnlinePlanSummary['my_role'] = 'owner'): OnlinePlanSummary {
   return {
     id,
     title,
-    subtitle: '',
     origin: '上海',
     destinations: ['成都'],
     date_from: '2026-05-01',
@@ -47,16 +49,9 @@ function planSummary(id: string, title: string, role = 'owner'): never {
     travelers: 2,
     my_role: role,
     latest_version_no: 1,
-    itinerary_version_count: 1,
-    member_count: 2,
     expense_total_cents: 12850,
     budget_estimate_yuan: 19350,
-    status: 'active',
-    revision: 1,
-    active_version_id: 'version-1',
-    created_at: '2026-04-01T00:00:00.000Z',
-    updated_at: '2026-04-01T00:00:00.000Z',
-  } as never;
+  };
 }
 
 function LocationProbe() {
@@ -64,14 +59,16 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname}</div>;
 }
 
-function renderList(services: OnlineServices) {
+function renderList(services: OnlineServices, capabilities = CLOUD_CAPABILITIES) {
   return render(
     <OnlineAuthProvider auth={createLocalAuthPort()}>
       <SessionProvider>
         <OnlineServicesProvider services={services}>
           <MemoryRouter initialEntries={['/plans']}>
             <Routes>
-              <Route path="/plans" element={<PlanListPage />} />
+              <Route path="/plans" element={
+                <CapabilityProvider capabilities={capabilities}><PlanListPage /></CapabilityProvider>
+              } />
               <Route path="*" element={<LocationProbe />} />
             </Routes>
           </MemoryRouter>
@@ -141,9 +138,58 @@ function deferredByPlan() {
   };
 }
 
+beforeEach(() => {
+  vi.setSystemTime(new Date(2026, 3, 28, 12));
+});
+
 afterEach(() => {
   cleanup();
+  resetPlanUiStoreForTests();
   vi.useRealTimers();
+});
+
+describe('PlanListPage 计划入口', () => {
+  it('同时出行的计划按原顺序展示今天，只有已浏览的计划继续上次位置', async () => {
+    vi.setSystemTime(new Date(2026, 4, 3, 12));
+    patchPlanUiState('local-owner', 'b', { rendererDay: 4, rendererView: 'trip' });
+    const services = makeServices();
+    services.plans.listPlans = vi.fn(async () => [
+      planSummary('b', '大理'), planSummary('a', '成都'),
+      { ...planSummary('c', '未生成'), latest_version_no: 0 },
+    ]);
+    renderList(services);
+    const cards = await screen.findAllByRole('article');
+    expect(cards.map(card => within(card).getByTestId('open-itinerary').textContent))
+      .toEqual(['继续看 D4', '查看今天', '打开行程']);
+    expect(screen.getAllByText('今天 D3 / 4 · 5 月 3 日')).toHaveLength(2);
+    expect(screen.getByRole('link', { name: '继续看 D4' }).getAttribute('href')).toBe('/plans/b/itinerary');
+    expect(screen.getByRole('link', { name: '查看今天' }).getAttribute('href')).toBe('/plans/a/itinerary');
+    expect(within(cards[2]!).getByText(/2026-05-01.*2026-05-04/)).toBeTruthy();
+  });
+
+  it('返回列表时刷新日历标记，不更改排序或重新请求计划', async () => {
+    const services = makeServices();
+    services.plans.listPlans = vi.fn(async () => [planSummary('a', '成都')]);
+    renderList(services);
+    expect(await screen.findByText('距出发 3 天 · 5 月 1 日出发')).toBeTruthy();
+    expect(screen.getByText('上海 → 成都')).toBeTruthy();
+    vi.setSystemTime(new Date(2026, 4, 5, 12));
+    fireEvent.focus(window);
+    expect(screen.getByText('5 月 1 日至 4 日 · 共 4 天')).toBeTruthy();
+    expect(screen.getByRole('link', { name: '打开行程' })).toBeTruthy();
+    expect(services.plans.listPlans).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('空列表只提供一次新建，按能力说明后续步骤（AI：%s）', async enabled => {
+    const services = makeServices();
+    services.plans.listPlans = vi.fn(async () => []);
+    renderList(services, enabled ? CLOUD_CAPABILITIES : { mode: 'local', features: new Set() });
+    const empty = await screen.findByTestId('empty-state');
+    expect(empty.textContent).toContain('先起个名字，接下来可粘贴行程');
+    expect(empty.textContent?.includes('AI')).toBe(enabled);
+    fireEvent.click(screen.getByRole('button', { name: '新建计划' }));
+    expect(screen.getByTestId('location').textContent).toBe('/plans/new');
+  });
 });
 
 describe('PlanListPage 预取与导航', () => {

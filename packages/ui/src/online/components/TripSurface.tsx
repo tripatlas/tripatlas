@@ -166,6 +166,8 @@ export interface TripSurfaceProps {
    * 覆盖版本切换 / 行内编辑 / 后台同步重挂）；不传时保持组件内部状态（分享页等）。
    */
   renderStateScope?: string;
+  /** 仅主行程提供。day / spot 是一次性定位，today 随日历更新。 */
+  itineraryEntry?: { today: number | null; day: number | null; spot: string };
 }
 
 /** 渲染器 `trip:filter` 事件的 detail（字段都可能缺省）。 */
@@ -261,6 +263,7 @@ export function TripSurface({
   readOnlyCoords = false,
   mode = 'interactive',
   renderStateScope,
+  itineraryEntry,
 }: TripSurfaceProps): JSX.Element {
   const isStatic = mode === 'static';
   const userId = useSessionUserId();
@@ -298,6 +301,9 @@ export function TripSurface({
   const stateRef = useRef<TripRenderState>(
     initialState ?? { day: 0, cday: 0, ctype: '', spot: '' },
   );
+  const enteredScope = useRef<string | null>(null);
+  const candidate = itineraryEntry?.today;
+  const todayDay = candidate && data.days.some((day) => day.day_no === candidate) ? candidate : null;
   /** 最近一次同步给运行时的实际记账数据快照，避免引用变化触发整页重画。 */
   const actualsKeyRef = useRef('');
   /** 回调走 ref：effect 只在数据/布局变化时重挂，不该因回调换身份重挂。 */
@@ -307,6 +313,7 @@ export function TripSurface({
   const [filterKeys, setFilterKeys] = useState<string[]>([]);
   /** 当前筛选条件（日期 / 费用），降级示意图用它只画相关线段与落点。 */
   const [filterDetail, setFilterDetail] = useState<TripFilterDetail>({});
+  const bootFilter = useRef<TripFilterDetail | null>(null);
   /** 点「看点」聚焦的单个地点；空串 = 不聚焦。 */
   const [spotKey, setSpotKey] = useState('');
   /** 点当日交通段时选中的段 id（同起终点多段按 id 区分）。 */
@@ -480,11 +487,17 @@ export function TripSurface({
       typeof persisted.rendererDay === 'number' && Number.isFinite(persisted.rendererDay)
         ? persisted.rendererDay
         : undefined;
+    const scope = JSON.stringify([userId, renderStateScope]);
+    const entry = enteredScope.current !== scope ? itineraryEntry : undefined;
+    const explicit = entry?.day != null;
+    const fresh = entry && !initialState && !focusKeys.length && !persisted.rendererView;
+    const defaultDay = fresh ? todayDay ?? 0 : stateRef.current.day;
     let bootState: TripRenderState = {
       ...stateRef.current,
-      ...(persistedDay !== undefined ? { day: persistedDay } : {}),
+      day: entry?.day ?? persistedDay ?? defaultDay,
+      spot: entry ? entry.spot : stateRef.current.spot,
     };
-    (host as TripHostWithBoot).__tripBoot = { state: bootState, actuals };
+    if (entry) enteredScope.current = scope;
 
     // 1) 挂载共享包产出的 body 内容。
     host.innerHTML = artifacts.fragment;
@@ -499,11 +512,13 @@ export function TripSurface({
 
     // 1.2) 目标日期在新版本中不存在（天数变少）时回落「全部」0 并更新 store。
     if (bootState.day > 0 && !host.querySelector(`#daybar button[data-day="${bootState.day}"]`)) {
-      bootState = { ...bootState, day: 0 };
-      if (renderStateScope) patchPlanUiState(userId, renderStateScope, { rendererDay: 0 });
+      bootState = { ...bootState, day: 0, spot: '' };
     }
-    if (persistedDay !== undefined && bootState.day !== persistedDay && renderStateScope) {
-      patchPlanUiState(userId, renderStateScope, { rendererDay: bootState.day });
+    if (renderStateScope && (explicit || bootState.day !== (persistedDay ?? 0))) {
+      patchPlanUiState(userId, renderStateScope, {
+        rendererDay: bootState.day,
+        ...(explicit ? { rendererView: 'trip' } : {}),
+      });
     }
     stateRef.current = bootState;
     (host as TripHostWithBoot).__tripBoot = { state: bootState, actuals };
@@ -519,15 +534,22 @@ export function TripSurface({
     const cleanupMirror = mirrorBodyClass(host);
 
     // 4) 以本宿主为界启动运行时，并回放上次的筛选态（chip 高亮与内容必须一致）。
+    // 初次 boot 时地图监听尚未挂载，保留同一份筛选事件供地图就绪后回放。
+    const rememberFilter = (event: Event): void => {
+      bootFilter.current = (event as CustomEvent<TripFilterDetail>).detail;
+    };
+    if (itineraryEntry) host.addEventListener('trip:filter', rememberFilter);
     const bridge = bootTripRuntime(host, {
       state: bootState,
       actuals,
     });
+    host.removeEventListener('trip:filter', rememberFilter);
     actualsKeyRef.current = JSON.stringify(actuals ?? null);
 
     // 4.1) 每次 boot 后显式回放日期（全部用 day_no:0，不传 null）与视图 tab。
-    applyRendererFilter(host, { day_no: bootState.day });
-    if (renderStateScope && persisted.rendererView) {
+    // 点击日期会清空已定位的地点；有地点时由 boot 直接还原高亮。
+    if (!itineraryEntry || !bootState.spot) applyRendererFilter(host, { day_no: bootState.day });
+    if (renderStateScope && persisted.rendererView && !explicit) {
       const view = persisted.rendererView;
       if (view === 'trip' || view === 'cost' || view === 'stay') {
         const radio = host.querySelector<HTMLInputElement>(
@@ -594,6 +616,20 @@ export function TripSurface({
     // actuals 不进依赖：它是「数据更新」而不是「重新挂载」的触发条件（见下方 effect）。
   }, [mountKey, targetRef, isStatic]);
 
+  // 只标记渲染器自己的按钮。跨午夜不能重启运行时或触发日期点击。
+  useLayoutEffect(() => {
+    if (isStatic || todayDay === null) return;
+    const chip = targetRef.current?.querySelector<HTMLButtonElement>(`#daybar button[data-day="${todayDay}"]`);
+    if (!chip) return;
+    const label = chip.textContent;
+    chip.textContent = `${label} · 今天`;
+    chip.setAttribute('aria-current', 'date');
+    return () => {
+      chip.textContent = label;
+      chip.removeAttribute('aria-current');
+    };
+  }, [mountKey, targetRef, isStatic, todayDay]);
+
   /**
    * 数据更新：位置属性 / 贴士 / 口碑等编辑不改标题与天结构时，只把新数据交给运行中的
    * 渲染器实例增量重画（保留外壳、滚动位置、`#map` 与地图实例，避免整页重挂卡顿）。
@@ -632,8 +668,7 @@ export function TripSurface({
   useEffect(() => {
     const host = targetRef.current;
     if (!host || !payload) return undefined;
-    const onFilter = (event: Event): void => {
-      const detail = (event as CustomEvent<TripFilterDetail>).detail ?? {};
+    const syncFilter = (detail: TripFilterDetail): void => {
       // 筛选变化时先退出单点看点与路段聚焦，否则已有焦点会盖住新筛选的视野。
       setSpotKey('');
       setActiveSegmentId('');
@@ -662,6 +697,12 @@ export function TripSurface({
       setFilterDetail(detail);
       setFilterKeys([...keys]);
     };
+    if (bootFilter.current) {
+      syncFilter(bootFilter.current);
+      bootFilter.current = null;
+      setSpotKey(stateRef.current.spot);
+    }
+    const onFilter = (event: Event): void => syncFilter((event as CustomEvent<TripFilterDetail>).detail ?? {});
     const onState = (event: Event): void => {
       const detail = (event as CustomEvent<TripRenderState>).detail;
       if (!detail) return;
