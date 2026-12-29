@@ -33,6 +33,11 @@ export const webOnlineServices: OnlineServices = {
         const created = await onlineApi.createPlan(form);
         return { id: created.id };
       }),
+    createFromRoute: (input) =>
+      guarded(async () => {
+        const created = await onlineApi.createPlanFromRoute(input);
+        return { id: created.id };
+      }),
     listPlans: (sort = 'created_at') =>
       guarded(() => onlineApi.listPlans(sort)),
     listDeletedPlans: () => guarded(() => onlineApi.listDeletedPlans()),

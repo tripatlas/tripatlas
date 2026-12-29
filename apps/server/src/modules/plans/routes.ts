@@ -6,6 +6,7 @@
  * | GET | `/api/plans` | 登录（仅自己参与的） | 是 |
  * | GET | `/api/plans/deleted` | 登录（自己拥有的回收站计划） | 是 |
  * | POST | `/api/plans` | 登录 | 否 |
+ * | POST | `/api/plans/from-route` | 登录 | 幂等键 `client_mutation_id` |
  * | GET | `/api/plans/:planId` | 计划成员 | 是 |
  * | PATCH | `/api/plans/:planId` | itinerary:write | revision 乐观锁 |
  * | DELETE | `/api/plans/:planId` | plan:delete（owner） | 是（软删除） |
@@ -26,6 +27,7 @@ import type { PlanSortField } from './repository.js';
 import { purgeOnlinePlan } from './purgeOnline.js';
 import {
   createPlan,
+  createPlanFromRoute,
   deletePlan,
   getPlan,
   listDeletedPlans,
@@ -36,15 +38,18 @@ import {
   type PlanServiceDeps,
 } from './service.js';
 
+const planTitleSchema = z.string().trim().min(1, '计划名不能为空').max(120);
+const planDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD');
+
 /** 计划表单基础字段（共享核心校验在 refine 中追加）。 */
 const planFormBase = z.object({
-  name: z.string().trim().min(1, '计划名不能为空').max(120),
+  name: planTitleSchema,
   subtitle: z.string().trim().max(200).nullish(),
   origin: z.string().trim().max(120).nullish(),
   destinations: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
   headcount: z.number().int().min(1).max(100).nullish(),
-  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').nullish(),
-  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').nullish(),
+  start_date: planDateSchema.nullish(),
+  end_date: planDateSchema.nullish(),
   days: z.number().int().min(1).max(365).nullish(),
   notes: z.string().max(4000).nullish(),
   special_needs: z.string().max(2000).nullish(),
@@ -88,6 +93,14 @@ function refinePlanRules(
 
 /** 计划表单 schema。 */
 const planFormSchema = planFormBase.strict().superRefine(refinePlanRules);
+
+/** 独立路线数据，不接受源计划标识或计划关系。 */
+const createFromRouteSchema = z.object({
+  title: planTitleSchema,
+  date_from: planDateSchema,
+  trip: z.record(z.string(), z.unknown()),
+  client_mutation_id: z.string().trim().min(1).max(128),
+}).strict();
 
 /** 更新计划 schema：字段全可选 + 乐观锁 revision。 */
 const planPatchSchema = planFormBase
@@ -140,6 +153,11 @@ export function createPlansRouter(deps: PlanRouteDeps, rbac: RbacDeps): Router {
   // 创建计划
   router.post('/', requireAuth(rbac), validateBody(planFormSchema), async (req: Request, res: Response) => {
     const plan = await createPlan(deps, req.user!.id, req.body as z.infer<typeof planFormSchema>);
+    res.status(201).json(plan);
+  });
+
+  router.post('/from-route', requireAuth(rbac), validateBody(createFromRouteSchema), async (req: Request, res: Response) => {
+    const plan = await createPlanFromRoute(deps, req.user!.id, req.body as z.infer<typeof createFromRouteSchema>);
     res.status(201).json(plan);
   });
 

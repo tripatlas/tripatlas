@@ -5,19 +5,23 @@
  * 【能力判定】全部走 `lib/capabilities.ts` 的 15 条能力矩阵，服务端强制。
  */
 import { summarizePlanMetrics, validateBudgetRange, validatePlanDateRange } from '@tripatlas/core';
+import { buildReusableRoute, prepareStoredTrip, routeEndDate, tripPlanContextFromTrip } from '@tripatlas/core/trip';
 import { derivePublicRosterJson } from '@tripatlas/sync';
 
-import type { Database } from '../../db/driver/types.js';
+import type { Database, Tx } from '../../db/driver/types.js';
 import { writeAudit } from '../../lib/audit.js';
 import { runCore } from '../../lib/coreErrors.js';
+import { sha256 } from '../../lib/crypto.js';
 import { compileStoredTripText } from '../../lib/storedTrip.js';
 import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import { hasCapability, type PlanRole } from '../../lib/capabilities.js';
+import { runIdempotentWrite, WRITE_RECEIPT_OPERATIONS } from '../../lib/writeReceipts.js';
 import type { Logger } from '../../logger.js';
 import type { UserRepository } from '../auth/repository.js';
 import type { ExpenseRepository } from '../expenses/repository.js';
 import type { ItineraryRepository } from '../itinerary/repository.js';
+import { createVersion } from '../itinerary/service.js';
 import type { MemberRepository } from '../members/repository.js';
 import {
   transferBoundPlanOwnership,
@@ -38,7 +42,7 @@ export interface PlanServiceDeps {
   users: UserRepository;
   /**
    * 行程仓储（列表摘要取版本号 / 版本条数 / 当前版本预算）。
-   * 只依赖**仓储**，不 import 行程域 service，避免 plans ↔ itinerary 的 import 环。
+   * 同时用于同事务创建首版行程；行程域不依赖计划域服务。
    */
   itinerary: ItineraryRepository;
   /** 账单仓储（列表摘要取未删除账单合计，按角色裁剪）。 */
@@ -256,35 +260,33 @@ export async function listDeletedPlans(
     .map((row) => ({ id: row.id, title: row.name, deleted_at: row.deleted_at ?? '' }));
 }
 
-/**
- * 创建计划—— 创建者自动成为 owner。
- *
- * @param deps 依赖。
- * @param userId 当前用户。
- * @param input 计划表单。
- */
-export async function createPlan(
+type CreatePlanInput = {
+  name: string;
+  subtitle?: string | null;
+  origin?: string | null;
+  destinations?: string[];
+  headcount?: number | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  days?: number | null;
+  notes?: string | null;
+  special_needs?: string | null;
+  preferences?: Record<string, unknown>;
+  must_visit?: string[];
+  avoid?: string[];
+  budget_low_cents?: number | null;
+  budget_high_cents?: number | null;
+  origin_coords?: { lat: number; lng: number; crs: 'gcj02'; precision?: 'exact' | 'approximate' } | null;
+};
+
+/** 在调用方事务内建立计划与 owner，首版写入完成后再纳入个人库基线。 */
+async function writeNewPlan(
   deps: PlanServiceDeps,
+  tx: Tx,
   userId: string,
-  input: {
-    name: string;
-    subtitle?: string | null;
-    origin?: string | null;
-    destinations?: string[];
-    headcount?: number | null;
-    start_date?: string | null;
-    end_date?: string | null;
-    days?: number | null;
-    notes?: string | null;
-    special_needs?: string | null;
-    preferences?: Record<string, unknown>;
-    must_visit?: string[];
-    avoid?: string[];
-    budget_low_cents?: number | null;
-    budget_high_cents?: number | null;
-    origin_coords?: { lat: number; lng: number; crs: 'gcj02'; precision?: 'exact' | 'approximate' } | null;
-  },
-): Promise<PlanView> {
+  input: CreatePlanInput,
+  writeInitialVersion?: (planId: string) => Promise<unknown>,
+): Promise<string> {
   runCore(() => validatePlanDateRange(input.start_date, input.end_date));
   runCore(() => validateBudgetRange(input.budget_low_cents, input.budget_high_cents));
   const planId = newId('plan');
@@ -293,54 +295,114 @@ export async function createPlan(
   const owner = await deps.users.findById(userId);
   const ownerDisplayName = owner?.display_name ?? input.name;
 
-  await deps.db.transaction(async (tx) => {
-    await deps.plans.create({
-      id: planId,
-      ownerUserId: userId,
-      name: input.name,
-      subtitle: input.subtitle ?? null,
-      origin: input.origin ?? null,
-      destinations: input.destinations ?? [],
-      headcount: input.headcount ?? null,
-      startDate: input.start_date ?? null,
-      endDate: input.end_date ?? null,
-      days: input.days ?? null,
-      notes: input.notes ?? null,
-      specialNeeds: input.special_needs ?? null,
-      preferences: input.preferences ?? {},
-      mustVisit: input.must_visit ?? [],
-      avoid: input.avoid ?? [],
-      budgetLowCents: input.budget_low_cents ?? null,
-      budgetHighCents: input.budget_high_cents ?? null,
-      originCoords: input.origin_coords ?? null,
-      createdAt,
-    });
-    await deps.members.create({
-      planId,
-      memberId,
-      userId,
-      role: 'owner',
-      displayName: ownerDisplayName,
-      contactType: 'none',
-      contactValue: null,
-      joinedAt: createdAt,
-      seq: 1,
-    });
-    // 公开花名册冗余列（分享域隔离用）：由共享投影规则派生，owner 也在名单里。
-    await deps.plans.updatePublicRosterJson(
-      planId,
-      derivePublicRosterJson([
-        { memberId, displayName: ownerDisplayName, seq: 1, role: 'owner', status: 'active' },
-      ]),
-    );
-    // 已启用个人同步库的账号：新建计划默认直接进入个人库。
-    const autoEnrollConfig = (deps as PlanServiceDeps & { config?: import('../../config.js').Config }).config;
-    await enrollNewPlanIfAccountLibrary(tx, userId, planId, createdAt, autoEnrollConfig);
+  await deps.plans.create({
+    id: planId,
+    ownerUserId: userId,
+    name: input.name,
+    subtitle: input.subtitle ?? null,
+    origin: input.origin ?? null,
+    destinations: input.destinations ?? [],
+    headcount: input.headcount ?? null,
+    startDate: input.start_date ?? null,
+    endDate: input.end_date ?? null,
+    days: input.days ?? null,
+    notes: input.notes ?? null,
+    specialNeeds: input.special_needs ?? null,
+    preferences: input.preferences ?? {},
+    mustVisit: input.must_visit ?? [],
+    avoid: input.avoid ?? [],
+    budgetLowCents: input.budget_low_cents ?? null,
+    budgetHighCents: input.budget_high_cents ?? null,
+    originCoords: input.origin_coords ?? null,
+    createdAt,
   });
+  await deps.members.create({
+    planId,
+    memberId,
+    userId,
+    role: 'owner',
+    displayName: ownerDisplayName,
+    contactType: 'none',
+    contactValue: null,
+    joinedAt: createdAt,
+    seq: 1,
+  });
+  // 公开花名册冗余列（分享域隔离用）：由共享投影规则派生，owner 也在名单里。
+  await deps.plans.updatePublicRosterJson(
+    planId,
+    derivePublicRosterJson([
+      { memberId, displayName: ownerDisplayName, seq: 1, role: 'owner', status: 'active' },
+    ]),
+  );
+  await writeInitialVersion?.(planId);
+  // 已启用个人同步库的账号：新建计划默认直接进入个人库。
+  const autoEnrollConfig = (deps as PlanServiceDeps & { config?: import('../../config.js').Config }).config;
+  await enrollNewPlanIfAccountLibrary(tx, userId, planId, createdAt, autoEnrollConfig);
+  return planId;
+}
 
+/** 创建计划——创建者自动成为 owner。 */
+export async function createPlan(deps: PlanServiceDeps, userId: string, input: CreatePlanInput): Promise<PlanView> {
+  const planId = await deps.db.transaction((tx) => writeNewPlan(deps, tx, userId, input));
   const row = await deps.plans.findById(planId);
   if (!row) throw AppError.notFound('计划创建失败');
   return toPlanView(deps, row, 'owner');
+}
+
+/** 使用独立路线原子创建计划与首个生效版本，不读取任何源计划。 */
+export async function createPlanFromRoute(
+  deps: PlanServiceDeps,
+  userId: string,
+  input: { title: string; date_from: string; trip: Record<string, unknown>; client_mutation_id: string },
+): Promise<PlanView> {
+  const { client_mutation_id, ...payload } = input;
+  let payloadHash: string;
+  try {
+    // 忽略 JSON 对象键顺序，保留字符与数组内容的差异。
+    const serialized = JSON.stringify(payload, (_key, value: unknown) => {
+      if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('无效数字');
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+      const fields = value as Record<string, unknown>;
+      return Object.fromEntries(Object.keys(fields).sort().map((key) => [key, fields[key]]));
+    });
+    payloadHash = sha256(serialized);
+  } catch {
+    throw AppError.validation({ reason: 'trip_v1_invalid' }, '行程包含无效的 JSON 数据');
+  }
+  const { resultId } = await runIdempotentWrite(
+    deps.db,
+    {
+      idempotencyKey: client_mutation_id,
+      ownerId: userId,
+      planId: null,
+      // 创建回执没有源计划或独立的请求哈希列；操作名绑定规范请求指纹。
+      operation: `${WRITE_RECEIPT_OPERATIONS.planCreateFromRoute}:${payloadHash}`,
+    },
+    async (tx) => {
+      const days = Array.isArray(payload.trip['days']) ? payload.trip['days'].length : 0;
+      let endDate: string;
+      try {
+        endDate = routeEndDate(payload.date_from, days);
+      } catch (error) {
+        throw AppError.validation({ reason: 'route_dates_invalid' }, error instanceof Error ? error.message : '路线日期无效');
+      }
+      const form = { name: payload.title, start_date: payload.date_from, end_date: endDate, days, headcount: 1 };
+      let route: ReturnType<typeof buildReusableRoute>;
+      try {
+        const { trip } = prepareStoredTrip(payload.trip, form);
+        route = buildReusableRoute(trip, { title: payload.title, includeBudget: true, includeDescriptions: true });
+      } catch (error) {
+        throw AppError.validation({ reason: 'trip_v1_invalid' }, error instanceof Error ? error.message : '行程校验未通过');
+      }
+      const { origin } = tripPlanContextFromTrip(route);
+      return writeNewPlan(deps, tx, userId, { ...form, origin: origin || null }, (planId) => createVersion(deps, planId, userId, {
+        payload: { ...route },
+        source: 'import',
+        expected_active_version_id: null,
+      }));
+    },
+  );
+  return getPlan(deps, resultId, userId);
 }
 
 /**

@@ -413,6 +413,20 @@ describe('计划工作区持久壳', () => {
     expect(screen.queryByTestId('plan-loading')).toBeNull();
   });
 
+  it('从当前正式版打开路线预览，取消不创建计划或草稿', async () => {
+    const services = makeServices();
+    const create = vi.fn(async () => ({ id: 'new' }));
+    services.plans.createFromRoute = create;
+    renderWorkspace(services);
+    fireEvent.click(await screen.findByTestId('detail-more'));
+    fireEvent.click(await screen.findByTestId('menu-reuse-route'));
+    const dialog = await screen.findByRole('dialog', { name: '复用路线' });
+    expect(within(dialog).getByRole('region', { name: '路线预览' })).toBeTruthy();
+    fireEvent.click(within(dialog).getByText('取消'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '复用路线' })).toBeNull());
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('仅在提供本机检查能力时从更多菜单检查当前计划，空间待发送数不触发同步', async () => {
     const sync = makeSync();
     sync.readStatus.mockResolvedValue({ binding: 'bound', pendingCount: 3, openConflictCount: 0 });

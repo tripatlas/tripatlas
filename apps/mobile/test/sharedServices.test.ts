@@ -9,6 +9,7 @@ import {
   type Trip,
   type WorkspaceStore,
 } from '@tripatlas/core';
+import { buildReusableRoute } from '@tripatlas/core/trip';
 import type { Expense } from '@tripatlas/core/types';
 import {
   LOCAL_MIGRATIONS,
@@ -169,6 +170,71 @@ async function setupSynced(accountId?: string, diskFiles = false) {
 }
 
 describe('Android 本地共享 UI 服务适配器', () => {
+  it.each([undefined, 'route-owner'])('从路线创建独立的新计划和生效首版（账号：%s）', async (account) => {
+    const { services, driver } = await setupSynced(account);
+    const { id: sourceId } = await services.plans.createPlan({
+      title: '原计划', origin: '上海', destinations: ['杭州'],
+      date_from: '2026-05-01', date_to: '2026-05-02', travelers: 3,
+      preferences: ['偏好'], accommodation_standard: '', member_roles: [], notes: '私人备注',
+    });
+    await services.itinerary.saveItineraryVersion({
+      planId: sourceId, trip: tripV1('原路线'), source: 'manual',
+    });
+    await services.members.addAnonymousMember(sourceId, { displayName: '同行人' });
+    const sourceMembers = await services.members.listMembers(sourceId);
+    const source = await services.itinerary.getActiveItinerary(sourceId);
+    const { id } = await services.plans.createFromRoute!({
+      title: '  新计划  ', dateFrom: '2028-02-29',
+      trip: buildReusableRoute(source!.trip, {
+        title: '待复用路线', includeBudget: false, includeDescriptions: false,
+      }),
+    });
+
+    expect(id).not.toBe(sourceId);
+    expect(await services.plans.getPlan(id)).toMatchObject({
+      title: '新计划', date_from: '2028-02-29', date_to: '2028-03-01', travelers: 1, notes: '', preferences: [],
+    });
+    const bundle = await services.itinerary.getItineraryBundle(id);
+    expect(bundle.versions).toHaveLength(1);
+    expect(bundle.activeDetail).toMatchObject({ plan_id: id, version_no: 1, is_active: true, trip: { title: '新计划' } });
+    expect(bundle.activeDetail?.id).not.toBe(source!.id);
+    expect(bundle.activeDetail?.derived_from_version_id).toBeUndefined();
+    expect(bundle.activeDetail?.data.days.map((day) => day.date)).toEqual(['2028-02-29', '2028-03-01']);
+    const firstStep = bundle.activeDetail?.trip.days[0]?.steps[0];
+    expect(firstStep).toMatchObject({ do: '到达', move: { mode: 'rail' } });
+    expect(bundle.activeDetail?.trip.places[firstStep!.place]?.name).toBe('西湖');
+    expect(bundle.activeDetail?.data.budget_items).toEqual([]);
+    const members = await services.members.listMembers(id);
+    expect(members).toMatchObject([{ role: 'owner' }]);
+    expect(sourceMembers.map((member) => member.id)).not.toContain(members[0]?.id);
+    expect(await services.itinerary.getActiveItinerary(sourceId)).toEqual(source);
+    expect(await services.plans.getPlan(sourceId)).toMatchObject({ travelers: 3, notes: '私人备注' });
+    expect(await services.templates!.list()).toEqual([]);
+
+    expect(await driver.query('SELECT plan_id FROM sync_shared_copies WHERE plan_id = ?', [id])).toEqual([]);
+    expect(await driver.query('SELECT member_id, account_id FROM sync_member_links WHERE plan_id = ?', [id]))
+      .toEqual(account ? [{ member_id: members[0]?.id, account_id: account }] : []);
+    expect(await driver.query('SELECT op_id FROM sync_outbox WHERE plan_id = ?', [id]))
+      .toHaveLength(account ? 1 : 0);
+  });
+
+  it('日期或首版校验失败时不残留计划、成员、版本、模板或同步写入', async () => {
+    const { services, driver } = await setupSynced('route-owner');
+    const trip = tripV1('待复用路线');
+    await expect(services.plans.createFromRoute!({ title: '错误日期', dateFrom: '2026-02-29', trip }))
+      .rejects.toMatchObject({ code: 'VALIDATION' });
+    delete trip.days[0]?.night;
+    await expect(services.plans.createFromRoute!({ title: '无效行程', dateFrom: '2026-05-01', trip }))
+      .rejects.toMatchObject({ code: 'VALIDATION', message: expect.stringContaining('night') });
+
+    expect(await driver.query('SELECT id FROM plans')).toEqual([]);
+    expect(await driver.query('SELECT member_id FROM plan_members')).toEqual([]);
+    expect(await driver.query('SELECT plan_id FROM itinerary_versions')).toEqual([]);
+    expect(await driver.query('SELECT plan_id FROM sync_member_links')).toEqual([]);
+    expect(await driver.query('SELECT op_id FROM sync_outbox')).toEqual([]);
+    expect(await services.templates!.list()).toEqual([]);
+  });
+
   it('离线重开核对正文与附件字节，缺失、损坏和其他付款人的私有票据分别处理', async () => {
     const account = 'offline-reader';
     const { app, services, store, driver, files, makeApp } = await setupSynced(account, true);

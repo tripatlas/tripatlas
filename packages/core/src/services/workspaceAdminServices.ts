@@ -1,8 +1,10 @@
 import {
+  buildReusableRoute,
   compileStoredTrip,
   isTripV1,
   mergeTripIssues,
   prepareStoredTripWithGeometry,
+  routeEndDate,
   tripPlanContextFromTrip,
   type Trip,
   type TripIssue,
@@ -16,6 +18,7 @@ import type {
   ItineraryImportLevel,
   ItineraryVersionDetail,
   Plan,
+  PlanForm,
   RestoreResult,
   TemplateRecord,
   WorkspaceBackupPort,
@@ -200,6 +203,67 @@ export interface TemplateService {
   instantiate(templateId: string, name?: string): Promise<{ plan: Plan; version: ItineraryVersionDetail }>;
 }
 
+async function createPlanWithFirstVersion(
+  tx: WorkspaceStore,
+  plans: PlanService,
+  itinerary: ItineraryService,
+  form: PlanForm,
+  trip: Trip,
+  options: { note?: string; operatorBinding?: OperatorBindingProvider },
+): Promise<{ plan: Plan; version: ItineraryVersionDetail }> {
+  const plan = await plans.create(form, tx);
+  const binding = await loadWorkspaceOperatorBinding(tx.operatorBinding ?? options.operatorBinding);
+  const owner = binding.state === 'bound' && !binding.memberIdByPlan?.[plan.id]
+    ? (await tx.members.listByPlan(plan.id)).find((member) => member.role === 'owner' && member.status === 'active')
+    : undefined;
+  const version = await itinerary.saveVersion(
+    plan.id,
+    { trip: { ...trip, title: plan.title }, source: 'manual', ...(options.note ? { note: options.note } : {}) },
+    owner ? {
+      ...tx,
+      // 已绑定空间在提交时才登记新计划的 owner 映射；首版保存只在事务内先使用这名新成员。
+      operatorBinding: () => ({ ...binding, memberIdByPlan: { ...binding.memberIdByPlan, [plan.id]: owner.id } }),
+    } : tx,
+  );
+  return { plan, version };
+}
+
+export function createRoutePlanService(deps: {
+  store: WorkspaceStore;
+  plans: PlanService;
+  itinerary: ItineraryService;
+  operatorBinding?: OperatorBindingProvider;
+}): (input: { title: string; dateFrom: string; trip: Trip }) => Promise<Plan> {
+  return async ({ title, dateFrom, trip }) => {
+    if (!isTripV1(trip)) throw new AppError('VALIDATION', '路线必须是有效的行程');
+    let dateTo: string;
+    let route: Trip;
+    try {
+      dateTo = routeEndDate(dateFrom, trip.days.length);
+      route = buildReusableRoute(trip, { title, includeBudget: true, includeDescriptions: true });
+    } catch (error) {
+      throw new AppError('VALIDATION', error instanceof Error ? error.message : '路线日期无效');
+    }
+    return deps.store.transaction(async (tx) => {
+      const context = tripPlanContextFromTrip(route);
+      const { plan } = await createPlanWithFirstVersion(
+        tx, deps.plans, deps.itinerary, {
+          title,
+          origin: context.origin,
+          destinations: context.destinations,
+          date_from: dateFrom,
+          date_to: dateTo,
+          travelers: 1,
+          preferences: {},
+        },
+        route,
+        deps,
+      );
+      return plan;
+    });
+  };
+}
+
 function validateTripInput(trip: unknown): Trip {
   if (!isTripV1(trip)) throw new AppError('VALIDATION', '模板必须是有效的行程 JSON');
   return trip;
@@ -211,6 +275,7 @@ export function createTemplateService(deps: {
   ids: IdGenerator;
   plans: PlanService;
   itinerary: ItineraryService;
+  operatorBinding?: OperatorBindingProvider;
 }): TemplateService {
   const { store, clock, ids, plans, itinerary } = deps;
 
@@ -278,8 +343,8 @@ export function createTemplateService(deps: {
         if (!template) throw new AppError('NOT_FOUND', '模板不存在');
         const data = template.data;
         const planName = optionalTrimmed(name) ?? template.name;
-        const plan = await plans.create(
-          {
+        return createPlanWithFirstVersion(
+          tx, plans, itinerary, {
             title: planName,
             origin: data.meta?.origin ?? '',
             destinations: Array.isArray(data.meta?.destinations) ? data.meta.destinations : [],
@@ -288,19 +353,9 @@ export function createTemplateService(deps: {
             travelers: Math.max(1, Number(data.meta?.travelers) || 1),
             preferences: {},
           },
-          tx,
+          template.trip,
+          { ...deps, note: `来自模板「${template.name}」` },
         );
-        const trip: Trip = { ...template.trip, title: planName };
-        const version = await itinerary.saveVersion(
-          plan.id,
-          {
-            trip,
-            source: 'manual',
-            note: `来自模板「${template.name}」`,
-          },
-          tx,
-        );
-        return { plan, version };
       });
     },
   };

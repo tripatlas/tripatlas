@@ -4,7 +4,7 @@
  * 草稿、账单、行程版本、分享链接等在线写入共用 `online_write_receipts`：
  * - `idempotency_key` 全局主键（对应客户端 `client_mutation_id`）；
  * - `owner_id` 记录归属账号（分享链接沿用创建者成员 id）；
- * - `plan_id` + `operation` 识别同一个键被挪用到其他计划或操作；
+ * - `plan_id` + `operation` 识别同一个键被挪用到其他计划或操作；创建计划时 `plan_id` 取新计划 ID；
  * - `result_id` 指向首次执行产生的业务对象。
  *
  * 【方言中立】只使用 SELECT / INSERT；业务写入与回执写入放在同一事务内，
@@ -22,6 +22,7 @@ export const WRITE_RECEIPT_OPERATIONS = {
   draftCreate: 'draft.create',
   expenseCreate: 'expense.create',
   itineraryCreateVersion: 'itinerary.create_version',
+  planCreateFromRoute: 'plan.create_from_route',
   shareLinkCreate: 'share_link.create',
 } as const;
 
@@ -39,7 +40,8 @@ export interface WriteReceiptRow extends Row {
 export interface WriteReceiptScope {
   idempotencyKey: string;
   ownerId: string;
-  planId: string;
+  /** 创建计划时尚无计划 ID；成功后用 resultId 作为回执的计划 ID。 */
+  planId: string | null;
   operation: string;
 }
 
@@ -62,9 +64,18 @@ function resolveExistingReceipt(receipt: WriteReceiptRow, scope: WriteReceiptSco
   if (receipt.owner_id !== scope.ownerId) {
     throw AppError.conflict({ reason: 'idempotency_key_owned_by_another_user' }, '幂等键已被其他账号占用');
   }
-  if (receipt.plan_id !== scope.planId || receipt.operation !== scope.operation) {
+  if (scope.planId === null && receipt.operation !== scope.operation) {
+    throw AppError.conflict({ reason: 'idempotency_key_reused' }, '幂等键已用于其他请求');
+  }
+  if (scope.planId !== null && (receipt.plan_id !== scope.planId || receipt.operation !== scope.operation)) {
     throw AppError.conflict(
-      { reason: 'idempotency_key_reused', plan_id: receipt.plan_id, operation: receipt.operation },
+      {
+        reason: 'idempotency_key_reused',
+        plan_id: receipt.plan_id,
+        operation: receipt.operation.startsWith(`${WRITE_RECEIPT_OPERATIONS.planCreateFromRoute}:`)
+          ? WRITE_RECEIPT_OPERATIONS.planCreateFromRoute
+          : receipt.operation,
+      },
       '幂等键已用于其他操作',
     );
   }
@@ -89,7 +100,7 @@ export async function recordWriteReceipt(
     `INSERT INTO online_write_receipts
        (idempotency_key, owner_id, plan_id, operation, result_id, created_at)
      VALUES (?, ?, ?, ?, ?, ?)`,
-    [scope.idempotencyKey, scope.ownerId, scope.planId, scope.operation, resultId, nowIso()],
+    [scope.idempotencyKey, scope.ownerId, scope.planId ?? resultId, scope.operation, resultId, nowIso()],
   );
 }
 

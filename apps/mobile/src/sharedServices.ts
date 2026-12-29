@@ -439,6 +439,10 @@ export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUi
       const plan = await app.plans.create(toCorePlanForm(form));
       return { id: plan.id };
     },
+    createFromRoute: (input) => withOpenedSpace(async () => {
+      const plan = await app.createPlanFromRoute(input);
+      return { id: plan.id };
+    }),
     async listPlans(sort = 'created_at') {
       const list = await app.plans.list();
       const mapped: OnlinePlanSummary[] = list.map((plan) => ({

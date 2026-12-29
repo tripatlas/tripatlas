@@ -11,6 +11,7 @@
 
 import { request } from './client';
 import { yuanToCents as sharedYuanToCents } from '@tripatlas/core/money';
+import type { Trip } from '@tripatlas/core/trip';
 import type { OnlineDeletedPlanSummary, Plan, PlanForm, PlanSummary } from '@tripatlas/ui/online';
 
 /** 是否为普通对象（非数组、非 null）。 */
@@ -175,6 +176,9 @@ export const planApi = {
     request<unknown>('/api/plans', { method: 'POST', body: toPlanWireBody(body) }).then((raw) =>
       fromPlanWire(raw),
     ),
+  /** 从独立路线原子创建计划与首版。 */
+  createFromRoute: (body: { title: string; date_from: string; trip: Trip; client_mutation_id: string }) =>
+    request<unknown>('/api/plans/from-route', { method: 'POST', body }).then((raw) => fromPlanWire(raw)),
   /** 读取计划详情。 */
   detail: (planId: string) =>
     request<unknown>(`/api/plans/${encodeURIComponent(planId)}`).then((raw) => fromPlanWire(raw)),

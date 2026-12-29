@@ -302,6 +302,8 @@ export class OnlineApiError extends Error {
 
 /** 共享计划域端口（本地与在线共同使用）。 */
 export interface SharedPlanServices {
+  /** 从已预览的独立路线原子创建计划和首版行程，不接受源计划引用。 */
+  createFromRoute?(input: { title: string; dateFrom: string; trip: Trip; clientMutationId?: string }): Promise<OnlineCreatedPlan>;
   createPlan(form: OnlinePlanForm): Promise<OnlineCreatedPlan>;
   listPlans(sort?: 'created_at' | 'start_date'): Promise<OnlinePlanSummary[]>;
   listDeletedPlans(): Promise<OnlineDeletedPlanSummary[]>;

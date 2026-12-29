@@ -118,6 +118,21 @@ export async function createPlan(form: PlanForm): Promise<Plan> {
   return planApi.create(form);
 }
 
+/** 从独立路线创建计划；重试同一次提交时复用调用方提供的幂等键。 */
+export async function createPlanFromRoute(input: {
+  title: string;
+  dateFrom: string;
+  trip: Trip;
+  clientMutationId?: string;
+}): Promise<Plan> {
+  return planApi.createFromRoute({
+    title: input.title,
+    date_from: input.dateFrom,
+    trip: input.trip,
+    client_mutation_id: input.clientMutationId ?? newId('mut'),
+  });
+}
+
 /** 已绑定计划命令基线（与服务端 baseline 端点字段对齐）。 */
 interface SyncBaseline {
   plan_id?: string;

@@ -3,7 +3,7 @@
  *
  * 只要计划在 `plan_library_bindings` 中存在绑定记录，未接入命令层的业务写路由对该计划的写入一律拒绝：
  * `403 PLAN_BOUND_COMMAND_ONLY`。仅以下写操作在白名单内：
- * - 新建计划（`POST /api/plans`，尚无 planId）；
+ * - 新建计划（`POST /api/plans`、`POST /api/plans/from-route`，尚无 planId）；
  * - 已绑定计划上的临时草稿创建 / 临时 AI 生成（只写草稿，不落版本）；
  * - 草稿放弃 / 打回（只改草稿状态，不写计划）；草稿采纳与「应用到当前行程」统一走 `draft.adopt` 命令，
  *   存档创建 / 恢复 / 保留 / 删除统一走 `archive.*` 命令，避免直写 SQL 生效指针与同步寄存器分叉；
@@ -91,6 +91,11 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
       }
       const path = req.path;
       const { segments, values } = normalizePathname(path);
+
+      if (method === 'POST' && segments.length === 3 && segments[0] === 'api' && segments[1] === 'plans' && segments[2] === 'from-route') {
+        next();
+        return;
+      }
 
       // ── 计划级路径：/api/plans/:planId/... ─────────────────────────────
       if (segments.length >= 3 && segments[0] === 'api' && segments[1] === 'plans') {

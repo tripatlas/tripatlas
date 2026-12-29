@@ -86,6 +86,7 @@ import type { PlanWorkspaceContext, WorkspaceLeaveGuard, WorkspaceTab } from '..
 import { Icon, type IconName } from '../components/Icon.js';
 import { AiDrawer } from '../components/AiDrawer.js';
 import { OfflineCheckDialog } from '../components/OfflineCheckDialog.js';
+import { RouteReuseDialog } from '../components/RouteReuseDialog.js';
 import { DeletePlanDialog } from '../components/DeletePlanDialog.js';
 import { ArchivesPanel } from '../components/ArchivesPanel.js';
 import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
@@ -126,7 +127,7 @@ const TAB_ICON: Record<WorkspaceTab, IconName> = {
   drafts: 'file-text',
 };
 
-type ActionId = 'offline' | 'archives' | 'ai' | 'profile' | 'share' | 'sync' | 'delete';
+type ActionId = 'reuse' | 'offline' | 'archives' | 'ai' | 'profile' | 'share' | 'sync' | 'delete';
 
 interface ActionDescriptor {
   id: ActionId;
@@ -192,6 +193,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const services = useOnlineServices();
   const accountsEnabled = useAppFeature('accounts');
   const [offlinePlan, setOfflinePlan] = useState<string | null>(null);
+  const [reuseVersion, setReuseVersion] = useState<string | null>(null);
   const publicShareEnabled = useAppFeature('publicShare');
   const aiEnabled = useAppFeature('externalAi');
   const { planId = '' } = useParams<{ planId: string }>();
@@ -317,6 +319,11 @@ export function PlanWorkspaceLayout(): JSX.Element {
     permissions.can('itinerary:export') &&
     Boolean(activeVersion?.id);
   const showProfileAction = readyMember && permissions.role !== null && canReadItinerary;
+  const canReuse = readyMember && canReadItinerary && permissions.can('itinerary:export') &&
+    Boolean(services.plans.createFromRoute && version?.trip?.days?.length && version.id === activeVersion?.id);
+  useEffect(() => {
+    if (!canReuse || version?.id !== reuseVersion) setReuseVersion(null);
+  }, [canReuse, reuseVersion, version?.id]);
   const showDeleteAction = readyMember && permissions.can('plan:delete');
   const showArchivesAction = readyMember && tab === 'itinerary' && canReadItinerary;
   const showAiAction = readyMember && tab === 'itinerary' && aiEnabled && Boolean(version) && canReadItinerary;
@@ -754,6 +761,9 @@ export function PlanWorkspaceLayout(): JSX.Element {
       testId: 'menu-copy-share-link',
     });
   }
+  if (canReuse) {
+    allActions.push({ id: 'reuse', group: 'plan', label: '用这条路线创建新计划', testId: 'menu-reuse-route' });
+  }
   if (services.offlineCheck && readyMember && canReadItinerary) {
     allActions.push({ id: 'offline', group: 'plan', label: '检查离线可用性', testId: 'menu-offline-check' });
   }
@@ -827,6 +837,9 @@ export function PlanWorkspaceLayout(): JSX.Element {
       navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/profile`);
     } else if (id === 'share') {
       void performCopyShare();
+    } else if (id === 'reuse' && canReuse && version) {
+      setMenuAnchor(null);
+      void ensureCanLeave().then((ok) => { if (ok) setReuseVersion(version.id); });
     } else if (id === 'offline') {
       setMenuAnchor(null);
       setOfflinePlan(planId);
@@ -1493,6 +1506,18 @@ export function PlanWorkspaceLayout(): JSX.Element {
       ) : null}
 
       {renderConflictMenu()}
+      {canReuse && version && version.id === reuseVersion && (
+        <RouteReuseDialog
+          trip={version.trip}
+          onClose={() => setReuseVersion(null)}
+          onCreate={async (input) => {
+            if (!services.plans.createFromRoute) throw new Error('当前环境暂不支持创建路线');
+            const created = await services.plans.createFromRoute(input);
+            setReuseVersion(null);
+            navigate(`/plans/${encodeURIComponent(created.id)}/itinerary`);
+          }}
+        />
+      )}
       {offlinePlan === planId && services.offlineCheck && readyMember && canReadItinerary && (
         <OfflineCheckDialog
           planId={planId}

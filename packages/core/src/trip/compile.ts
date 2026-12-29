@@ -974,7 +974,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       city: draft.city,
       nights: draft.nights,
       area: draft.areaName,
-      price_range: priceRange,
+      ...(high > 0 ? { price_range: priceRange } : {}),
       ...(draft.reasons.length > 0 ? { reason: draft.reasons.join('；') } : {}),
       ...(draft.hotelNames.length > 0 ? { hotels: draft.hotelNames } : {}),
     };

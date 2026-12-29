@@ -17,6 +17,7 @@ import type { OperatorBindingProvider } from './operatorContext.js';
 import { createPlanService, type PlanService } from './planService.js';
 import {
   createDataService,
+  createRoutePlanService,
   createTemplateService,
   createWorkspaceService,
   type DataService,
@@ -28,6 +29,7 @@ import {
 export interface WorkspaceApp {
   readonly workspace: WorkspaceService;
   readonly plans: PlanService;
+  readonly createPlanFromRoute: ReturnType<typeof createRoutePlanService>;
   readonly members: MemberService;
   readonly itinerary: ItineraryService;
   readonly expenses: ExpenseService;
@@ -120,6 +122,13 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     ids: deps.ids,
     plans,
     itinerary,
+    ...(operatorBinding ? { operatorBinding } : {}),
+  });
+  const createPlanFromRoute = createRoutePlanService({
+    store: deps.store,
+    plans,
+    itinerary,
+    ...(operatorBinding ? { operatorBinding } : {}),
   });
   const ai = createAiService({
     store: deps.store,
@@ -170,5 +179,5 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
       ? { geocodingMinConfidence: deps.geocodingMinConfidence }
       : {}),
   });
-  return { workspace, plans, members, itinerary, expenses, drafts, templates, ai, attachments, data };
+  return { workspace, plans, createPlanFromRoute, members, itinerary, expenses, drafts, templates, ai, attachments, data };
 }
