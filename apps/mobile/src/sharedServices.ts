@@ -55,6 +55,8 @@ export interface LocalUiServicesDeps {
   app: WorkspaceApp;
   store: WorkspaceStore;
   sync?: SyncPort;
+  /** 注册表切换后、宿主重载前，旧服务仍指向原来的数据库。 */
+  openedSpace?: { id: string; readActiveId: () => Promise<string | null> };
 }
 
 const DRAFT_TTL_MS = DRAFT_TTL_DAYS * 86_400_000;
@@ -303,7 +305,13 @@ function newId(prefix: string): string {
 }
 
 /** 创建本地共享 UI 服务实现。 */
-export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps): OnlineServices {
+export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUiServicesDeps): OnlineServices {
+  async function withOpenedSpace<T>(run: () => Promise<T>): Promise<T> {
+    if (openedSpace && await openedSpace.readActiveId() !== openedSpace.id) {
+      throw new Error('当前空间已变化，请重新打开应用后再操作。');
+    }
+    return run();
+  }
   const localStore = new Map<string, string>();
   const sessionStore = new Map<string, string>();
   const aiJobs = new Map<string, AiGenerationJob>();
@@ -1116,12 +1124,12 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
     workspace: {
       info: () => app.workspace.info(),
       rename: (name) => app.workspace.rename(name),
-      deleteAllData: () => app.workspace.deleteAllData(),
+      deleteAllData: () => withOpenedSpace(() => app.workspace.deleteAllData()),
     },
     data: {
-      exportBackup: () => app.data.exportBackup(),
-      restoreBackup: (json) => app.data.restoreBackup(json),
-      clearAllData: () => app.data.clearAllData(),
+      exportBackup: () => withOpenedSpace(() => app.data.exportBackup()),
+      restoreBackup: (json) => withOpenedSpace(() => app.data.restoreBackup(json)),
+      clearAllData: () => withOpenedSpace(() => app.data.clearAllData()),
     },
     ...(sync ? { sync } : {}),
     admin: {

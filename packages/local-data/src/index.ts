@@ -11,6 +11,7 @@ export {
   LOCAL_TABLE_COLUMNS,
   RESET_TABLES,
   SYNC_TABLES,
+  WORKSPACE_RECOVERY_TABLES,
 } from './localSchema.js';
 export {
   createSqliteWorkspaceStore,
@@ -18,6 +19,7 @@ export {
   createSqliteBackupPort,
 } from './workspaceStore.js';
 export { recoverAttachmentRestore } from './attachmentRestore.js';
+export { createSqliteWorkspaceReset, type SqliteWorkspaceReset } from './workspaceReset.js';
 export { createSqliteOperatorBindingProvider, createSqliteOperatorBindingForExecutor } from './operatorBinding.js';
 export {
   createSqliteSyncedWorkspaceStore,

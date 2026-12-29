@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { AppError, createWorkspaceApp, type WorkspaceAppDeps } from '../../src/index.js';
 
 import type {
   MemberView,
@@ -47,130 +48,158 @@ function fakeBackup(importImplementation?: () => Promise<void>): WorkspaceBackup
 function makeWorkspace() {
   const store = createMemoryWorkspaceStore();
   const events: string[] = [];
-  const originalClearAll = store.clearAll.bind(store);
-  store.clearAll = async () => {
+  const clear = vi.fn(async () => {
     events.push('clear');
-    await originalClearAll();
-  };
-  const prepare = vi.fn(async () => {
-    events.push('prepare');
-    return async () => {
-      events.push('cleanup');
-    };
+    await store.clearAll();
   });
-  return { store, events, prepare };
+  return { store, events, workspaceReset: { clear } };
 }
 
-describe('本地清空与恢复的同步凭证清理', () => {
-  it('deleteAllData 在清空成功后执行捕获的同步凭证清理，清空失败时不执行', async () => {
-    const { store, events, prepare } = makeWorkspace();
+describe('本地清空与恢复的提交状态', () => {
+  it('deleteAllData 将空间信息交给清空端口同次提交，且透传收尾状态', async () => {
+    const { store, workspaceReset } = makeWorkspace();
+    let saved: string | null = null;
+    store.meta.get = async () => saved;
+    store.meta.set = async (_key, value) => { saved = value; };
     const workspace = createWorkspaceService({
       store,
       clock: { nowIso: () => NOW },
       ids: { newId: () => 'ws-1' },
-      prepareSyncCredentialCleanup: prepare,
+      workspaceReset,
     });
 
+    await workspace.rename('原空间');
     await workspace.deleteAllData();
-    expect(events).toEqual(['prepare', 'clear', 'cleanup']);
-    expect(prepare).toHaveBeenCalledTimes(1);
-
-    events.length = 0;
-    const cleanup = vi.fn(async () => undefined);
-    store.clearAll = async () => {
-      events.push('clear');
-      throw new Error('clear failed');
-    };
-    const failing = createWorkspaceService({
-      store,
-      clock: { nowIso: () => NOW },
-      ids: { newId: () => 'ws-2' },
-      prepareSyncCredentialCleanup: async () => cleanup,
+    expect(workspaceReset.clear).toHaveBeenCalledWith({
+      id: 'ws-1', name: '原空间', mode: 'local', createdAt: NOW,
     });
-    await expect(failing.deleteAllData()).rejects.toThrow('clear failed');
-    expect(cleanup).not.toHaveBeenCalled();
+    const pending = new AppError('WORKSPACE_COMMITTED_PENDING', '收尾未完成');
+    workspaceReset.clear.mockRejectedValueOnce(pending);
+    await expect(workspace.deleteAllData()).rejects.toBe(pending);
   });
 
-  it('clearAllData 在清空成功后执行清理，清空失败时不执行', async () => {
-    const { store, events, prepare } = makeWorkspace();
+  it('clearAllData 不保留空间信息，且区分端口提交前错误与已提交待收尾', async () => {
+    const { store, workspaceReset } = makeWorkspace();
     const backup = fakeBackup();
     const data = createDataService({
       store,
       clock: { nowIso: () => NOW },
       itinerary: {} as never,
       backup,
-      prepareSyncCredentialCleanup: prepare,
+      workspaceReset,
     });
 
     await data.clearAllData();
-    expect(events).toEqual(['prepare', 'clear', 'cleanup']);
-
-    events.length = 0;
-    const cleanup = vi.fn(async () => undefined);
-    store.clearAll = async () => {
-      events.push('clear');
-      throw new Error('clear failed');
-    };
-    const failing = createDataService({
-      store,
-      clock: { nowIso: () => NOW },
-      itinerary: {} as never,
-      backup,
-      prepareSyncCredentialCleanup: async () => cleanup,
-    });
-    await expect(failing.clearAllData()).rejects.toThrow('clear failed');
-    expect(cleanup).not.toHaveBeenCalled();
+    expect(workspaceReset.clear).toHaveBeenCalledWith(undefined);
+    const failed = new Error('数据库写入失败');
+    const pending = new AppError('WORKSPACE_COMMITTED_PENDING', '收尾未完成');
+    workspaceReset.clear.mockRejectedValueOnce(failed).mockRejectedValueOnce(pending);
+    await expect(data.clearAllData()).rejects.toBe(failed);
+    await expect(data.clearAllData()).rejects.toBe(pending);
   });
 
-  it('restoreBackup 仅在恢复成功后执行清理；无效备份或恢复失败不执行', async () => {
-    const { store, events, prepare } = makeWorkspace();
-    let failImport = false;
-    const backup = fakeBackup(async () => {
-      events.push('import');
-      if (failImport) throw new Error('bad backup');
-    });
+  it('restoreBackup 拒绝无效快照并透传数据端口提交前与提交后的错误', async () => {
+    const { store, workspaceReset } = makeWorkspace();
+    const importSnapshot = vi.fn(async () => ({ restored: true as const, plans: 0, expenses: 0, versions: 0 }));
     const data = createDataService({
       store,
       clock: { nowIso: () => NOW },
       itinerary: {} as never,
-      backup,
-      prepareSyncCredentialCleanup: prepare,
+      backup: { ...fakeBackup(), importSnapshot },
+      workspaceReset,
     });
 
-    await data.restoreBackup(validBackupJson);
-    expect(events).toEqual(['prepare', 'import', 'cleanup']);
-
-    events.length = 0;
-    const cleanup = vi.fn(async () => undefined);
-    const prepareAfterFailure = vi.fn(async () => cleanup);
-    failImport = true;
-    const failing = createDataService({
-      store,
-      clock: { nowIso: () => NOW },
-      itinerary: {} as never,
-      backup,
-      prepareSyncCredentialCleanup: prepareAfterFailure,
-    });
-    await expect(failing.restoreBackup(validBackupJson)).rejects.toThrow('bad backup');
-    expect(events).toEqual(['import']);
-    expect(prepareAfterFailure).toHaveBeenCalledTimes(1);
-    expect(cleanup).not.toHaveBeenCalled();
-
-    events.length = 0;
-    await expect(failing.restoreBackup('not json')).rejects.toMatchObject({
+    await expect(data.restoreBackup('not json')).rejects.toMatchObject({
       code: 'VALIDATION',
       message: '备份文件不是有效的 JSON',
     });
     const missingTable = JSON.parse(validBackupJson) as { tables: Record<string, unknown> };
     delete missingTable.tables['attachments'];
-    await expect(failing.restoreBackup(JSON.stringify(missingTable))).rejects.toMatchObject({
+    await expect(data.restoreBackup(JSON.stringify(missingTable))).rejects.toMatchObject({
       code: 'VALIDATION',
       message: '备份文件缺少必需数据表：attachments',
     });
-    expect(events).toEqual([]);
-    expect(prepareAfterFailure).toHaveBeenCalledTimes(1);
-    expect(cleanup).not.toHaveBeenCalled();
-    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(importSnapshot).not.toHaveBeenCalled();
+    const failed = new Error('数据库导入失败');
+    const pending = new AppError('WORKSPACE_COMMITTED_PENDING', '收尾未完成');
+    importSnapshot.mockRejectedValueOnce(failed).mockRejectedValueOnce(pending);
+    await expect(data.restoreBackup(validBackupJson)).rejects.toBe(failed);
+    await expect(data.restoreBackup(validBackupJson)).rejects.toBe(pending);
+    await expect(data.restoreBackup(validBackupJson)).resolves.toMatchObject({ restored: true });
+    expect(workspaceReset.clear).not.toHaveBeenCalled();
+  });
+});
+
+describe('WorkspaceApp 的旧凭证清理端口兼容', () => {
+  function legacyHarness(overrides: Partial<WorkspaceAppDeps> = {}) {
+    const store = createMemoryWorkspaceStore();
+    const cleanup = vi.fn(async () => undefined);
+    const prepare = vi.fn(async () => cleanup);
+    const importSnapshot = vi.fn(async () => ({ restored: true as const, plans: 1, expenses: 0, versions: 0 }));
+    const app = createWorkspaceApp({
+      store,
+      clock: { nowIso: () => NOW },
+      ids: { newId: () => 'space' },
+      secrets: { async get() { return null; }, async set() {}, async remove() {} },
+      transport: { async send() { throw new Error('未配置测试 AI'); } },
+      backup: { ...fakeBackup(), importSnapshot },
+      prepareSyncCredentialCleanup: prepare,
+      ...overrides,
+    });
+    return { app, store, prepare, cleanup, importSnapshot };
+  }
+
+  it('恢复不清理无效备份和提交前失败；提交后错误仍执行旧清理并保留阶段', async () => {
+    const h = legacyHarness();
+    const before = new Error('提交前失败');
+    const after = new AppError('WORKSPACE_COMMITTED_PENDING', '数据已替换，请重新打开应用');
+    h.importSnapshot.mockRejectedValueOnce(before).mockRejectedValueOnce(after);
+    await expect(h.app.data.restoreBackup('无效')).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(h.prepare).not.toHaveBeenCalled();
+    await expect(h.app.data.restoreBackup(validBackupJson)).rejects.toBe(before);
+    expect(h.cleanup).not.toHaveBeenCalled();
+    await expect(h.app.data.restoreBackup(validBackupJson)).rejects.toBe(after);
+    expect(h.cleanup).toHaveBeenCalledTimes(1);
+    h.cleanup.mockRejectedValueOnce(new Error('凭证清理失败'));
+    await expect(h.app.data.restoreBackup(validBackupJson)).rejects.toMatchObject({
+      code: 'WORKSPACE_COMMITTED_PENDING', message: /已替换.*重新打开应用/,
+    });
+    await expect(h.app.data.restoreBackup(validBackupJson)).resolves.toMatchObject({ restored: true, plans: 1 });
+    expect(h.cleanup).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['clear', 'delete'] as const)('%s 仅在提交后执行旧清理，即使附件失败也有状态提示', async (method) => {
+    const events: string[] = [];
+    const files: NonNullable<WorkspaceAppDeps['files']> = {
+      async listIds() { return ['old-file']; }, async get() { return null; }, async put() {},
+      async delete() { events.push('attachment'); throw new Error('附件删除失败'); },
+    };
+    const h = legacyHarness({ files });
+    const run = method === 'clear' ? h.app.data.clearAllData : h.app.workspace.deleteAllData;
+    const baseClear = h.store.clearAll;
+    const failure = new Error('清空事务失败');
+    h.store.clearAll = vi.fn().mockRejectedValueOnce(failure).mockImplementation(async () => {
+      events.push('commit');
+      await baseClear();
+    });
+    h.prepare.mockImplementation(async () => { events.push('prepare'); return h.cleanup; });
+    h.cleanup.mockImplementation(async () => { events.push('cleanup'); });
+    await expect(run()).rejects.toBe(failure);
+    expect(events).toEqual(['prepare']);
+    events.length = 0;
+    await expect(run()).rejects.toMatchObject({ code: 'WORKSPACE_COMMITTED_PENDING', message: /已清空.*重新打开应用/ });
+    expect(events).toEqual(['prepare', 'commit', 'attachment', 'cleanup']);
+  });
+
+  it('注入持久清空端口时三个入口都不会再走旧闭包', async () => {
+    const clear = vi.fn(async () => undefined);
+    const h = legacyHarness({ workspaceReset: { clear } });
+    await h.app.data.clearAllData();
+    await h.app.workspace.deleteAllData();
+    await h.app.data.restoreBackup(validBackupJson);
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(h.importSnapshot).toHaveBeenCalledTimes(1);
+    expect(h.prepare).not.toHaveBeenCalled();
   });
 });
 
@@ -249,14 +278,14 @@ async function makeAdminHarness() {
       workspaceBase.events.push('import');
     }),
     operatorBinding,
-    prepareSyncCredentialCleanup: workspaceBase.prepare,
+    workspaceReset: workspaceBase.workspaceReset,
   });
   const workspace = createWorkspaceService({
     store: workspaceBase.store,
     clock,
     ids: { newId: () => 'ws-1' },
     operatorBinding,
-    prepareSyncCredentialCleanup: workspaceBase.prepare,
+    workspaceReset: workspaceBase.workspaceReset,
   });
   return { ...workspaceBase, ...seeded, setBinding, operatorBinding, saveVersion, data, workspace };
 }
@@ -265,19 +294,19 @@ const workspaceOperations = [
   {
     label: 'workspace.deleteAllData',
     action: 'workspace:delete',
-    events: ['prepare', 'clear', 'cleanup'],
+    events: ['clear'],
     run: (h: Awaited<ReturnType<typeof makeAdminHarness>>) => h.workspace.deleteAllData(),
   },
   {
     label: 'data.clearAllData',
     action: 'workspace:delete',
-    events: ['prepare', 'clear', 'cleanup'],
+    events: ['clear'],
     run: (h: Awaited<ReturnType<typeof makeAdminHarness>>) => h.data.clearAllData(),
   },
   {
     label: 'data.restoreBackup',
     action: 'workspace:restore',
-    events: ['prepare', 'import', 'cleanup'],
+    events: ['import'],
     run: (h: Awaited<ReturnType<typeof makeAdminHarness>>) => h.data.restoreBackup(validBackupJson),
   },
 ] as const;
@@ -400,7 +429,6 @@ describe('导入、清空与恢复的操作者授权', () => {
       });
 
       expect(h.events).toEqual([]);
-      expect(h.prepare).not.toHaveBeenCalled();
 
       h.setBinding({ state: 'unbound', readOnly: true });
       await expect(operation.run(h)).rejects.toMatchObject({
@@ -417,7 +445,6 @@ describe('导入、清空与恢复的操作者授权', () => {
       h.setBinding({ state: 'unbound', readOnly: false });
       await operation.run(h);
       expect(h.events).toEqual([...operation.events]);
-      expect(h.prepare).toHaveBeenCalledTimes(1);
     }
   });
 

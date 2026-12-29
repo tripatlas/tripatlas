@@ -27,6 +27,7 @@ interface JournalRow extends Record<string, unknown> {
 interface ParsedJournalPayload {
   entries: AttachmentRestoreEntry[];
   obsoleteIds: string[];
+  clear?: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -99,7 +100,7 @@ function parseJournalPayload(raw: string): ParsedJournalPayload {
     if (!isNonEmptyString(value)) throw new Error('附件恢复日志格式不正确');
     return value;
   });
-  return { entries, obsoleteIds };
+  return { entries, obsoleteIds, clear: parsed['clear'] === true };
 }
 
 async function clearJournal(driver: SqliteDriver, restoreId: string): Promise<void> {
@@ -110,9 +111,22 @@ async function clearJournal(driver: SqliteDriver, restoreId: string): Promise<vo
   if (result.changes !== 1) throw new Error('附件恢复日志清理失败');
 }
 
+/** 日志尚未完成时保护收尾/回滚依赖的附件，不能把暂存文件当成孤儿。 */
+export async function collectAttachmentRestoreIds(executor: SqliteExecutor): Promise<string[]> {
+  const [row] = await executor.query<{ payload_json: string }>(
+    `SELECT payload_json FROM ${JOURNAL_TABLE} WHERE id = 1`,
+  );
+  if (!row) return [];
+  const { entries, obsoleteIds } = parseJournalPayload(row.payload_json);
+  return [...obsoleteIds, ...entries.flatMap(({ id, oldStageId, newStageId }) =>
+    oldStageId ? [id, newStageId, oldStageId] : [id, newStageId],
+  )];
+}
+
 async function deleteStageFiles(
   filesStore: AttachmentFileStore,
   entries: readonly AttachmentRestoreEntry[],
+  bestEffort = false,
 ): Promise<void> {
   const stageIds = new Set<string>();
   for (const entry of entries) {
@@ -120,7 +134,8 @@ async function deleteStageFiles(
     if (entry.oldStageId) stageIds.add(entry.oldStageId);
   }
   for (const stageId of stageIds) {
-    await filesStore.delete(stageId).catch(() => undefined);
+    const remove = filesStore.delete(stageId);
+    await (bestEffort ? remove.catch(() => undefined) : remove);
   }
 }
 
@@ -141,7 +156,7 @@ async function rollbackPreparedRestore(
     await filesStore.put(entry.id, previous);
   }
   await clearJournal(driver, restoreId);
-  await deleteStageFiles(filesStore, entries);
+  await deleteStageFiles(filesStore, entries, true);
 }
 
 async function finalizeCommittedRestore(
@@ -159,10 +174,15 @@ async function finalizeCommittedRestore(
     await filesStore.put(entry.id, staged);
   }
   for (const id of payload.obsoleteIds) {
-    await filesStore.delete(id).catch(() => undefined);
+    // 若在收尾前有新写入重新使用该 ID，不能删除新附件。
+    if (payload.clear) {
+      const referenced = await driver.query('SELECT id FROM attachments WHERE id = ? AND deleted_at IS NULL', [id]);
+      if (referenced.length > 0) continue;
+    }
+    await filesStore.delete(id);
   }
-  await clearJournal(driver, restoreId);
   await deleteStageFiles(filesStore, payload.entries);
+  await clearJournal(driver, restoreId);
 }
 
 export async function recoverAttachmentRestoreLocked(
@@ -201,6 +221,7 @@ export async function beginAttachmentRestore(
   decodedFiles: ReadonlyMap<string, Uint8Array>,
   existingIds: readonly string[],
   now: string,
+  clear = false,
 ): Promise<PreparedAttachmentRestore | null> {
   const token = makeRestoreToken();
   const usedIds = new Set<string>([...existingIds, ...decodedFiles.keys()]);
@@ -229,10 +250,10 @@ export async function beginAttachmentRestore(
         oldSha256,
       });
     }
-    if (entries.length === 0) return null;
     const obsoleteIds = existingIds.filter((id) => !decodedFiles.has(id));
+    if (entries.length === 0 && obsoleteIds.length === 0) return null;
     const restoreId = `restore_${token}`;
-    const payloadJson = JSON.stringify({ entries, obsoleteIds });
+    const payloadJson = JSON.stringify({ entries, obsoleteIds, ...(clear ? { clear } : {}) });
     await driver.transaction(async (tx) => {
       await tx.execute(
         `INSERT INTO ${JOURNAL_TABLE} (id, restore_id, state, payload_json, updated_at)

@@ -21,7 +21,9 @@ import {
   getUserVersion,
   LOCAL_MIGRATIONS,
   migrate,
+  RESET_TABLES,
   SYNC_TABLES,
+  WORKSPACE_RECOVERY_TABLES,
 } from '../src/index.js';
 import { createNodeSqliteDriver } from '../src/nodeDriver.js';
 
@@ -114,7 +116,7 @@ describe('本地数据库基线', () => {
     const driver = await openDriver();
     await migrate(driver, LOCAL_MIGRATIONS);
 
-    expect(await getUserVersion(driver)).toBe(5);
+    expect(await getUserVersion(driver)).toBe(6);
     expect(await columnNames(driver, 'itinerary_versions')).toEqual(
       expect.arrayContaining(['archive_kind', 'archive_name', 'archive_trigger']),
     );
@@ -135,6 +137,13 @@ describe('本地数据库基线', () => {
     expect(await columnNames(driver, 'sync_shared_copies')).toEqual(
       expect.arrayContaining(['plan_id', 'account_id', 'library_id', 'epoch', 'library_seq', 'member_id', 'role', 'state_json']),
     );
+    expect(await columnNames(driver, 'workspace_reset_cleanup')).toEqual([
+      'id', 'operation', 'generation', 'space_id', 'instance_id', 'account_id', 'device_id',
+      'device_issued_at', 'session_issued_at', 'registry_library_id', 'registry_updated_at', 'credentials_done',
+    ]);
+    expect(WORKSPACE_RECOVERY_TABLES).toContain('workspace_reset_cleanup');
+    expect(BACKUP_TABLES).not.toContain('workspace_reset_cleanup');
+    expect(RESET_TABLES).not.toContain('workspace_reset_cleanup');
     for (const table of [
       'sync_shared_copies',
       'sync_shared_outbox',
@@ -146,15 +155,34 @@ describe('本地数据库基线', () => {
     }
   });
 
-  it('基线迁移创建同步元数据表且重复执行幂等', async () => {
+  it('v5 升级 v6 保留附件恢复日志，重复迁移不清除待办', async () => {
     const driver = await openDriver();
-    await migrate(driver, LOCAL_MIGRATIONS);
+    await migrate(driver, LOCAL_MIGRATIONS.filter(({ version }) => version <= 5));
     expect(await getUserVersion(driver)).toBe(5);
+    expect(await columnNames(driver, 'workspace_reset_cleanup')).toEqual([]);
     expect(await columnNames(driver, 'sync_ack_receipts')).toContain('epoch');
     expect(await columnNames(driver, 'sync_shared_copies')).toContain('account_id');
+    await driver.execute(
+      `INSERT INTO attachment_restore_journal (id, restore_id, state, payload_json, updated_at)
+       VALUES (1, 'restore-fixture', 'committed', ?, ?)`,
+      [JSON.stringify({ entries: [], obsoleteIds: ['old-file'] }), NOW],
+    );
 
     await migrate(driver, LOCAL_MIGRATIONS);
-    expect(await getUserVersion(driver)).toBe(5);
+    expect(await getUserVersion(driver)).toBe(6);
+    await driver.execute(
+      `INSERT INTO workspace_reset_cleanup (id, operation, generation, space_id, instance_id)
+       VALUES (1, 'restore', 2, 'space_fixture', 'instance-fixture')`,
+    );
+
+    await migrate(driver, LOCAL_MIGRATIONS);
+    expect(await getUserVersion(driver)).toBe(6);
+    expect(await driver.query('SELECT restore_id, state FROM attachment_restore_journal')).toEqual([
+      { restore_id: 'restore-fixture', state: 'committed' },
+    ]);
+    expect(await driver.query('SELECT operation, generation, credentials_done FROM workspace_reset_cleanup')).toEqual([
+      { operation: 'restore', generation: 2, credentials_done: 0 },
+    ]);
   });
 
   it('sync_runtime_state 与共享副本表进 SYNC_TABLES，不进 BACKUP_TABLES', () => {

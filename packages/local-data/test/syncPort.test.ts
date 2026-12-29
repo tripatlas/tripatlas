@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from '@tripatlas/core/contract';
 import type { SyncChangeEvent, SyncPort } from '@tripatlas/core';
 import { SYNC_MERGE_RULES_VERSION, SYNC_PROTOCOL_VERSION, applyOp, authorOp, createMergeState, exportSnapshot, hashCanonicalValue, type SyncOp } from '@tripatlas/sync';
@@ -11,6 +11,7 @@ import {
   createDefaultBoundCommands,
   createMemoryAttachmentFileStore,
   createSqliteOperatorBindingProvider,
+  createSqliteWorkspaceReset,
   createSqliteWorkspaceStore,
   createSyncCoordinator,
   createSyncPort,
@@ -22,7 +23,7 @@ import {
 } from '../src/index.js';
 import { createSqliteMaintenanceCoordinator } from '../src/index.js';
 import { createNodeSqliteDriver } from '../src/nodeDriver.js';
-import type { DeviceBindingRegistryPort, SqliteDriver, SqlValue } from '../src/index.js';
+import type { DeviceBindingRegistryPort, SqliteDriver, SqliteWorkspaceReset, SqlValue } from '../src/index.js';
 import { FakeSyncServerTransport, InMemorySyncCredentialStore } from './support/syncDoubles.js';
 
 const tempDirs: string[] = [];
@@ -99,6 +100,7 @@ interface Harness {
   attachmentFiles: ReturnType<typeof createMemoryAttachmentFileStore>;
   maintenanceReasons: string[];
   port: SyncPort;
+  workspaceReset?: SqliteWorkspaceReset;
   seed(planId: string, opts?: { withAttachment?: boolean }): Promise<void>;
   bindBound(planId: string): Promise<void>;
   count(sql: string, params?: readonly SqlValue[]): Promise<number>;
@@ -107,7 +109,7 @@ interface Harness {
 
 async function createHarness(
   deviceBindingRegistry?: DeviceBindingRegistryPort,
-  options: { spaceId?: string } = {},
+  options: { spaceId?: string; workspaceReset?: boolean } = {},
 ): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-syncport-'));
   tempDirs.push(dir);
@@ -136,12 +138,16 @@ async function createHarness(
     driver, maintenance, transport, boundCommands, clock, random: () => 0.5, clientVersion: '0.2.0',
   });
   const spaceId = options.spaceId ?? (deviceBindingRegistry ? 'space_current' : undefined);
+  const workspaceReset = options.workspaceReset ? createSqliteWorkspaceReset({
+    driver, files: attachmentFiles, credentials, clock, instanceId: INSTANCE, ...(spaceId ? { spaceId } : {}),
+  }) : undefined;
   const port = createSyncPort({
     driver, coordinator, boundCommands, transport, credentials, maintenance, clock,
     attachmentFiles, store, operatorBinding: createSqliteOperatorBindingProvider(driver),
     instanceId: INSTANCE, clientVersion: '0.2.0', random: () => 0.5,
     ...(deviceBindingRegistry ? { deviceBindingRegistry } : {}),
     ...(spaceId ? { spaceId } : {}),
+    ...(workspaceReset ? { workspaceReset } : {}),
   });
 
   return {
@@ -151,6 +157,7 @@ async function createHarness(
     attachmentFiles,
     maintenanceReasons,
     port,
+    ...(workspaceReset ? { workspaceReset } : {}),
     async seed(planId, opts) {
       await seedPlan(driver, planId, opts);
       if (opts?.withAttachment) await attachmentFiles.put('att-1', new TextEncoder().encode('abc'));
@@ -797,6 +804,32 @@ describe('SyncPort 登录/设备/解绑/订阅', () => {
     const cleanup = await h.port.prepareSyncCredentialCleanup();
     await expect(cleanup()).resolves.toBeUndefined();
     expect(h.transport.requests).toHaveLength(0);
+  });
+
+  it('持久清空捕获未绑定空间的旧登录；收尾未完成时阻止换发凭证与绑定', async () => {
+    const h = await createHarness(undefined, { workspaceReset: true });
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/auth/device-logout', () => ({ status: 204 }));
+    h.transport.onPost('/api/auth/logout', () => ({ status: 204 }));
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    vi.spyOn(h.credentials, 'clearSyncCredentials').mockRejectedValueOnce(new Error('本地清理失败'));
+    const reset = h.workspaceReset!;
+    const pending = { code: 'WORKSPACE_COMMITTED_PENDING' };
+    await expect(reset.clear()).rejects.toMatchObject(pending);
+    await expect(h.port.signIn({ email: 'a@b.c', password: 'p' })).rejects.toMatchObject(pending);
+    await expect(h.port.beginBind()).rejects.toMatchObject(pending);
+    expect(h.transport.requests.filter((request) => request.path === '/api/auth/login')).toHaveLength(1);
+    expect(h.transport.requests.find((request) => request.path === '/api/auth/device-logout')).toMatchObject({
+      headers: { Authorization: 'Bearer dev-token' },
+    });
+    expect(h.transport.requests.find((request) => request.path === '/api/auth/logout')).toMatchObject({
+      headers: { Authorization: 'Bearer sess-token' },
+    });
+    expect(await reset.resume()).toBe(true);
+    expect(await h.port.readConnection()).toMatchObject({ phase: 'connected_signed_out', account: null });
+    expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
   });
 
   it('本机被 revokeDevice 后下一次 pass → needs_relogin 且数据不丢', async () => {

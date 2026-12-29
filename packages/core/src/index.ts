@@ -3,7 +3,7 @@ export {
   WORKSPACE_BACKUP_TABLE_NAMES,
   validateWorkspaceBackupTables,
 } from './backupSchema.js';
-export { AppError, type AppErrorCode } from './errors.js';
+export { AppError, workspaceCommittedPending, type AppErrorCode } from './errors.js';
 export type { ActorContext, PlatformRole } from './context.js';
 export {
   createCapabilityProfile,
@@ -44,6 +44,7 @@ export type {
 export * from './domain/types.js';
 export type {
   WorkspaceStore,
+  WorkspaceResetPort,
   PlanRepository,
   MemberRepository,
   ItineraryRepository,

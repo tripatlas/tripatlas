@@ -6,7 +6,7 @@ import type { AttachmentFileStore } from '../ports/attachments.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { PlaceGeocoderPort } from '../ports/geocoder.js';
 import type { SecretStore } from '../ports/platform.js';
-import type { WorkspaceStore } from '../ports/workspace.js';
+import type { WorkspaceResetPort, WorkspaceStore } from '../ports/workspace.js';
 import { createAiService, type AiService } from './aiService.js';
 import { createAttachmentService, type AttachmentService } from './attachmentService.js';
 import { createDraftService, type DraftService } from './draftService.js';
@@ -64,7 +64,8 @@ export interface WorkspaceAppDeps {
   /** 可选地理编码器（本地/移动端未配置或离线时缺省 null，坐标保持未定位）。 */
   readonly placeGeocoder?: PlaceGeocoderPort | null;
   readonly geocodingMinConfidence?: number;
-  /** 清空或恢复成功前捕获同步凭证清理动作，成功后执行（失败不清理）。 */
+  readonly workspaceReset?: WorkspaceResetPort;
+  /** @deprecated 改用 workspaceReset 和支持持久收尾的备份端口；最早在 2.0.0 移除。 */
   readonly prepareSyncCredentialCleanup?: () => Promise<() => Promise<void>>;
 }
 
@@ -147,7 +148,8 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     ...(deps.workspaceName ? { workspaceName: deps.workspaceName } : {}),
     ...(maintenance ? { maintenance } : {}),
     ...(operatorBinding ? { operatorBinding } : {}),
-    ...(deps.prepareSyncCredentialCleanup
+    ...(deps.workspaceReset ? { workspaceReset: deps.workspaceReset } : {}),
+    ...(!deps.workspaceReset && deps.prepareSyncCredentialCleanup
       ? { prepareSyncCredentialCleanup: deps.prepareSyncCredentialCleanup }
       : {}),
   });
@@ -159,7 +161,8 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     ...(files ? { files } : {}),
     ...(maintenance ? { maintenance } : {}),
     ...(operatorBinding ? { operatorBinding } : {}),
-    ...(deps.prepareSyncCredentialCleanup
+    ...(deps.workspaceReset ? { workspaceReset: deps.workspaceReset } : {}),
+    ...(!deps.workspaceReset && deps.prepareSyncCredentialCleanup
       ? { prepareSyncCredentialCleanup: deps.prepareSyncCredentialCleanup }
       : {}),
     ...(deps.placeGeocoder !== undefined ? { placeGeocoder: deps.placeGeocoder } : {}),

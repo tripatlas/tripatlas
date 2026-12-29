@@ -271,6 +271,7 @@ export interface SyncPort {
   /** 解绑：清游标/快照/冲突/发件箱与同步表，保留本地数据与远端库。 */
   unbind(input: { mode: 'online' | 'offline_clear_pending' }): Promise<SyncUnbindResultView>;
   /**
+   * @deprecated 本地清空和恢复由持久化收尾端口负责；本兼容方法最早在 2.0.0 移除。
    * 在清空/恢复本地数据前捕获当前空间的同步凭证清理动作。
    * 业务清空或恢复成功后调用返回的函数：尽力撤销服务端设备/会话并清除当前空间同步凭证；
    * 清空/恢复失败时不得调用。无凭证时返回空操作。

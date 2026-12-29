@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   createWorkspaceApp,
   type AiTransport,
-  type SecretStore,
   type Trip,
   type WorkspaceStore,
 } from '@tripatlas/core';
@@ -14,6 +13,7 @@ import {
   LOCAL_MIGRATIONS,
   createMemoryAttachmentFileStore,
   createSqliteBackupPort,
+  createSqliteWorkspaceReset,
   createSqliteOperatorBindingProvider,
   createSqliteSyncedWorkspaceStore,
   createSqliteWorkspaceStore,
@@ -23,6 +23,8 @@ import { createNodeSqliteDriver } from '@tripatlas/local-data/node';
 import type { SqliteDriver } from '@tripatlas/local-data';
 
 import { createLocalUiServices } from '../src/sharedServices.js';
+import { createMobileSyncCredentialStore } from '../src/adapters/syncCredentialStore.js';
+import type { NativeSecretStore } from '../src/adapters/secureStore.js';
 
 const tempDirs: string[] = [];
 const drivers: Array<{ close(): Promise<void> }> = [];
@@ -76,16 +78,17 @@ afterEach(async () => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function memorySecrets(): SecretStore {
+function memorySecrets(): NativeSecretStore {
   const values = new Map<string, string>();
   return {
     async get(key) { return values.get(key) ?? null; },
     async set(key, value) { values.set(key, value); },
     async remove(key) { values.delete(key); },
+    async listKeys() { return [...values.keys()]; },
   };
 }
 
-async function setup() {
+async function setup(spaceId = 'target') {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-mobile-ui-'));
   tempDirs.push(dir);
   const driver: SqliteDriver = createNodeSqliteDriver(join(dir, 'workspace.db'));
@@ -102,13 +105,19 @@ async function setup() {
       return { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: 'ok' } }] }) };
     },
   };
+  const secrets = memorySecrets();
+  const workspaceReset = createSqliteWorkspaceReset({
+    driver, files, clock, credentials: createMobileSyncCredentialStore(secrets), instanceId: 'inst-mobile', spaceId,
+  });
+  await workspaceReset.resume();
   const app = createWorkspaceApp({
     store,
     clock,
     ids,
-    secrets: memorySecrets(),
+    secrets,
     transport,
-    backup: createSqliteBackupPort(driver, clock.nowIso, files),
+    backup: createSqliteBackupPort(driver, clock.nowIso, files, workspaceReset),
+    workspaceReset,
     files,
   });
   const services = createLocalUiServices({ app, store });
@@ -158,6 +167,37 @@ async function setupSynced(accountId?: string) {
 }
 
 describe('Android 本地共享 UI 服务适配器', () => {
+  it('同名空间之间只替换已打开的目标库，切换后旧服务拒绝全量操作', async () => {
+    const source = await setup('source');
+    const target = await setup();
+    let activeId: string | null = 'target';
+    const ui = createLocalUiServices({
+      app: target.app, store: target.store,
+      openedSpace: { id: 'target', readActiveId: async () => activeId },
+    });
+    for (const [space, title] of [[source, '来源计划'], [target, '目标计划']] as const) {
+      await space.app.workspace.rename('同名空间');
+      await space.services.plans.createPlan({
+        title, origin: '上海', destinations: ['杭州'], travelers: 1,
+        preferences: [], accommodation_standard: '舒适', member_roles: [], notes: '',
+      });
+    }
+    const { json } = await source.app.data.exportBackup();
+    for (activeId of ['source', null]) {
+      await expect(ui.data!.restoreBackup(json)).rejects.toThrow('当前空间已变化');
+      await expect(ui.data!.clearAllData()).rejects.toThrow('当前空间已变化');
+      await expect(ui.workspace!.deleteAllData()).rejects.toThrow('当前空间已变化');
+      await expect(ui.data!.exportBackup()).rejects.toThrow('当前空间已变化');
+    }
+    expect(await ui.plans.listPlans()).toMatchObject([{ title: '目标计划' }]);
+    activeId = 'target';
+    await ui.data!.restoreBackup(json);
+    expect(await ui.plans.listPlans()).toMatchObject([{ title: '来源计划' }]);
+    await ui.data!.clearAllData();
+    expect(await ui.plans.listPlans()).toEqual([]);
+    expect(await source.services.plans.listPlans()).toMatchObject([{ title: '来源计划' }]);
+  });
+
   it('回收站：删除后的计划可列出并恢复', async () => {
     const { services } = await setup();
     const created = await services.plans.createPlan({

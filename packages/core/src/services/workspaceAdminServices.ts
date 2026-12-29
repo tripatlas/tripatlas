@@ -9,7 +9,7 @@ import {
 } from '../trip/index.js';
 
 import { validateWorkspaceBackupTables } from '../backupSchema.js';
-import { AppError } from '../errors.js';
+import { AppError, workspaceCommittedPending } from '../errors.js';
 import type {
   DraftRecord,
   ImportResult,
@@ -24,9 +24,8 @@ import type {
 } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { PlaceGeocoderPort } from '../ports/geocoder.js';
-import type { AttachmentFileStore } from '../ports/attachments.js';
-import type { WorkspaceStore } from '../ports/workspace.js';
-import { clearAttachmentFiles } from './attachmentService.js';
+import { withAttachmentFileLock, type AttachmentFileStore } from '../ports/attachments.js';
+import type { WorkspaceResetPort, WorkspaceStore } from '../ports/workspace.js';
 import type { ItineraryService } from './itineraryService.js';
 import {
   loadWorkspaceOperatorBinding,
@@ -51,6 +50,12 @@ export interface MaintenancePort {
 }
 
 type WorkspaceAdminAction = 'workspace:delete' | 'workspace:restore';
+
+interface WorkspaceResetDeps {
+  workspaceReset?: WorkspaceResetPort;
+  /** @deprecated 改用支持持久收尾的 workspaceReset 和备份端口；最早在 2.0.0 移除。 */
+  prepareSyncCredentialCleanup?: () => Promise<() => Promise<void>>;
+}
 
 function workspaceOwnerRequired(
   action: WorkspaceAdminAction,
@@ -102,7 +107,30 @@ async function requireWorkspaceOwner(
   }
 }
 
-export function createWorkspaceService(deps: {
+/** 无持久化清空端口的宿主也需要区分提交前后的失败。 */
+async function clearWorkspace(
+  deps: WorkspaceResetDeps & { store: WorkspaceStore; files?: AttachmentFileStore },
+  workspace?: WorkspaceInfo,
+): Promise<void> {
+  if (deps.workspaceReset) return deps.workspaceReset.clear(workspace);
+  const { store, files } = deps;
+  const run = async (): Promise<void> => {
+    const cleanup = await deps.prepareSyncCredentialCleanup?.();
+    const attachmentIds = files ? await files.listIds() : [];
+    await store.transaction(async (tx) => {
+      await tx.clearAll();
+      if (workspace) await tx.meta.set('workspace', JSON.stringify(workspace));
+    });
+    const results = await Promise.allSettled([
+      (async () => { if (files) for (const id of attachmentIds) await files.delete(id); })(),
+      (async () => { await cleanup?.(); })(),
+    ]);
+    if (results.some((result) => result.status === 'rejected')) throw workspaceCommittedPending('clear');
+  };
+  return files ? withAttachmentFileLock(files, run) : run();
+}
+
+export function createWorkspaceService(deps: WorkspaceResetDeps & {
   store: WorkspaceStore;
   clock: Clock;
   ids: IdGenerator;
@@ -111,8 +139,6 @@ export function createWorkspaceService(deps: {
   maintenance?: MaintenancePort;
   /** 空间操作者绑定提供器；未注入视为未绑定本地 owner 空间。 */
   operatorBinding?: OperatorBindingProvider;
-  /** 清空完成前捕获同步凭证清理动作，清空成功后执行（清空失败不清理）。 */
-  prepareSyncCredentialCleanup?: () => Promise<() => Promise<void>>;
 }): WorkspaceService {
   const { store, clock, ids } = deps;
 
@@ -154,20 +180,10 @@ export function createWorkspaceService(deps: {
       await requireWorkspaceOwner(store, 'workspace:delete', deps.operatorBinding);
       const run = async (): Promise<void> => {
         const current = await ensureInfo();
-        const cleanupSyncCredentials = deps.prepareSyncCredentialCleanup
-          ? await deps.prepareSyncCredentialCleanup()
-          : null;
-        const attachmentIds = deps.files
-          ? (await store.attachments.listAll()).map((item) => item.id)
-          : [];
-        await store.clearAll();
-        if (deps.files) await clearAttachmentFiles(attachmentIds, deps.files);
-        const fresh: WorkspaceInfo = {
+        await clearWorkspace(deps, {
           ...current,
           createdAt: clock.nowIso(),
-        };
-        await store.meta.set('workspace', JSON.stringify(fresh));
-        if (cleanupSyncCredentials) await cleanupSyncCredentials();
+        });
       };
       if (deps.maintenance) return deps.maintenance.runExclusive('clear', run);
       return run();
@@ -341,7 +357,7 @@ export interface DataService {
   clearAllData(): Promise<void>;
 }
 
-export function createDataService(deps: {
+export function createDataService(deps: WorkspaceResetDeps & {
   store: WorkspaceStore;
   clock: Clock;
   itinerary: ItineraryService;
@@ -352,8 +368,6 @@ export function createDataService(deps: {
   operatorBinding?: OperatorBindingProvider;
   placeGeocoder?: PlaceGeocoderPort | null;
   geocodingMinConfidence?: number;
-  /** 清空或恢复成功前捕获同步凭证清理动作，成功后执行（失败不清理）。 */
-  prepareSyncCredentialCleanup?: () => Promise<() => Promise<void>>;
 }): DataService {
   const { store, clock, itinerary, backup } = deps;
 
@@ -488,26 +502,30 @@ export function createDataService(deps: {
           error instanceof Error ? error.message : '备份文件数据表格式不正确',
         );
       }
-      const cleanupSyncCredentials = deps.prepareSyncCredentialCleanup
-        ? await deps.prepareSyncCredentialCleanup()
-        : null;
-      const result = await backup.importSnapshot(parsed);
-      if (cleanupSyncCredentials) await cleanupSyncCredentials();
+      if (deps.workspaceReset || !deps.prepareSyncCredentialCleanup) return backup.importSnapshot(parsed);
+      const cleanup = await deps.prepareSyncCredentialCleanup();
+      let result: RestoreResult;
+      try {
+        result = await backup.importSnapshot(parsed);
+      } catch (error) {
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'WORKSPACE_COMMITTED_PENDING') {
+          // 旧端口无持久化能力，但不能因附件失败跳过这次已提交操作的凭证清理。
+          try { await cleanup(); } catch { /* 保留已提交待收尾错误。 */ }
+        }
+        throw error;
+      }
+      try {
+        await cleanup();
+      } catch {
+        throw workspaceCommittedPending('restore');
+      }
       return result;
     },
 
     async clearAllData(): Promise<void> {
       await requireWorkspaceOwner(store, 'workspace:delete', deps.operatorBinding);
       const run = async (): Promise<void> => {
-        const cleanupSyncCredentials = deps.prepareSyncCredentialCleanup
-          ? await deps.prepareSyncCredentialCleanup()
-          : null;
-        const attachmentIds = deps.files
-          ? (await store.attachments.listAll()).map((item) => item.id)
-          : [];
-        await store.clearAll();
-        if (deps.files) await clearAttachmentFiles(attachmentIds, deps.files);
-        if (cleanupSyncCredentials) await cleanupSyncCredentials();
+        await clearWorkspace(deps);
       };
       if (deps.maintenance) return deps.maintenance.runExclusive('clear', run);
       return run();

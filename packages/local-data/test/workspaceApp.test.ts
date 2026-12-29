@@ -907,9 +907,9 @@ describe('本地附件恢复日志与跨进程恢复', () => {
     faults.reset();
     faults.failGets((_id, call) => call === 2);
 
-    await expect(backup.importSnapshot(JSON.parse(JSON.stringify(snapshot)))).rejects.toThrow(
-      '数据已恢复，但附件恢复收尾未完成',
-    );
+    await expect(backup.importSnapshot(JSON.parse(JSON.stringify(snapshot)))).rejects.toMatchObject({
+      code: 'WORKSPACE_COMMITTED_PENDING', message: /数据已替换.*附件恢复.*重新打开应用/,
+    });
 
     expect(await driver.query('SELECT state FROM attachment_restore_journal WHERE id = 1')).toEqual([
       { state: 'committed' },
@@ -917,6 +917,7 @@ describe('本地附件恢复日志与跨进程恢复', () => {
     expect(await faults.raw.get(first.id)).toEqual(newA);
     await faults.raw.delete(first.id);
     expect(await faults.raw.get(first.id)).toBeNull();
+    await collectAttachmentGarbage({ driver, files: faults.raw });
 
     expect(await recoverAttachmentRestore(driver, faults.raw)).toBe(true);
     expect(await faults.raw.get(first.id)).toEqual(newA);

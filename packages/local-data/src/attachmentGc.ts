@@ -7,6 +7,7 @@
  */
 import { withAttachmentFileLock, type AttachmentFileStore } from '@tripatlas/core';
 
+import { collectAttachmentRestoreIds } from './attachmentRestore.js';
 import type { SqliteDriver, SqliteExecutor } from './driver.js';
 
 type Row = Record<string, unknown>;
@@ -84,6 +85,8 @@ export async function collectAttachmentReferences(executor: SqliteExecutor): Pro
   const ids = new Set<string>();
   const shas = new Set<string>();
   const into = { ids, shas };
+
+  for (const id of await collectAttachmentRestoreIds(executor)) ids.add(id);
 
   const attachments = await executor.query<Row>('SELECT id, sha256 FROM attachments WHERE deleted_at IS NULL');
   for (const row of attachments) {

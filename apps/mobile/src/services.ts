@@ -19,7 +19,7 @@ import {
 import {
   LOCAL_MIGRATIONS,
   PROBE_MIGRATIONS,
-  collectAttachmentGarbage, recoverAttachmentRestore,
+  collectAttachmentGarbage, createSqliteWorkspaceReset,
   createSpaceRegistry,
   createSqliteBackupPort,
   createSqliteBoundCommandRunner,
@@ -248,14 +248,22 @@ export async function createMobileServices(log: (line: string) => void): Promise
   const secrets = createNativeSecretStore();
   const files = createNativeAttachmentFileStore(activeSpace.attachmentNamespace ?? undefined);
   const workspaceStore = createSqliteWorkspaceStore(workspaceDriver);
-  // 若上次恢复在附件落盘与数据库提交之间中断，先回滚或收尾恢复日志，再允许 GC 清理附件文件。
+  const instanceId = await resolveInstanceId(secrets);
+  const credentials = createMobileSyncCredentialStore(secrets);
+  // 默认空间沿用历史凭证键；恢复与正常同步必须使用同一命名空间。
+  const credentialSpaceId = activeSpace.id === 'space_default' ? undefined : activeSpace.id;
+  const workspaceReset = createSqliteWorkspaceReset({
+    driver: workspaceDriver, files, clock, credentials, instanceId,
+    ...(credentialSpaceId ? { spaceId: credentialSpaceId } : {}),
+    deviceBindingRegistry: spaceRegistry,
+  });
+  // 先续做上次中断的操作，再允许附件 GC、账号恢复及同步启动。
   try {
-    const recovered = await recoverAttachmentRestore(workspaceDriver, files);
-    if (recovered) log('workspace.attachment_restore.recovered');
-  } catch (error) {
-    log(`workspace.attachment_restore.recovery_failed=${safeMessage(error)}`);
+    await workspaceReset.resume();
+  } catch {
+    log('workspace.reset.recovery_failed');
     throw new Error(
-      `本地附件恢复未完成：${safeMessage(error)}。应用已停止加载业务数据，请重新打开应用重试；请勿卸载或清除应用数据。`,
+      '本地空间恢复或清理尚未完成。请重新打开应用继续处理，无需再次导入；请勿卸载或清除应用数据。',
     );
   }
   // 启动对账：清理崩溃遗留临时文件、无引用附件文件与 blob 缓存；失败不阻塞启动。
@@ -274,7 +282,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
   } catch (error) {
     log(`workspace.attachment.gc.failed=${safeMessage(error)}`);
   }
-  const backup = createSqliteBackupPort(workspaceDriver, clock.nowIso, files);
+  const backup = createSqliteBackupPort(workspaceDriver, clock.nowIso, files, workspaceReset);
   const maintenance = createSqliteMaintenanceCoordinator(workspaceDriver);
   const envKey = (import.meta.env.VITE_OPENROUTER_KEY as string | undefined)?.trim() ?? '';
   const envModel = (import.meta.env.VITE_OPENROUTER_MODEL as string | undefined)?.trim() ?? '';
@@ -307,7 +315,6 @@ export async function createMobileServices(log: (line: string) => void): Promise
     operatorBinding,
     onLocalChange: notifyLocalChange,
   });
-  const syncCleanupBridge: { prepare?: () => Promise<() => Promise<void>> } = {};
   const app = createWorkspaceApp({
     store: syncedWorkspaceStore,
     clock,
@@ -320,21 +327,13 @@ export async function createMobileServices(log: (line: string) => void): Promise
     ownerDisplayName: '我',
     operatorBinding,
     maintenance,
-    prepareSyncCredentialCleanup: async () => {
-      const prepare = syncCleanupBridge.prepare;
-      if (!prepare) return async () => {};
-      return prepare();
-    },
+    workspaceReset,
     ...(defaultAi ? { defaultAi } : {}),
   });
 
   // 同步通道与协调器：独立原生 HTTPS 插件优先；仅 DEV 且显式开关时允许 localhost HTTP 调试。
-  const instanceId = await resolveInstanceId(secrets);
-  const credentials = createMobileSyncCredentialStore(secrets);
   const allowInsecureLocalhost =
     import.meta.env.DEV && import.meta.env.VITE_SYNC_ALLOW_INSECURE_LOCALHOST === 'true';
-  // 默认兼容空间不增加凭证命名空间段，保持旧命名空间；新空间独立命名空间。
-  const credentialSpaceId = activeSpace.id === 'space_default' ? undefined : activeSpace.id;
   const nativeSyncTransport = createNativeSyncTransport({
     getDeviceToken: () => credentials.readActiveDeviceToken(instanceId, credentialSpaceId),
     allowInsecureLocalhost,
@@ -381,11 +380,11 @@ export async function createMobileServices(log: (line: string) => void): Promise
       instanceId,
       ...(credentialSpaceId ? { spaceId: credentialSpaceId } : {}),
       deviceBindingRegistry: spaceRegistry,
+      workspaceReset,
       clientVersion: MOBILE_APP_VERSION,
     }),
     syncTransport,
   );
-  syncCleanupBridge.prepare = () => sync.prepareSyncCredentialCleanup();
   const workspaceInfo = await app.workspace.info();
   log(`workspace.info id=${workspaceInfo.id}`);
   const aiConfig = await app.ai.getConfig();
@@ -442,7 +441,13 @@ export async function createMobileServices(log: (line: string) => void): Promise
     runAiProbe: runOpenRouterProbe,
   };
 
-  const localUi = createLocalUiServices({ app, store: syncedWorkspaceStore, sync });
+  const localUi = createLocalUiServices({
+    app, store: syncedWorkspaceStore, sync,
+    openedSpace: {
+      id: activeSpace.id,
+      readActiveId: async () => (await spaceRegistry.listSpaces()).find((space) => space.active)?.id ?? null,
+    },
+  });
   const baseCapabilities = createCapabilityProfile('local', {
     remoteConnection: true,
     ownPlanSync: true,
@@ -485,7 +490,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
   const toSpaceView = (space: Awaited<ReturnType<typeof spaceRegistry.listSpaces>>[number]) => ({
     id: space.id,
     name: space.name,
-    active: space.active,
+    active: space.active && space.id === activeSpace.id,
     bound: space.bound,
     bound_account_id: space.boundAccountId,
     created_at: space.createdAt,
@@ -495,10 +500,6 @@ export async function createMobileServices(log: (line: string) => void): Promise
     const baseWorkspace = composedUi.workspace;
     composedUi.workspace = {
       ...baseWorkspace,
-      deleteAllData: async () => {
-        await baseWorkspace.deleteAllData();
-        await spaceRegistry.release(activeSpace.id).catch(() => undefined);
-      },
       rename: async (name: string) => {
         const updated = await baseWorkspace.rename(name);
         await spaceRegistry.renameSpace(activeSpace.id, updated.name);
@@ -526,21 +527,6 @@ export async function createMobileServices(log: (line: string) => void): Promise
         }
         await NativeSqlite.remove({ name: removed.databaseName }).catch(() => undefined);
         await NativeSqlite.remove({ name: `${removed.databaseName}SQLite.db` }).catch(() => undefined);
-      },
-    };
-  }
-  if (composedUi.data) {
-    const baseData = composedUi.data;
-    composedUi.data = {
-      ...baseData,
-      clearAllData: async () => {
-        await baseData.clearAllData();
-        await spaceRegistry.release(activeSpace.id).catch(() => undefined);
-      },
-      restoreBackup: async (json: string) => {
-        const result = await baseData.restoreBackup(json);
-        await spaceRegistry.release(activeSpace.id).catch(() => undefined);
-        return result;
       },
     };
   }

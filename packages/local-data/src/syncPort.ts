@@ -14,10 +14,12 @@ import type {
   SyncConnectionView,
   SyncCredentialScope,
   SyncCredentialStore,
+  SyncDeviceCredentialRecord,
   SyncDeviceView,
   SyncPort,
   SyncResolveConflictInput,
   SyncResolveResultView,
+  SyncSessionRecord,
   SyncStatusView,
   SyncTransport,
   SyncUnbindResultView,
@@ -79,6 +81,7 @@ import {
 import { runPrivateDraftSyncPass } from './privateDraftSync.js';
 import { SyncCoordinatorError, wireErrorCode, wireErrorReason } from './syncErrors.js';
 import type { DeviceBindingRegistryPort } from './spaceRegistry.js';
+import type { SqliteWorkspaceReset } from './workspaceReset.js';
 
 type Row = Record<string, unknown>;
 
@@ -167,6 +170,7 @@ export interface SyncPortDeps {
   readonly spaceId?: string;
   /** 设备级空间绑定注册表：同一账号同一时刻只允许一个空间处于绑定态。 */
   readonly deviceBindingRegistry?: DeviceBindingRegistryPort;
+  readonly workspaceReset?: SqliteWorkspaceReset;
   readonly clientVersion: string;
   readonly random?: () => number;
 }
@@ -210,6 +214,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
   const spaceId = deps.spaceId?.trim() || 'space_default';
   const scopeSpaceId = deps.spaceId?.trim() || undefined;
   const bindingRegistry = deps.deviceBindingRegistry;
+  const workspaceReset = deps.workspaceReset;
 
   let serverUrl: string | null = null;
   let protocolVersion: number | null = null;
@@ -222,6 +227,22 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
   let account: { accountId: string; displayName: string; email: string } | null = null;
   const sessions = new Map<string, BindSession>();
   const listeners = new Set<(event: SyncChangeEvent) => void>();
+
+  const withCredentialWrite = <T>(work: () => Promise<T>): Promise<T> =>
+    workspaceReset ? workspaceReset.withCredentialWrite(work) : work();
+
+  workspaceReset?.attachSyncRuntime({
+    accountId: () => accountId,
+    release: async (device, session) => {
+      if (serverUrl) await releaseCredentialRecordsBestEffort(device, session);
+    },
+    invalidate: (target) => {
+      if (accountId !== null && accountId !== target) return;
+      sessions.clear();
+      accountId = null;
+      account = null;
+    },
+  });
 
   function emit(event: SyncChangeEvent): void {
     for (const listener of [...listeners]) {
@@ -383,6 +404,13 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
   async function releaseServerCredentialsBestEffort(scope: SyncCredentialScope): Promise<void> {
     const credential = await credentials.read(scope).catch(() => null);
     const session = await credentials.readSession(scope).catch(() => null);
+    await releaseCredentialRecordsBestEffort(credential, session);
+  }
+
+  async function releaseCredentialRecordsBestEffort(
+    credential: SyncDeviceCredentialRecord | null,
+    session: SyncSessionRecord | null,
+  ): Promise<void> {
     const requests: Array<Promise<unknown>> = [];
     if (credential && credential.state === 'active') {
       requests.push(
@@ -478,11 +506,16 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     }
     const token = asString(exchanged.json['token']);
     if (!token) throw new SyncPortError('INVALID_STATE', '登录态续期响应缺少 token', {});
-    await credentials.writeSession({
-      scope: credentialScope,
-      sessionToken: token,
-      accountId: credentialScope.accountId,
-      issuedAt: clock.nowIso(),
+    await withCredentialWrite(async () => {
+      if (workspaceReset && (await credentials.read(credentialScope))?.token !== credential.token) {
+        throw new SyncPortError('NOT_SIGNED_IN', '登录状态已变化，请重新登录');
+      }
+      await credentials.writeSession({
+        scope: credentialScope,
+        sessionToken: token,
+        accountId: credentialScope.accountId,
+        issuedAt: clock.nowIso(),
+      });
     });
     return sendJson({
       method: request.method,
@@ -1347,6 +1380,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
 
   async function attemptForkRepair(): Promise<{ degraded: boolean; reason: string | null; changedPlanIds: string[] }> {
     return maintenance.runExclusive('bind', async () => {
+      await workspaceReset?.assertNoPending();
       let preview: SyncBindPreviewView;
       try {
         preview = await beginBindInternal();
@@ -1410,21 +1444,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     return view;
   }
 
-  return {
-    async connect(url: string): Promise<SyncConnectionView> {
-      return connectInternal(url);
-    },
-
-    async negotiate(): Promise<SyncConnectionView> {
-      await negotiateInternal();
-      return buildConnection();
-    },
-
-    async signIn(input): Promise<SyncConnectionView> {
-      return doSignIn(input.email, input.password, input.deviceLabel);
-    },
-
-    async adoptDeviceCredential(input): Promise<SyncConnectionView> {
+  async function adoptDeviceCredential(input: Parameters<SyncPort['adoptDeviceCredential']>[0]): Promise<SyncConnectionView> {
       if (!input.serverUrl.trim() || !input.token.trim() || !input.deviceId.trim() || !input.account.accountId) {
         throw new SyncPortError('NOT_SIGNED_IN', '登录移交信息不完整', {});
       }
@@ -1471,10 +1491,28 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       emit({ type: 'connection', connection: view });
       emit({ type: 'status', status: await buildStatus() });
       return view;
+  }
+
+  return {
+    async connect(url: string): Promise<SyncConnectionView> {
+      return connectInternal(url);
+    },
+
+    async negotiate(): Promise<SyncConnectionView> {
+      await negotiateInternal();
+      return buildConnection();
+    },
+
+    async signIn(input): Promise<SyncConnectionView> {
+      return withCredentialWrite(() => doSignIn(input.email, input.password, input.deviceLabel));
+    },
+
+    async adoptDeviceCredential(input): Promise<SyncConnectionView> {
+      return withCredentialWrite(() => adoptDeviceCredential(input));
     },
 
     async relogin(input): Promise<SyncConnectionView> {
-      return doSignIn(input.email, input.password, undefined);
+      return withCredentialWrite(() => doSignIn(input.email, input.password, undefined));
     },
 
     async signOut(): Promise<SyncConnectionView> {
@@ -1519,11 +1557,15 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     },
 
     async beginBind(): Promise<SyncBindPreviewView> {
-      return maintenance.runExclusive('bind', () => beginBindInternal());
+      return maintenance.runExclusive('bind', async () => {
+        await workspaceReset?.assertNoPending();
+        return beginBindInternal();
+      });
     },
 
     async confirmBind(input): Promise<SyncBindResultView> {
       return maintenance.runExclusive('bind', async () => {
+        await workspaceReset?.assertNoPending();
         const result = await confirmBindInternal(input);
         return result.view;
       });
@@ -1538,6 +1580,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     },
 
     async syncNow(input) {
+      await workspaceReset?.assertNoPending();
       const binding = await readBindingRow();
       const bound = Boolean(binding && binding['state'] === 'bound');
       const sharedCopiesExist = await hasSharedCopies(driver);
@@ -2012,12 +2055,12 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       let completed = false;
       return async () => {
         if (completed) return;
-        completed = true;
         try {
           if (credentialScope) {
             await releaseServerCredentialsBestEffort(credentialScope);
             await credentials.clearSyncCredentials(credentialScope);
           }
+          completed = true;
         } finally {
           sessions.clear();
           accountId = null;

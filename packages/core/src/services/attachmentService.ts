@@ -42,11 +42,6 @@ function cleanMimeType(value: string | undefined): string {
   return cleaned;
 }
 
-/** 清空给定的附件文件（应在清空数据库元数据之前调用）。 */
-export async function clearAttachmentFiles(ids: readonly string[], files: AttachmentFileStore): Promise<void> {
-  await Promise.all(ids.map((id) => files.delete(id).catch(() => undefined)));
-}
-
 export function createAttachmentService(deps: {
   store: WorkspaceStore;
   clock: Clock;

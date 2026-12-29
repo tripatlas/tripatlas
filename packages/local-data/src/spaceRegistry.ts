@@ -67,6 +67,7 @@ export interface SpaceRegistry extends DeviceBindingRegistryPort {
   renameSpace(spaceId: string, name: string, now?: string): Promise<DeviceSpaceSummary>;
   removeSpace(spaceId: string): Promise<DeviceSpaceRecord>;
   getBinding(spaceId: string): Promise<DeviceSpaceBindingRecord | null>;
+  releaseMatching(binding: DeviceSpaceBindingRecord): Promise<void>;
 }
 
 const DEFAULT_SPACE_ID = 'space_default';
@@ -376,6 +377,15 @@ export function createSpaceRegistry(
     async release(spaceId) {
       await init();
       await driver.execute('DELETE FROM device_space_bindings WHERE space_id = ?', [spaceId]);
+    },
+
+    async releaseMatching(binding) {
+      await init();
+      await driver.execute(
+        `DELETE FROM device_space_bindings
+          WHERE space_id = ? AND instance_id = ? AND account_id = ? AND library_id = ? AND updated_at = ?`,
+        [binding.spaceId, binding.instanceId, binding.accountId, binding.libraryId, binding.updatedAt],
+      );
     },
 
     async getBinding(spaceId) {

@@ -510,6 +510,26 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       )`,
     ],
   },
+  {
+    version: 6,
+    name: 'workspace_reset_cleanup',
+    statements: [
+      `CREATE TABLE workspace_reset_cleanup (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        operation TEXT NOT NULL CHECK (operation IN ('restore', 'clear')),
+        generation INTEGER NOT NULL,
+        space_id TEXT NOT NULL,
+        instance_id TEXT NOT NULL,
+        account_id TEXT,
+        device_id TEXT,
+        device_issued_at TEXT,
+        session_issued_at TEXT,
+        registry_library_id TEXT,
+        registry_updated_at TEXT,
+        credentials_done INTEGER NOT NULL DEFAULT 0 CHECK (credentials_done IN (0, 1))
+      )`,
+    ],
+  },
 ];
 
 /** 备份格式 v2 导出与恢复的业务表；同步元数据永不进入备份。 */
@@ -546,6 +566,9 @@ export const SYNC_TABLES: readonly string[] = [
 
 /** 清空 / 恢复时需清理的全部表（业务表 + 同步表），逆序删除以满足外键依赖。 */
 export const RESET_TABLES: readonly string[] = [...SYNC_TABLES, ...LOCAL_TABLES];
+
+/** 提交后待办与附件日志不是业务或同步数据，不进入备份，也不能随换库事务删除。 */
+export const WORKSPACE_RECOVERY_TABLES = ['attachment_restore_journal', 'workspace_reset_cleanup'] as const;
 
 export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   meta: ['key', 'value'],

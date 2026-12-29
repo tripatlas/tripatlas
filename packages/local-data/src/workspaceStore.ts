@@ -5,6 +5,7 @@ import {
   isAiReasoningEffort,
   validateWorkspaceBackupTables,
   withAttachmentFileLock,
+  workspaceCommittedPending,
 } from '@tripatlas/core';
 import { sha256Bytes } from '@tripatlas/core/contract';
 import {
@@ -39,8 +40,8 @@ import {
   BACKUP_TABLES,
   LOCAL_MIGRATIONS,
   LOCAL_TABLE_COLUMNS,
-  RESET_TABLES,
 } from './localSchema.js';
+import { resetWorkspaceRowsInTx, type SqliteWorkspaceReset } from './workspaceReset.js';
 import {
   applyPreparedAttachmentRestore,
   beginAttachmentRestore,
@@ -869,21 +870,7 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
     },
 
     async clearAll(): Promise<void> {
-      const run = async (tx: SqliteExecutor) => {
-        const generationRows = await tx.query<{ binding_generation?: number | string }>(
-          'SELECT binding_generation FROM sync_binding WHERE id = 1',
-        );
-        const generation = Number(generationRows[0]?.binding_generation ?? 0) + 1;
-        for (const table of [...RESET_TABLES].reverse()) {
-          await tx.execute(`DELETE FROM "${table}"`);
-        }
-        await tx.execute(
-          `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
-             replica_id, bound_at, updated_at, read_only)
-           VALUES (1, 'unbound', NULL, NULL, NULL, NULL, ?, NULL, NULL, ?, 0)`,
-          [generation, new Date().toISOString()],
-        );
-      };
+      const run = (tx: SqliteExecutor) => resetWorkspaceRowsInTx(tx, new Date().toISOString());
       if (rootDriver && executor === (rootDriver as SqliteExecutor)) {
         await rootDriver.transaction(run);
       } else {
@@ -922,13 +909,15 @@ export function createSqliteBackupPort(
   driver: SqliteDriver,
   nowIso?: () => string,
   filesStore?: AttachmentFileStore,
+  workspaceReset?: SqliteWorkspaceReset,
 ): WorkspaceBackupPort {
   const clock = nowIso ?? (() => new Date().toISOString());
 
   return {
     async exportSnapshot(): Promise<WorkspaceSnapshot> {
       const exportUnderLock = async (): Promise<WorkspaceSnapshot> => {
-        if (filesStore) await recoverAttachmentRestoreLocked(driver, filesStore);
+        if (workspaceReset) await workspaceReset.resumeLocked();
+        else if (filesStore) await recoverAttachmentRestoreLocked(driver, filesStore);
         let tables: Record<string, Row[]> = {};
       let workspace: WorkspaceInfo = {
         id: 'local',
@@ -1129,7 +1118,9 @@ export function createSqliteBackupPort(
       }
 
       const runRestore = async (): Promise<RestoreResult> => {
+        await workspaceReset?.assertNoPending();
         if (filesStore) await recoverAttachmentRestoreLocked(driver, filesStore);
+        const recordCleanup = await workspaceReset?.prepare('restore');
         const existingIds = filesStore ? await filesStore.listIds() : [];
         let prepared: PreparedAttachmentRestore | null = null;
         if (filesStore) {
@@ -1140,20 +1131,8 @@ export function createSqliteBackupPort(
             await applyPreparedAttachmentRestore(filesStore, decodedFiles, prepared.entries);
           }
           await driver.transaction(async (tx) => {
-            const generationRows = await tx.query<{ binding_generation?: number | string }>(
-              'SELECT binding_generation FROM sync_binding WHERE id = 1',
-            );
-            const generation = Number(generationRows[0]?.binding_generation ?? 0) + 1;
             // 恢复统一清空业务表与同步元数据表，再回填备份中的业务表，得到未绑定空间。
-            for (const table of [...RESET_TABLES].reverse()) {
-              await tx.execute(`DELETE FROM "${table}"`);
-            }
-            await tx.execute(
-              `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
-                 replica_id, bound_at, updated_at, read_only)
-               VALUES (1, 'unbound', NULL, NULL, NULL, NULL, ?, NULL, NULL, ?, 0)`,
-              [generation, new Date().toISOString()],
-            );
+            const generation = await resetWorkspaceRowsInTx(tx, clock());
             for (const table of BACKUP_TABLES) {
               const columns = LOCAL_TABLE_COLUMNS[table] ?? [];
               for (const row of tables[table]) {
@@ -1174,8 +1153,10 @@ export function createSqliteBackupPort(
               }
             }
             if (prepared) await markAttachmentRestoreCommitted(tx, prepared.restoreId, clock());
+            await recordCleanup?.(tx, generation);
           });
         } catch (error) {
+          await workspaceReset?.assertNoPending();
           if (filesStore && prepared) {
             try {
               await recoverAttachmentRestoreLocked(driver, filesStore);
@@ -1187,19 +1168,12 @@ export function createSqliteBackupPort(
           }
           throw error;
         }
-        if (filesStore) {
-          if (prepared) {
-            try {
-              await recoverAttachmentRestoreLocked(driver, filesStore);
-            } catch (finalizeError) {
-              const detail = finalizeError instanceof Error ? finalizeError.message : String(finalizeError);
-              throw new Error(`数据已恢复，但附件恢复收尾未完成：${detail}。请重新打开应用继续恢复附件。`);
-            }
-          } else {
-            // 无附件文件变更时仍需清理旧数据中不再引用的文件；残留不影响一致性。
-            for (const id of existingIds) {
-              if (!decodedFiles.has(id)) await filesStore.delete(id).catch(() => undefined);
-            }
+        if (workspaceReset) await workspaceReset.finishLocked('restore');
+        else if (filesStore && prepared) {
+          try {
+            await recoverAttachmentRestoreLocked(driver, filesStore);
+          } catch {
+            throw workspaceCommittedPending('restore');
           }
         }
         return {

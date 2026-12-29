@@ -9,6 +9,7 @@ import type {
   MemberView,
   Plan,
   TemplateRecord,
+  WorkspaceInfo,
 } from '../domain/types.js';
 import type { OperatorBindingProvider } from '../services/operatorContext.js';
 
@@ -103,6 +104,11 @@ export interface MetaRepository {
  * 生产实现：`@tripatlas/local-data` 的 SQLite 仓储；测试可用内存实现。
  * 事务回调内拿到的是同一个事务内的仓储集合，必须在回调内完成所有读写。
  */
+/** 将本地清空及提交后收尾作为一次可恢复操作。 */
+export interface WorkspaceResetPort {
+  clear(workspace?: WorkspaceInfo): Promise<void>;
+}
+
 export interface WorkspaceStore {
   readonly meta: MetaRepository;
   readonly plans: PlanRepository;
