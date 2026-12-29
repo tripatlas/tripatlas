@@ -562,7 +562,7 @@ describe('结构级就地编辑', () => {
     // 行程正文与编辑面板统一用「怎么坐」：正文折叠标题、字段卡片与编辑字段名三处一致。
     expect(
       container.querySelector('.mini[data-segment-id="s1"] details[data-segment-details] summary')?.textContent,
-    ).toBe('怎么坐 / 提醒');
+    ).toBe('怎么坐');
     expect(container.querySelector('.mini[data-segment-id="s1"] .how2 b')?.textContent).toBe('怎么坐');
     expect(within(panel()).getByTestId('segment-edit-how').getAttribute('aria-label')).toBe('怎么坐');
 

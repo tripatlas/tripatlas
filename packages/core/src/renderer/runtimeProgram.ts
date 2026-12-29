@@ -53,7 +53,6 @@ import {
   summarizeBudgetByCategory,
 } from '../budget/index.js';
 import {
-  LIVE_OTHER_LABEL,
   LIVE_SLOT_LABELS,
   MODE_LABELS,
   MODE_OPTIONS,
@@ -107,7 +106,6 @@ const INLINE_CONSTANTS: ReadonlyArray<{ name: string; value: unknown }> = [
   { name: 'TILE', value: 256 },
   // 时段字典与出行方式候选：日卡片渲染与节点投影共用（三端同一份）。
   { name: 'LIVE_SLOT_LABELS', value: LIVE_SLOT_LABELS },
-  { name: 'LIVE_OTHER_LABEL', value: LIVE_OTHER_LABEL },
   { name: 'MODE_LABELS', value: MODE_LABELS },
   { name: 'MODE_OPTIONS', value: MODE_OPTIONS },
 ];
@@ -388,13 +386,25 @@ function startInstance(root, options) {
     return { day: state.day, cday: state.cday, ctype: state.ctype, spot: state.spot, hideUnspent: state.hideUnspent };
   }
 
+  /* 只横移日期条，不让回放状态时外层列表跟着滚动。 */
+  function revealDate(box, button) {
+    if (!button || !box.clientWidth || box.scrollWidth <= box.clientWidth) return;
+    var bar = box.getBoundingClientRect();
+    var chip = button.getBoundingClientRect();
+    if (chip.left < bar.left) box.scrollLeft += Math.floor(chip.left - bar.left);
+    else if (chip.right > bar.right) box.scrollLeft += Math.ceil(chip.right - bar.right);
+  }
+
   function markChip(container, attr, value) {
     var box = nodeOf(root, container);
     if (!box || typeof box.querySelectorAll !== 'function') return;
     var buttons = box.querySelectorAll('button');
     for (var i = 0; i < buttons.length; i += 1) {
       var raw = buttons[i].getAttribute(attr);
-      buttons[i].classList.toggle('on', String(raw) === String(value));
+      var selected = String(raw) === String(value);
+      buttons[i].classList.toggle('on', selected);
+      buttons[i].setAttribute('aria-pressed', String(selected));
+      if (selected && attr !== 'data-ctype') revealDate(box, buttons[i]);
     }
   }
 
@@ -421,14 +431,19 @@ function startInstance(root, options) {
     }
   }
 
-  function paint() {
-    setHtml(root, 'daylist', renderDayCards(CTX, data, { day_no: state.day || undefined }));
-    markSpot(state.spot);
+  /* 账单可能在用户展开行程详情后才到达，刷新时保留日程 DOM 与焦点。 */
+  function paintCosts() {
     var cf = costFilter();
     setHtml(root, 'costsum', renderCostSummary(CTX, data, cf, actuals || undefined));
     setHtml(root, 'costoverviewmeta', renderCostOverviewMeta(CTX, data, cf, actuals || undefined));
     setHtml(root, 'costdetail', renderCostDetail(CTX, data, cf, actuals || undefined));
     setHtml(root, 'costtypesum', renderCostTypeSummary(CTX, data, cf, actuals || undefined));
+  }
+
+  function paint() {
+    setHtml(root, 'daylist', renderDayCards(CTX, data, { day_no: state.day || undefined }));
+    markSpot(state.spot);
+    paintCosts();
     setHtml(root, 'costscope', renderCostScope(CTX, data));
     setHtml(root, 'kpis', renderKpis(CTX, data));
     setHtml(root, 'routebar', renderRouteBar(CTX, data));
@@ -464,7 +479,7 @@ function startInstance(root, options) {
     var normalized = next || null;
     if (JSON.stringify(actuals || null) === JSON.stringify(normalized)) return;
     actuals = normalized;
-    paint();
+    paintCosts();
   }
 
   /**
@@ -504,18 +519,21 @@ function startInstance(root, options) {
 
   var appEl = nodeOf(root, 'app');
   var clickTarget = (appEl && typeof appEl.addEventListener === 'function') ? appEl : (typeof root.addEventListener === 'function' ? root : null);
+  function mapLinksEnabled() {
+    return typeof root.getAttribute === 'function' && root.getAttribute('data-trip-map-links') === '1';
+  }
+  function reservedInteraction(el) {
+    if (!el.closest) return false;
+    if (el.closest('[data-ti-edit], [data-ta-overlay], summary, a, details')) return true;
+    var editing = typeof root.getAttribute === 'function' && root.getAttribute('data-ta-editing') === '1';
+    return editing && el.closest('#daylist') && !(mapLinksEnabled() && el.closest('.spot[data-key]'));
+  }
   listen(clickTarget, 'click', function (ev) {
     var el = ev.target;
     if (!el || !el.getAttribute) return;
     /* 宿主注入的 UI（记一笔按钮 / 面板、宿主的输入框）与 <details> 展开箭头
        不参与节点定位 / 地图聚焦分派。 */
-    if (el.closest && (el.closest('[data-ti-edit]') || el.closest('[data-ta-overlay]'))) return;
-    if (el.closest && el.closest('summary')) return;
-    /* 原地交互模式：行程内容的点击交给宿主叠加层（点景点开详情、点方式标签切方式），
-       渲染器不再抢着做地图聚焦 / 节点定位。 */
-    var editing = false;
-    try { editing = typeof root.getAttribute === 'function' && root.getAttribute('data-ta-editing') === '1'; } catch (e) {}
-    if (editing && el.closest && el.closest('#daylist')) return;
+    if (reservedInteraction(el)) return;
     /* 「隐藏未记账」开关：只影响费用明细列表，不改变筛选口径。 */
     var spentBtn = el.closest ? el.closest('[data-cspent]') : null;
     if (spentBtn) {
@@ -531,7 +549,7 @@ function startInstance(root, options) {
       : (el.closest ? el.closest('.spot[data-key]') : null);
     if (spotEl) {
       var spotKey = spotEl.getAttribute('data-key');
-      state.spot = state.spot === spotKey ? '' : spotKey;
+      state.spot = !mapLinksEnabled() && state.spot === spotKey ? '' : spotKey;
       markSegment('');
       markSpot(state.spot);
       emit(root, 'trip:focus', { place_key: state.spot });
@@ -590,13 +608,24 @@ function startInstance(root, options) {
   });
   if (clickTarget) {
     listen(clickTarget, 'keydown', function (ev) {
-      if (ev.key !== 'Enter' && ev.key !== ' ') return;
       var target = ev.target;
       if (!target || !target.closest) return;
-      if (target.closest('[data-ti-edit]') || target.closest('[data-ta-overlay]') || target.closest('summary')) return;
-      var editing = false;
-      try { editing = typeof root.getAttribute === 'function' && root.getAttribute('data-ta-editing') === '1'; } catch (e) {}
-      if (editing && target.closest('#daylist')) return;
+      if (reservedInteraction(target)) return;
+      if (target.matches('button[data-day], button[data-cday]') && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+        var next;
+        if (ev.key === 'ArrowLeft') next = target.previousElementSibling;
+        else if (ev.key === 'ArrowRight') next = target.nextElementSibling;
+        else if (ev.key === 'Home') next = target.parentElement.firstElementChild;
+        else if (ev.key === 'End') next = target.parentElement.lastElementChild;
+        else return;
+        ev.preventDefault();
+        if (next && next !== target) {
+          next.focus({ preventScroll: true });
+          next.click();
+        }
+        return;
+      }
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
       var hit = target.closest('.spot[data-key]') || target.closest('.mini[data-from][data-to]');
       if (!hit) return;
       ev.preventDefault();
@@ -613,6 +642,7 @@ function startInstance(root, options) {
     if (cdf) cdf.classList.toggle('hidden', !isCost);
     var ctf = nodeOf(root, 'costtypefrow');
     if (ctf) ctf.classList.toggle('hidden', !isCost);
+    paintChips();
   }
 
   ['tab-trip', 'tab-cost', 'tab-stay'].forEach(function (id) {
@@ -631,6 +661,16 @@ function startInstance(root, options) {
     });
   });
   var costRadio = nodeOf(root, 'tab-cost');
+  /* 宿主可能在 boot 后才标今天、显示保活面板或调整侧栏宽度。 */
+  var dateObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(paintChips) : null;
+  if (dateObserver) {
+    ['daybar', 'costdaybar'].forEach(function (id) {
+      var bar = nodeOf(root, id);
+      if (!bar) return;
+      dateObserver.observe(bar);
+      bar.querySelectorAll('button').forEach(function (button) { dateObserver.observe(button); });
+    });
+  }
   var stayRadio = nodeOf(root, 'tab-stay');
   syncTabFilters(costRadio && costRadio.checked ? 'tab-cost' : (stayRadio && stayRadio.checked ? 'tab-stay' : 'tab-trip'));
 
@@ -1487,6 +1527,7 @@ function startInstance(root, options) {
     setData: setData,
     isStale: function () { return nodeOf(root, 'trip-data') !== dataEl; },
     destroy: function () {
+      if (dateObserver) dateObserver.disconnect();
       for (var i = 0; i < listeners.length; i += 1) {
         try { listeners[i].target.removeEventListener(listeners[i].type, listeners[i].handler); } catch (e) {}
       }

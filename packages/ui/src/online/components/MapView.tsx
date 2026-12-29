@@ -32,6 +32,7 @@ import {
   type MapInstance,
   type MapPickSession,
 } from '../lib/mapAdapter';
+import { useItineraryMap, type StopRef } from './ItineraryMap';
 import { SketchMap } from './SketchMap';
 import { getHostPort } from '../host.js';
 
@@ -62,6 +63,11 @@ const PLACE_CARD_GROUPS: ReadonlyArray<{ key: PlaceCard['fields'][number]['group
 
 /** 地图视图属性。 */
 export interface MapViewProps {
+  itineraryDays?: { day_no: number; place_keys: string[] }[];
+  onViewStop?: (dayNo: number, key: string) => void;
+  onReturnToTrip?: () => void;
+  /** 浮层展开时复用跳转目录，不再并排放第二组站点。 */
+  directory?: { expanded: boolean; selected?: StopRef; preview?: StopRef; select: (stop: StopRef) => void };
   /** 渲染器输出的地图序列化数据。 */
   payload: MapPayload | null;
   /** 需要聚焦的地点 key。 */
@@ -95,23 +101,32 @@ export interface MapViewProps {
 }
 
 /** 地图视图。 */
-export function MapView({
-  payload,
-  focusKeys = [],
-  empty = false,
-  filter,
-  spotKey = '',
-  activeSegmentId = '',
-  placeCard,
-  onClearSpot,
-  enableMap = true,
-  onSelectPlace,
-  onSelectSegment,
-  picking = false,
-  pickMarker = null,
-  onPickPoint,
-  onPickUnavailable,
-}: MapViewProps): JSX.Element {
+const EMPTY_KEYS: string[] = [];
+export function MapView(props: MapViewProps): JSX.Element {
+  const route = useItineraryMap(props);
+  const {
+    payload,
+    focusKeys = EMPTY_KEYS,
+    empty = false,
+    filter,
+    spotKey = '',
+    activeSegmentId = '',
+    placeCard,
+    onClearSpot,
+    enableMap = true,
+    onSelectPlace,
+    onSelectSegment,
+    picking = false,
+    pickMarker = null,
+    onPickPoint,
+    onPickUnavailable,
+  } = props;
+  const anchorKey = route.current?.key ?? spotKey;
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const previewRef = useRef(route.previewKey);
+  previewRef.current = route.previewKey;
+  const onSelectRef = useRef(onSelectPlace);
+  onSelectRef.current = onSelectPlace;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
@@ -156,6 +171,8 @@ export function MapView({
   focusRef.current = { focusKeys, spotKey, activeSegmentId, payload };
   /** 用户主动关闭看板时置位：仅清除聚焦，不把镜头拉回全览。 */
   const closeIntentRef = useRef(false);
+  const [detailsKey, setDetailsKey] = useState('');
+  useEffect(() => { setDetailsKey(''); }, [spotKey]);
   const [anchor, setAnchor] = useState<MapAnchor | null>(null);
   const [rootSize, setRootSize] = useState({ width: 0, height: 0 });
   const [popupSize, setPopupSize] = useState({ width: 0, height: 0 });
@@ -183,7 +200,7 @@ export function MapView({
   /** 点落点 → 单点聚焦 + 看板（点击回调由宿主保存筛选状态）；拾取模式下点击地图只用于选点。 */
   const selectPlace = (key: string): void => {
     if (pickRef.current.picking) return;
-    onSelectPlace?.(key);
+    onSelectRef.current?.(key);
   };
 
   /** 点线段 → 回调宿主切换选中（拾取模式下不响应）。 */
@@ -255,7 +272,9 @@ export function MapView({
     }
     let cancelled = false;
     void adapter
-      .createMap(container, currentPayload, selectPlace, selectSegment)
+      .createMap(container, currentPayload, selectPlace, selectSegment, route.enabled
+        ? (key) => { if (!pickRef.current.picking) previewRef.current(key); }
+        : undefined)
       .then((instance) => {
         if (cancelled) {
           instance?.destroy();
@@ -397,12 +416,12 @@ export function MapView({
       if (!spotKey) return;
     }
     instanceRef.current?.focus(focusTarget());
-  }, [focusKeys, spotKey, activeSegmentId, geometryKey]);
+  }, [focusKeys, spotKey, activeSegmentId, geometryKey, route.reset]);
 
   /** 选中段同步到在线地图（保留方式色，加粗/光晕/淡化其余线段）。 */
   useEffect(() => {
-    instanceRef.current?.setActiveSegment?.(activeSegmentId || null);
-  }, [activeSegmentId, degraded, instanceNonce, geometryKey]);
+    instanceRef.current?.setActiveSegment?.(activeSegmentId || null, route.adjacent);
+  }, [activeSegmentId, degraded, instanceNonce, geometryKey, route.adjacent]);
 
   /** 筛选变化：真实底图与降级示意图一样，都收敛可见路段。 */
   useEffect(() => {
@@ -411,7 +430,7 @@ export function MapView({
 
   /** 记录地图容器尺寸，供看板贴边与翻转判断。 */
   useEffect(() => {
-    const root = rootRef.current;
+    const root = route.enabled ? stageRef.current : rootRef.current;
     if (!root) return undefined;
     const update = (): void => {
       const width = root.clientWidth || root.getBoundingClientRect().width;
@@ -429,11 +448,11 @@ export function MapView({
       observer?.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [geometryKey, empty, degraded]);
+  }, [geometryKey, empty, degraded, route.enabled]);
 
   /** 在线地图：读取标记的投影坐标，并跟随拖动/缩放更新。 */
   useEffect(() => {
-    if (!spotKey) {
+    if (!anchorKey) {
       setAnchor(null);
       return undefined;
     }
@@ -444,7 +463,7 @@ export function MapView({
       return undefined;
     }
     const update = (): void => {
-      handleAnchorChange(instance.getAnchor?.(spotKey) ?? null);
+      handleAnchorChange(instance.getAnchor?.(anchorKey) ?? null);
     };
     update();
     const stopWatch = instance.watchView?.(update);
@@ -453,7 +472,7 @@ export function MapView({
       stopWatch?.();
       window.removeEventListener('resize', update);
     };
-  }, [degraded, spotKey, instanceNonce, geometryKey, handleAnchorChange]);
+  }, [degraded, anchorKey, instanceNonce, geometryKey, handleAnchorChange]);
 
   /** 信息卡渲染后测量实际尺寸，用于首次摆放即贴边不溢出。 */
   useLayoutEffect(() => {
@@ -468,6 +487,10 @@ export function MapView({
   });
 
   const handleClosePopup = (): void => {
+    if (route.pinned) {
+      setDetailsKey('');
+      return;
+    }
     closeIntentRef.current = true;
     setAnchor(null);
     onClearSpot?.();
@@ -559,7 +582,7 @@ export function MapView({
     );
   }
 
-  if (empty) {
+  if (empty && !route.enabled) {
     return (
       <div className="ta-map-fallback" data-testid="map-fallback" data-empty="true">
         <div className="ta-map-fallback__head">当前筛选下没有可画的地点</div>
@@ -581,12 +604,8 @@ export function MapView({
     </button>
   ) : null;
 
-  return (
-    <div
-      className={picking ? 'ta-mapview ta-mapview--picking' : 'ta-mapview'}
-      data-picking={picking ? 'true' : undefined}
-      ref={rootRef}
-    >
+  const stage = (
+    <>
       {/*
         【建图容器**始终挂载**，降级时仅隐藏】重试要能复用同一个 DOM 节点：
         若容器随降级分支一起卸载，重试成功后的实例会落在已被移除的节点上（底图空白）。
@@ -602,7 +621,7 @@ export function MapView({
           zIndex: 1,
           width: '100%',
           height: '100%',
-          minHeight: 240,
+          minHeight: route.enabled ? 0 : 240,
           background: online ? 'var(--surface-2)' : 'transparent',
         }}
       />
@@ -624,7 +643,10 @@ export function MapView({
           {retryButton}
         </div>
       ) : null}
-      {infoCard}
+      {route.enabled && anchor && !degraded && route.current ? (
+        <span aria-hidden="true" className="ta-route-map__marker" style={{ left: anchor.x, top: anchor.y }} />
+      ) : null}
+      {!route.pinned || detailsKey === spotKey ? infoCard : null}
       {degraded ? (
         <div className="ta-map-degraded">
           {reason !== '示意图' || retryButton ? (
@@ -635,6 +657,11 @@ export function MapView({
           ) : null}
           <SketchMap
             payload={payload}
+            itinerary={route.enabled}
+            highlightedKey={route.current?.key}
+            adjacentIds={route.adjacent}
+            reset={route.reset}
+            onPreviewPlace={route.enabled ? route.previewKey : undefined}
             focusKeys={focusKeys}
             activeSegmentId={activeSegmentId}
             {...(filter ? { filter } : {})}
@@ -646,6 +673,27 @@ export function MapView({
           />
         </div>
       ) : null}
+    </>
+  );
+  return (
+    <div
+      className={picking ? 'ta-mapview ta-mapview--picking' : route.enabled ? 'ta-mapview ta-route-map' : 'ta-mapview'}
+      data-picking={picking ? 'true' : undefined}
+      ref={rootRef}
+    >
+      <div
+        className={route.enabled ? 'ta-route-map__stage' : undefined}
+        style={route.enabled ? undefined : { display: 'contents' }}
+        ref={stageRef}
+      >
+        {empty ? <div className="ta-map-fallback">当前筛选下没有可画的地点</div> : stage}
+      </div>
+      {route.controls(infoCard && route.pinned && placeCard && (
+        placeCard.badges.length || placeCard.fields.length || safeLinkHref
+      ) ? (
+        <button type="button" className="ta-route-stops__details" aria-expanded={detailsKey === spotKey}
+          onClick={() => setDetailsKey(detailsKey === spotKey ? '' : spotKey)}>地点详情</button>
+      ) : null)}
     </div>
   );
 }

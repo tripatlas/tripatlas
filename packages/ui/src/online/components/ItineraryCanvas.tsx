@@ -540,6 +540,7 @@ export function ItineraryCanvas({
           {...(onNodeSelect ? { onNodeSelect } : {})}
           mapOpen={mapOpen}
           inlineMapHidden={mapVisible}
+          {...(mapVisible && itineraryEntry ? { onMapOpen } : {})}
           {...(onMapClose ? { onMapClose } : {})}
           {...(canEdit || canEditCoords
             ? { onSaveCoords: saveCoords, onClearCoords: clearCoords }

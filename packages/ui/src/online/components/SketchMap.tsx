@@ -68,6 +68,11 @@ export interface SketchMapFilter {
 
 /** 示意图属性。 */
 export interface SketchMapProps {
+  itinerary?: boolean;
+  highlightedKey?: string;
+  adjacentIds?: readonly string[];
+  onPreviewPlace?: (key: string) => void;
+  reset?: number;
   /** 渲染器输出的地图数据。 */
   payload: MapPayload;
   /** 需要聚焦的地点 key。 */
@@ -210,6 +215,7 @@ function fitView(located: readonly LocatedPlace[], w: number, h: number): View3 
 
 /** 自带示意图。 */
 export function SketchMap({
+  itinerary, highlightedKey, adjacentIds, onPreviewPlace, reset,
   payload,
   focusKeys = [],
   filter,
@@ -224,6 +230,7 @@ export function SketchMap({
   const [localActiveSegmentId, setLocalActiveSegmentId] = useState('');
   const segmentControlled = activeSegmentId !== undefined;
   const activeId = segmentControlled ? activeSegmentId : localActiveSegmentId;
+  const highlighted = new Set(adjacentIds ?? (activeId ? [activeId] : []));
   const selectSegment = (segmentId: string): void => {
     if (onSelectSegment) {
       onSelectSegment(segmentId);
@@ -337,7 +344,7 @@ export function SketchMap({
       }
     }
     setView(fitView(located, w, h));
-  }, [visible, w, h, spotKey, activeKeySig]);
+  }, [visible, w, h, spotKey, activeKeySig, reset]);
 
   /** 当前视野内的屏幕像素几何：底图、线段、落点与标签都用这一套坐标。 */
   const layout = useMemo(() => {
@@ -615,10 +622,10 @@ export function SketchMap({
     <div className="ta-sketch" data-testid="map-sketch" ref={sketchRef}>
       <div className="ta-sketch__head">
         <span>
-          示意图 · {located.length} 个地点
-          {focusedPlace ? ` · 聚焦：${focusedPlace.name}` : ''}
+          示意图 · {itinerary ? '仅示意顺序' : `${located.length} 个地点`}
+          {!itinerary && focusedPlace ? ` · 聚焦：${focusedPlace.name}` : ''}
         </span>
-        {spotKey && onClearSpot ? (
+        {!itinerary && spotKey && onClearSpot ? (
           <button type="button" className="ta-sketch__clear" onClick={onClearSpot}>
             查看全程
           </button>
@@ -682,15 +689,15 @@ export function SketchMap({
             role="img"
             aria-label="地图"
           >
-            {(activeId
+            {(highlighted.size
               ? [
-                  ...layout.lines.filter((line) => line.id !== activeId),
-                  ...layout.lines.filter((line) => line.id === activeId),
+                  ...layout.lines.filter((line) => !highlighted.has(line.id)),
+                  ...layout.lines.filter((line) => highlighted.has(line.id)),
                 ]
               : layout.lines
             ).map((line) => {
-              const active = activeId === line.id;
-              const dimmed = activeId !== '' && !active;
+              const active = highlighted.has(line.id);
+              const dimmed = highlighted.size > 0 && !active;
               const color = payload.mode_colors[line.mode] ?? 'var(--muted)';
               const dx = line.x2 - line.x1;
               const dy = line.y2 - line.y1;
@@ -759,7 +766,9 @@ export function SketchMap({
               );
             })}
             {layout.points.map((point) => {
-              const active = focus.has(point.key) || hover === point.key;
+              const active = itinerary
+                ? highlightedKey === point.key || (!highlightedKey && activeSegmentKeys.includes(point.key))
+                : focus.has(point.key) || hover === point.key;
               const label = labels.get(point.key);
               const flip = point.x > w - 160;
               const labelX = active ? point.x + (flip ? -10 : 10) : label?.x;
@@ -769,8 +778,8 @@ export function SketchMap({
                 <g
                   key={point.key}
                   className="ta-sketch__place"
-                  onMouseEnter={() => setHover(point.key)}
-                  onMouseLeave={() => setHover(null)}
+                  onMouseEnter={() => { setHover(point.key); onPreviewPlace?.(point.key); }}
+                  onMouseLeave={() => { setHover(null); onPreviewPlace?.(''); }}
                   onClick={() => {
                     if (dragMovedRef.current) {
                       dragMovedRef.current = false;
@@ -824,9 +833,9 @@ export function SketchMap({
           >
             －
           </button>
-          <button type="button" title="回到全程视野" aria-label="回到全程视野" onClick={resetView}>
+          {!itinerary && <button type="button" title="回到全程视野" aria-label="回到全程视野" onClick={resetView}>
             ⟲
-          </button>
+          </button>}
         </div>
       </div>
     </div>

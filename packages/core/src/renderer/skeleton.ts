@@ -131,6 +131,8 @@ ${gliderRule}
 .chips button{flex:none;padding:4px 10px;font-size:12px;line-height:1.5;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--body-ink);cursor:pointer;font-family:inherit;font-weight:600;transition:background .16s,border-color .16s,color .16s}
 .chips button:hover{border-color:var(--accent-line);background:var(--soft);color:var(--accent)}
 .chips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.chips button[aria-current="date"]:not(.on){color:var(--accent);border-color:var(--accent-line)}
+.chips button:focus-visible{outline:2px solid currentColor;outline-offset:-4px}
 
 /* ══════════ 面板 ══════════ */
 .panel{display:none;padding:4px 18px 56px}
@@ -156,21 +158,18 @@ ${tabRules}
 .daydate{font-size:11.5px;font-weight:650;color:var(--sub);line-height:1.5;letter-spacing:.01em}
 .dbadge{flex:none;background:var(--accent);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;letter-spacing:.02em;line-height:1.4}
 .dayhd h2{font-size:15px;margin:0;font-weight:700;line-height:1.5;letter-spacing:-.01em;min-width:0;overflow-wrap:anywhere}
-.slots{list-style:none;margin:0;padding:0}
-.livegrp{padding:4px 0 6px}
-.livegrp+.livegrp{border-top:1px solid var(--line);margin-top:8px;padding-top:10px}
-.livegrphead{display:flex;align-items:center;gap:8px;min-height:22px}
+.slots{list-style:none;margin:0;padding:0 0 0 18px;position:relative}
+.slots:not(:empty)::before{content:"";position:absolute;left:5px;top:14px;bottom:12px;border-left:1px solid var(--accent-line)}
+.livegrp{position:relative;padding:3px 0}
+.livegrphead{display:flex;align-items:center;gap:8px}
+.livegrphead .lab::before,.livenode.sub[data-kind="spot"]::before{content:"";position:absolute;left:-17px;top:10px;width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--card)}
 .livegrphead .lab{flex:none;width:36px;color:var(--accent);font-weight:700;font-size:12px;letter-spacing:.02em;line-height:1.9;white-space:nowrap}
 .livegrphead .grpsum{flex:1;min-width:0;font-size:11.5px;color:var(--sub);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .livenodes{list-style:none;margin:0;padding:0}
 .livenode{position:relative;font-size:13px;line-height:1.75;padding:5px 0}
 .noderow{display:flex;align-items:flex-start;gap:8px;min-width:0}
-.livenode.sub .noderow{padding-left:44px}
-.livenode.sub::before{content:"";position:absolute;left:16px;top:20px;width:6px;height:6px;border-radius:999px;background:var(--accent);opacity:.55}
-.livenode.sub[data-kind="segment"]::before{background:var(--city)}
-.livenode.sub[data-kind="spot"]::before{background:var(--accent);opacity:.35}
-.livenode.sub .nodebody{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:5px;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
-.livenode.sub[data-kind="spot"] .nodebody{border-left:3px solid var(--accent)}
+.livenode.sub[data-kind="spot"]::before{top:19px;box-sizing:border-box;background:var(--card);border:2px solid var(--accent)}
+.livenode.sub .nodebody{background:var(--soft);border-radius:10px;padding:8px 10px;overflow-wrap:anywhere}
 .livenode.sub[data-kind="spot"] .nodebody,
 .livenode.sub[data-kind="segment"] .mini{cursor:pointer;transition:box-shadow .16s ease,background .16s ease}
 .livenode.sub[data-kind="spot"] .nodebody:hover,
@@ -183,17 +182,16 @@ ${tabRules}
 .nodelab{flex:none;width:36px;font-size:11.5px;font-weight:700;color:var(--muted);line-height:1.95;white-space:nowrap}
 .livebody{flex:1;min-width:0}
 .livenode p{margin:0;color:var(--body-ink);overflow-wrap:anywhere}
-.livenode.meal .livebody p{color:var(--warn-ink)}
+.livenode.meal .livebody p{color:var(--sub)}
 .livenode.meal .nodelab{color:var(--city)}
-.livenode.meal .livebody{background:var(--warn);border-radius:8px;padding:5px 10px}
 .livedetail-line{margin-top:6px}
 .livedetail-group + .livedetail-group{margin-top:8px}
 .livedetail-title{font-size:11px;font-weight:700;color:var(--muted);line-height:1.5;letter-spacing:.02em}
 .livedetail{list-style:none;margin:2px 0 0;padding:0 0 0 44px;font-size:11.5px;color:var(--sub);line-height:1.7}
 .livedetail li{overflow-wrap:anywhere}
 .ptype{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--soft);color:var(--muted);font-size:10.5px;font-weight:700;line-height:1.7;vertical-align:2px;white-space:nowrap}
-/* 地点详情正文与交通「怎么坐 / 提醒」同款卡片：accent 加粗标签 + 文字，注意事项用提醒配色 */
-.nodebody details[data-place-details]{margin-top:6px}
+/* 地点详情与交通「怎么坐」共用折叠样式。 */
+.nodebody details[data-place-details]{margin-top:0}
 .nodebody details[data-place-details]>.livedetail-group{margin-top:8px}
 .nodebody details[data-place-details]>.livedetail-group:first-of-type{margin-top:4px}
 .nodebody .livedetail{margin-top:4px;padding-left:0;display:grid;gap:4px}
@@ -208,14 +206,17 @@ ${tabRules}
 .livedetail-link:hover,.livedetail-link:focus-visible{text-decoration:underline}
 .daynote-row{display:flex;align-items:flex-start;gap:8px;margin:12px 0 2px}
 .daynote-label{flex:none;padding-top:9px;font-size:11px;font-weight:700;color:var(--accent);line-height:1.4;white-space:nowrap}
+.daynote-details .daynote-label{display:none}
+.daynote-details .daynote-row{margin-top:4px}
 .daynote{flex:1;min-width:0;padding:8px 12px;background:var(--soft);border-radius:10px;font-size:12px;color:var(--body-ink);line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}
 .dayfoot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)}
 .daysum{flex:1;min-width:0;font-size:12px;color:var(--sub);line-height:1.8}
 
 /* 景点：标题行（可点名称 + 评分 + 取舍标签） */
-.spot{display:inline;font-size:13px;font-weight:650;line-height:1.55;border:0;background:transparent;border-radius:6px;padding:0;color:var(--ink);white-space:normal;overflow-wrap:anywhere}
+.spot{display:inline;font-size:15px;font-weight:700;line-height:1.55;border:0;background:transparent;border-radius:6px;padding:0;color:var(--ink);white-space:normal;overflow-wrap:anywhere}
 .spot-link{cursor:pointer}
-.spot-link:hover,.spot-link:focus-visible{color:inherit;text-decoration:none;outline:none}
+.spot-link:hover{color:var(--accent);text-decoration:underline}
+.spot-link:focus-visible,details.more2>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .spot.on{color:var(--warn-ink);background:var(--warn);box-shadow:0 0 0 3px var(--warn)}
 .spot .st{font-style:normal;color:var(--city);font-size:11.5px;margin-left:6px;font-weight:700;white-space:nowrap}
 .spot .vd{display:inline-block;font-style:normal;color:var(--accent);background:var(--soft);font-size:10.5px;font-weight:700;margin-left:5px;padding:0 6px;border-radius:999px;line-height:1.7;white-space:nowrap;vertical-align:1px}
@@ -225,13 +226,15 @@ ${tabRules}
 .spot.skip .st{color:var(--muted)}
 .spot.skip .vd{color:var(--muted);background:var(--bg)}
 
-/* 交通段：轻量块 + 元信息 chip + 折叠详情 */
-.mini{--c:var(--city);display:block;flex:1;min-width:0;background:var(--soft);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:10px;padding:8px 10px}
+/* 交通段：方式与耗时在前，起止地点及提醒沿主线排列。 */
+.mini{--c:var(--city);display:block;flex:1;min-width:0;border-radius:8px;padding:6px 8px;overflow-wrap:anywhere}
 .mini .top{display:flex;align-items:flex-start;flex-wrap:wrap;gap:4px 8px;font-size:13px;line-height:1.55;color:var(--ink);font-weight:650;min-width:0}
-.mini .mini-mode{flex:none;font-size:10.5px;font-weight:700;color:#fff;background:var(--c);border-radius:999px;padding:0 7px;line-height:1.7;white-space:nowrap;margin-top:1px}
-.mini .mini-route{flex:1;min-width:0;overflow-wrap:anywhere}
+.mini .mini-mode{color:var(--c);font-weight:700;max-width:100%}
+.mini-duration{font-weight:600;color:var(--body-ink)}
+.mini .mini-route{font-size:12px;color:var(--sub);margin-top:2px}
 .mini .mini-route .arr{font-style:normal;color:var(--sub);margin:0 4px;font-weight:600}
-.mini .meta2,.nodebody .meta2{display:flex;flex-wrap:wrap;gap:4px 6px;margin-top:6px}
+.nodebody>.mchip{align-self:flex-start}
+.mini>.time2,.mini>.cny2{margin-top:5px}
 .mchip{display:inline-flex;align-items:baseline;gap:4px;max-width:100%;font-size:11.5px;line-height:1.55;color:var(--body-ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:1px 6px;overflow-wrap:anywhere}
 .mchip b{flex:none;font-size:10.5px;font-weight:700;color:var(--muted)}
 .mini .how2,.mini .line2,.mini .time2,.mini .buy2,.mini .cny2{overflow-wrap:anywhere;font-size:11.5px;line-height:1.7;padding:5px 8px;border-radius:6px;background:var(--card);border:1px solid var(--line);color:var(--body-ink)}
@@ -394,8 +397,6 @@ details.more2[open]::details-content{block-size:auto}
   .kpis{grid-template-columns:repeat(2,1fr)}
   .daycard{padding:14px}
   .livenode{font-size:12.5px}
-  .livenode.sub .noderow{padding-left:0}
-  .livenode.sub::before{display:none}
   .livedetail{padding-left:10px}
 }
 
@@ -459,16 +460,16 @@ export function renderSkeleton(
   const hasStay = tabs.includes('stay');
 
   const dayChips = [
-    `<button type="button" class="chip on" data-day="0">全部</button>`,
+    `<button type="button" class="chip on" data-day="0" aria-pressed="true">全部</button>`,
     ...data.days.map(
-      (day) => `<button type="button" class="chip" data-day="${day.day_no}">D${day.day_no}</button>`,
+      (day) => `<button type="button" class="chip" data-day="${day.day_no}" aria-pressed="false">D${day.day_no}</button>`,
     ),
   ].join('');
 
   const costDayChips = [
-    `<button type="button" class="chip on" data-cday="0">全部</button>`,
+    `<button type="button" class="chip on" data-cday="0" aria-pressed="true">全部</button>`,
     ...data.days.map(
-      (day) => `<button type="button" class="chip" data-cday="${day.day_no}">D${day.day_no}</button>`,
+      (day) => `<button type="button" class="chip" data-cday="${day.day_no}" aria-pressed="false">D${day.day_no}</button>`,
     ),
   ].join('');
 

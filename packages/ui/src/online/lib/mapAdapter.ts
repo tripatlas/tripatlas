@@ -90,7 +90,7 @@ export interface MapInstance {
    * 高亮交通段（`null` 取消）。选中段保持交通方式颜色，加粗并置于顶层，
    * 其余线段淡化；不实现时只保留普通样式。
    */
-  setActiveSegment?: (segmentId: string | null) => void;
+  setActiveSegment?: (segmentId: string | null, adjacentIds?: readonly string[]) => void;
   /** 销毁实例。 */
   destroy: () => void;
 }
@@ -117,6 +117,7 @@ export interface MapAdapter {
     payload: MapPayload,
     onSelectPlace?: (key: string) => void,
     onSelectSegment?: (segmentId: string) => void,
+    onPreviewPlace?: (key: string) => void,
   ) => Promise<MapInstance | null>;
   /** 最近一次建图失败的诊断码/信息（如 network_timeout、INVALID_USER_DOMAIN），供降级条区分原因与重试。 */
   getLastError?: () => string | null;
@@ -426,6 +427,7 @@ export const amapAdapter: MapAdapter = {
     payload: MapPayload,
     onSelectPlace?: (key: string) => void,
     onSelectSegment?: (segmentId: string) => void,
+    onPreviewPlace?: (key: string) => void,
   ): Promise<MapInstance | null> => {
     const sdk = await loadAmap();
     if (!sdk) return null;
@@ -462,6 +464,10 @@ export const amapAdapter: MapAdapter = {
         });
         // 点击落点 → 宿主弹看板（参考设计的 InfoWindow）。
         marker.on?.('click', () => onSelectPlace?.(place.key));
+        if (onPreviewPlace) {
+          marker.on?.('mouseover', () => onPreviewPlace(place.key));
+          marker.on?.('mouseout', () => onPreviewPlace(''));
+        }
         map.add(marker);
         markerByKey.set(place.key, marker);
       }
@@ -511,15 +517,12 @@ export const amapAdapter: MapAdapter = {
         map.add(polyline);
         segmentOverlays.push({ segment, overlay: polyline, halo, arrow, visible: true });
       }
-      let activeSegmentId: string | null = null;
+      let highlighted = new Set<string>();
       const applyActiveSegment = (): void => {
-        const activeVisible =
-          activeSegmentId !== null &&
-          segmentOverlays.some((item) => item.segment.id === activeSegmentId && item.visible);
-        const effectiveActive = activeVisible ? activeSegmentId : null;
+        const activeVisible = segmentOverlays.some((item) => highlighted.has(item.segment.id) && item.visible);
         for (const item of segmentOverlays) {
-          const active = effectiveActive !== null && item.segment.id === effectiveActive;
-          const dimmed = effectiveActive !== null && !active;
+          const active = item.visible && highlighted.has(item.segment.id);
+          const dimmed = activeVisible && !active;
           item.overlay.setOptions?.({
             strokeWeight: active ? 7 : 4,
             strokeOpacity: active ? 1 : dimmed ? 0.2 : 0.85,
@@ -592,8 +595,8 @@ export const amapAdapter: MapAdapter = {
             },
           };
         },
-        setActiveSegment: (segmentId: string | null): void => {
-          activeSegmentId = segmentId;
+        setActiveSegment: (segmentId: string | null, adjacentIds?: readonly string[]): void => {
+          highlighted = new Set(adjacentIds ?? (segmentId ? [segmentId] : []));
           applyActiveSegment();
         },
         applyFilter: (filter: MapFilter | null): void => {
@@ -776,6 +779,7 @@ export const tencentAdapter: MapAdapter = {
     payload: MapPayload,
     onSelectPlace?: (key: string) => void,
     onSelectSegment?: (segmentId: string) => void,
+    onPreviewPlace?: (key: string) => void,
   ): Promise<MapInstance | null> => {
     const sdk = await loadTMap();
     if (!sdk) return null;
@@ -810,6 +814,10 @@ export const tencentAdapter: MapAdapter = {
       });
       // 点落点 → 看板（参考设计 markers.on('click', ...)）。
       markerLayer.on?.('click', (event) => onSelectPlace?.(event.geometry.id));
+      if (onPreviewPlace) {
+        markerLayer.on?.('mouseover', (event) => onPreviewPlace(event.geometry.id));
+        markerLayer.on?.('mouseout', () => onPreviewPlace(''));
+      }
 
       /* 线段：按交通方式上色（颜色来自渲染器）；选中时加粗并描边，其余淡化。 */
       const lineStyles: Record<string, unknown> = {};
@@ -851,31 +859,24 @@ export const tencentAdapter: MapAdapter = {
         if (id) onSelectSegment?.(id);
       });
       let lastFilter: MapFilter | null = null;
-      let activeSegmentId: string | null = null;
+      let highlighted = new Set<string>();
       const syncLineLayer = (): void => {
         if (!lineLayer) return;
         const visible = geometries.filter((geometry) => {
           const segment = segmentById.get(geometry.id);
           return segment ? segmentMatchesFilter(segment, lastFilter) : true;
         });
-        const effectiveActive =
-          activeSegmentId !== null && visible.some((geometry) => geometry.id === activeSegmentId)
-            ? activeSegmentId
-            : null;
-        const ordered =
-          effectiveActive === null
-            ? visible
-            : [
-                ...visible.filter((geometry) => geometry.id !== effectiveActive),
-                ...visible.filter((geometry) => geometry.id === effectiveActive),
-              ];
+        const activeVisible = visible.some((geometry) => highlighted.has(geometry.id));
+        const ordered = activeVisible
+          ? [...visible.filter(({ id }) => !highlighted.has(id)), ...visible.filter(({ id }) => highlighted.has(id))]
+          : visible;
         lineLayer.setGeometries(
           ordered.map((geometry) => {
             const mode = segmentById.get(geometry.id)?.mode ?? 'within';
             const styleId =
-              effectiveActive === null
+              !activeVisible
                 ? mode
-                : geometry.id === effectiveActive
+                : highlighted.has(geometry.id)
                   ? `${mode}:active`
                   : `${mode}:dim`;
             return { ...geometry, styleId };
@@ -942,8 +943,8 @@ export const tencentAdapter: MapAdapter = {
             },
           };
         },
-        setActiveSegment: (segmentId: string | null): void => {
-          activeSegmentId = segmentId;
+        setActiveSegment: (segmentId: string | null, adjacentIds?: readonly string[]): void => {
+          highlighted = new Set(adjacentIds ?? (segmentId ? [segmentId] : []));
           syncLineLayer();
         },
         applyFilter: (filter: MapFilter | null): void => {

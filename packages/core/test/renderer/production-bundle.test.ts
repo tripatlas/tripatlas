@@ -118,6 +118,96 @@ describe('生产构建（压缩）后的运行时脚本', () => {
     expect(events.at(-1)?.day_no).toBe(1);
   });
 
+  it('方向键和首尾键同步日期焦点、选中状态与筛选，只横移被遮挡的日期条', () => {
+    const page = boot(mod.renderTripHtml(trip, { layout: 'embedded' }));
+    const doc = page.window.document;
+    const bar = doc.getElementById('daybar')!;
+    const buttons = bar.querySelectorAll('button');
+    const press = (key: string): void => {
+      doc.activeElement!.dispatchEvent(new page.window.KeyboardEvent('keydown', { key, bubbles: true }));
+    };
+    // 以固定几何验证滚动差值；真实宽度由视觉验收覆盖。
+    Object.defineProperties(bar, { clientWidth: { value: 120 }, scrollWidth: { value: 400 } });
+    bar.getBoundingClientRect = () => new page.window.DOMRect(30, 0, 120, 30);
+    buttons.forEach((button, index) => {
+      button.getBoundingClientRect = () => new page.window.DOMRect(30 + index * 40 - bar.scrollLeft, 0, 40, 30);
+    });
+    buttons[0]!.focus();
+    expect(buttons[0]!.getAttribute('aria-pressed')).toBe('true');
+    press('End');
+    expect(doc.activeElement).toBe(buttons[9]);
+    expect(bar.scrollLeft).toBe(280);
+    expect(bar.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
+    expect(buttons[9]!.getAttribute('aria-pressed')).toBe('true');
+    expect(doc.querySelector('#daylist .daycard')?.getAttribute('data-d')).toBe('9');
+    press('ArrowLeft');
+    expect(doc.activeElement).toBe(buttons[8]);
+    expect(bar.scrollLeft).toBe(280);
+    press('Home');
+    expect(bar.scrollLeft).toBe(0);
+    expect(doc.querySelectorAll('#daylist .daycard')).toHaveLength(9);
+    press('ArrowRight');
+    expect(doc.activeElement).toBe(buttons[1]);
+    expect(buttons[1]!.getAttribute('aria-pressed')).toBe('true');
+    page.window.close();
+  });
+
+  it('首末班、风险与交通提醒常显；票务和长备注原地展开，不触发定位', () => {
+    const data = loadReferenceTrip();
+    data.ratings.yl_1!.risk_flag = '集合：北门入口';
+    data.days[0]!.note = '补充说明'.repeat(24);
+    data.segments[0]!.duration = '';
+    const page = boot(mod.renderTripHtml(data, { layout: 'embedded' }));
+    const doc = page.window.document;
+    const day = doc.querySelector('.daycard')!;
+    const events: string[] = [];
+    for (const type of ['trip:focus', 'trip:focus-segment', 'trip:node']) {
+      doc.addEventListener(type, () => events.push(type));
+    }
+    expect(day.querySelector('.mini')!.querySelector('.mini-duration')).toBeNull();
+    expect(day.querySelector('[data-live-group="other"] .lab')).toBeNull();
+    expect(day.querySelector('.mini > .time2')?.textContent).toContain('运营时间以官方公告为准');
+    expect(day.querySelector('.mini > .cny2')?.textContent).toContain('假期上午出城易堵');
+    const risk = day.querySelector('[data-field="risk"]')!;
+    expect(risk.textContent).toContain('集合：北门入口');
+    expect(risk.closest('details')).toBeNull();
+    for (const selector of ['.mini .how2', '.mini .buy2', '[data-place-badge="ticket"]', '.daynote']) {
+      const detail = day.querySelector<HTMLElement>(selector)!;
+      const fold = detail.closest('details')!;
+      expect(fold.open).toBe(false);
+      fold.querySelector('summary')!.click();
+      expect(fold.open).toBe(true);
+      detail.click();
+      fold.querySelector('summary')!.click();
+    }
+    expect(events).toEqual([]);
+    page.window.close();
+  });
+
+  it('编辑态仅在宿主允许时通过地点名重复定位，非编辑默认仍可取消选中', () => {
+    const page = boot(mod.renderTripHtml(trip, { layout: 'embedded' }));
+    const doc = page.window.document;
+    const host = doc.getElementById('app')!.parentElement!;
+    const place = host.querySelector<HTMLElement>('.nodebody .spot')!;
+    const key = place.dataset.key!;
+    const events: string[] = [];
+    doc.addEventListener('trip:focus', (ev) => events.push((ev as CustomEvent).detail.place_key));
+    doc.addEventListener('trip:focus-segment', () => events.push('segment'));
+    place.click();
+    place.click();
+    expect(events).toEqual([key, '']);
+    host.setAttribute('data-ta-editing', '1');
+    place.click();
+    host.setAttribute('data-trip-map-links', '1');
+    place.closest<HTMLElement>('.nodebody')!.click();
+    host.querySelector<HTMLElement>('.mini')!.click();
+    expect(events).toEqual([key, '']);
+    place.click();
+    place.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(events).toEqual([key, '', key, key]);
+    page.window.close();
+  });
+
   it('点费用类型 chip → 费用明细收敛，并派发 category（地图联动的入口）', () => {
     const page = boot(mod.renderTripHtml(trip, { layout: 'embedded' }));
     const doc = page.window.document;
@@ -191,7 +281,7 @@ describe('生产构建（压缩）后的运行时脚本', () => {
     expect(events).toEqual([]);
   });
 
-  it('宿主注入账单 → 概览 / 明细 / 分类汇总同步切换；账单内嵌进明细；撤掉后恢复纯预算', () => {
+  it('注入账单时保留行程展开与焦点，概览、明细、分类汇总同步更新，撤掉后恢复纯预算', () => {
     const page = boot(mod.renderTripHtml(trip, { layout: 'embedded' }));
     const win = page.window;
     const doc = win.document;
@@ -211,7 +301,14 @@ describe('生产构建（压缩）后的运行时脚本', () => {
         { day_no: 1, category: '购物', amount: 500, note: '买纪念品' },
       ],
     };
+    const fold = doc.querySelector<HTMLDetailsElement>('#daylist [data-segment-details]')!;
+    const summary = fold.querySelector('summary')!;
+    summary.click();
+    summary.focus();
     win.eval(`window.__tripRendererSetActuals(${JSON.stringify(actuals)}, document.body)`);
+    expect(doc.activeElement).toBe(summary);
+    expect(doc.querySelector<HTMLDetailsElement>('#daylist [data-segment-details]')?.open).toBe(true);
+    expect(doc.getElementById('costoverviewmeta')?.textContent).toContain('账单 2 笔');
     const detail = () => doc.getElementById('costdetail')?.textContent ?? '';
     expect(doc.getElementById('costsum')?.textContent).toContain('实际记账');
     expect(detail()).toContain('买纪念品');
@@ -230,6 +327,8 @@ describe('生产构建（压缩）后的运行时脚本', () => {
     expect(doc.getElementById('costsum')?.textContent).toContain('实际记账');
 
     win.eval(`window.__tripRendererSetActuals(null, document.body)`);
+    expect(doc.getElementById('costoverviewmeta')?.textContent).not.toContain('账单');
+    expect(doc.getElementById('costtypesum')?.textContent).not.toContain('实 ¥123.45');
     expect(doc.getElementById('costsum')?.textContent).not.toContain('实际记账');
     expect(doc.getElementById('costdetail')?.textContent).not.toContain('已记');
     expect(doc.getElementById('costdetail')?.textContent).not.toContain('隐藏未记账');

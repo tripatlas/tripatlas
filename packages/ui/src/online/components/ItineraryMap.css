@@ -1,0 +1,39 @@
+.ta-mapview.ta-route-map { display: flex; flex-direction: column; }
+.ta-route-map__stage { position: relative; overflow: hidden; flex: 1; min-height: 0; }
+.ta-route-map__stage .ta-map-fallback { min-height: 0; }
+.ta-route-map__stage .ta-map-popup { max-height: calc(100% - 16px); overflow: auto; overflow-wrap: anywhere; }
+.ta-route-map__marker {
+  position: absolute; z-index: 2; pointer-events: none; transform: translate(-50%, -50%);
+  width: 22px; height: 22px; border: 3px solid var(--accent); border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--card);
+}
+.ta-route-stops {
+  flex: none; background: var(--card); border-top: 1px solid var(--line);
+  color: var(--ink); padding: 6px 12px; font-size: 13px; line-height: 1.5;
+  max-height: 52%; overflow-y: auto; overscroll-behavior: contain;
+}
+.ta-route-stops__rail, .ta-route-stops__actions { display: flex; gap: 6px; align-items: center; }
+.ta-route-stops__rail { overflow-x: auto; padding: 3px; scrollbar-width: thin; }
+.ta-route-stops button {
+  display: inline-flex; gap: 6px; align-items: center; justify-content: center;
+  min-height: 40px; border: 1px solid transparent; padding: 4px 10px;
+  border-radius: 10px; color: var(--accent); background: transparent;
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+.ta-route-stops__rail button { flex: none; max-width: 75%; background: var(--soft); color: var(--ink); }
+.ta-route-stops__rail b { flex: none; color: var(--accent); }
+.ta-route-stops__rail span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ta-route-stops button:hover, .ta-route-stops button[aria-pressed=true] { border-color: var(--accent); }
+.ta-route-stops button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ta-route-stops button[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.ta-route-stops__caption { display: flex; align-items: center; }
+.ta-route-stops__caption .ta-route-stops__details { flex: none; font-size: 12px; }
+.ta-route-stops__summary { flex: 1; padding: 4px; max-height: 4.5em; overflow: auto; overflow-wrap: anywhere; }
+.ta-route-stops__summary b { color: var(--sub); font-size: 12px; margin-inline-end: 4px; }
+.ta-route-stops__actions { flex-wrap: wrap; }
+.ta-route-stops__actions button:first-child { margin-inline-end: auto; color: var(--sub); }
+.ta-route-stops__actions .ta-route-stops__view { background: var(--accent); color: var(--card); }
+.ta-map-overlay .ta-route-map .ta-sketch__head { padding-right: 56px; }
+.ta-map-overlay .ta-route-map .ta-map-degraded__bar { padding-right: 56px; }
+.ta-map-overlay .ta-route-map .ta-sketch__legend { display: none; }
+.ta-map-overlay .ta-route-map .ta-route-stops button { min-height: 44px; padding-inline: 7px; }

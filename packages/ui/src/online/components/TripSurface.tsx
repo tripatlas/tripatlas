@@ -138,6 +138,8 @@ export interface TripSurfaceProps {
    * 地图筛选 / 聚焦 / 看板状态仍由本组件统一持有，浮层与页内地图共用一份。
    */
   mapOpen?: boolean;
+  /** 窄屏主行程点站名时打开地图，宽屏沿用并排地图。 */
+  onMapOpen?: () => void;
   /** 请求关闭全屏地图浮层（返回键 / Esc / 关闭按钮）。 */
   onMapClose?: () => void;
   /**
@@ -255,6 +257,7 @@ export function TripSurface({
   onStateChange,
   onNodeSelect,
   mapOpen = false,
+  onMapOpen,
   onMapClose,
   onSaveCoords,
   onClearCoords,
@@ -318,6 +321,10 @@ export function TripSurface({
   const [spotKey, setSpotKey] = useState('');
   /** 点当日交通段时选中的段 id（同起终点多段按 id 区分）。 */
   const [activeSegmentId, setActiveSegmentId] = useState('');
+  const readingSpot = useRef<HTMLElement | null>(null);
+  const [tripTabActive, setTripTabActive] = useState(true);
+  const pendingStop = useRef<{ dayNo: number; key: string } | null>(null);
+  const locating = useRef(false);
 
   /** 坐标编辑会话：桌面内联地图与手机地图抽屉共用同一套状态与确认逻辑。 */
   const coordPick = useCoordinatePick({
@@ -565,6 +572,7 @@ export function TripSurface({
     // 4.5) 运行时首次 paint 之后再给 DOM 打稳定锚点（data-eid），并在后续重渲染后自动重打。
     // 就地编辑交互由页面（`ItineraryTab`）挂到这些锚点上，本组件只负责"锚点可靠"；
     // 顺序不能反：boot 会重画 #daylist，先打标会被这次重画清掉。
+    setTripTabActive(host.querySelector<HTMLInputElement>('input[data-tab-key="tab-trip"]')?.checked ?? true);
     const detachAnchors = annotateEditableAnchors(host, currentData);
 
     // 5) 从当前行程数据派生地图数据，并清空地图占位（地图由 MapView 接管）。
@@ -664,6 +672,24 @@ export function TripSurface({
     setTripRuntimeActuals(host, actuals ?? null);
   }, [actuals, targetRef, mountKey]);
 
+  // 只在主行程记录实际点击的那一行。同一地点可出现多次，不能按 key 反查返回位置。
+  useEffect(() => {
+    const host = targetRef.current;
+    if (!host || !onMapOpen) return;
+    const remember = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest('details, a, [data-ta-overlay], [data-ti-edit]')) return;
+      const row = target.closest('#daylist .livenode[data-kind="spot"]');
+      const spot = row?.querySelector<HTMLElement>('.spot.on[data-key]');
+      if (!spot || (host.dataset.taEditing === '1' && !spot.contains(target))) return;
+      readingSpot.current = spot;
+      spot.focus({ preventScroll: true });
+      if (narrow && !locating.current) onMapOpen();
+    };
+    host.addEventListener('click', remember);
+    return () => host.removeEventListener('click', remember);
+  }, [targetRef, onMapOpen, narrow]);
+
   /** 监听渲染器的筛选 / 聚焦事件 → 算出涉及的地点，交给地图聚焦。 */
   useEffect(() => {
     const host = targetRef.current;
@@ -715,6 +741,7 @@ export function TripSurface({
     const onTab = (event: Event): void => {
       const detail = (event as CustomEvent<{ tab?: unknown }>).detail;
       if (!detail || typeof detail.tab !== 'string' || detail.tab === '') return;
+      setTripTabActive(detail.tab === 'trip');
       if (renderStateScope) {
         patchPlanUiState(userId, renderStateScope, { rendererView: detail.tab });
       }
@@ -809,6 +836,46 @@ export function TripSurface({
   }, []);
   const handleClearSpot = useCallback((): void => setSpotKey(''), []);
 
+  // 地图浏览不驱动正文重画。只有「查看这一站」才切换日期、移动阅读位置；
+  // 浮层关闭后再定位，避免被对话框还焦覆盖，或由站名的 click 再次打开地图。
+  const viewStop = useCallback((dayNo: number, key: string): void => {
+    if (mapOpen) {
+      pendingStop.current = { dayNo, key };
+      return;
+    }
+    const host = targetRef.current;
+    if (!host || !data.days.some(day => day.day_no === dayNo && day.place_keys.includes(key))) return;
+    const tab = host.querySelector<HTMLInputElement>('input[data-tab-key="tab-trip"]');
+    if (tab && !tab.checked) tab.click();
+    if (stateRef.current.day && stateRef.current.day !== dayNo) applyRendererFilter(host, { day_no: dayNo });
+    const spots = host.querySelectorAll<HTMLElement>(`.daycard[data-d="${dayNo}"] .spot[data-key]`);
+    const spot = Array.from(spots).find(item => item.dataset.key === key);
+    if (!spot) return;
+    locating.current = true;
+    try {
+      spot.click();
+      spot.focus({ preventScroll: true });
+      spot.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+    } finally {
+      locating.current = false;
+    }
+  }, [mapOpen, targetRef, data.days]);
+  useEffect(() => {
+    if (mapOpen || !pendingStop.current) return;
+    const { dayNo, key } = pendingStop.current;
+    pendingStop.current = null;
+    viewStop(dayNo, key);
+  }, [mapOpen, viewStop]);
+  const navigation = itineraryEntry && tripTabActive && !coordPickSession ? {
+    itineraryDays: data.days,
+    onViewStop: viewStop,
+    onReturnToTrip: () => {
+      if (mapOpen) return; // 浮层通过 useCustomModal 自动还焦。
+      const origin = readingSpot.current;
+      const target = origin?.isConnected && origin.getClientRects().length ? origin : targetRef.current?.querySelector<HTMLElement>('#daybar [aria-pressed="true"]');
+      target?.focus({ preventScroll: true });
+    },
+  } : {};
   const filteredFocusKeys = hasTripFilter(filterDetail) ? filterKeys : focusKeys;
   const filteredEmpty = hasTripFilter(filterDetail) && filterKeys.length === 0;
   /** 坐标编辑会话中的确认条：桌面端浮在页内地图上，手机端放进地图抽屉顶部。 */
@@ -847,11 +914,13 @@ export function TripSurface({
         className={isStatic ? 'trip-render-host trip-render-host--static' : 'trip-render-host'}
         data-testid="trip-render-host"
         data-trip-scope={instanceScope}
+        data-trip-map-links={onMapOpen ? '1' : undefined}
         style={height ? { height } : undefined}
       />
       {mapElement && !mapOpen
         ? createPortal(
             <MapView
+              {...navigation}
               payload={payload}
               focusKeys={filteredFocusKeys}
               empty={filteredEmpty}
@@ -876,6 +945,7 @@ export function TripSurface({
         : null}
       {mapOpen && payload ? (
         <TripMapOverlay
+          {...navigation}
           data={data}
           payload={payload}
           filter={filterDetail}

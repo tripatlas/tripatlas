@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ItineraryTab } from '@tripatlas/ui/online';
 import { getPlanUiState, patchPlanUiState } from '../../../packages/ui/src/online/lib/planUiStore';
@@ -19,6 +19,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -41,6 +42,51 @@ function open(id: string, search = '', to = '2031-05-02') {
 }
 
 describe('主行程打开意图', () => {
+  it('并排地图仅在每日行程显示站序，切到预算再返回不会丢失日期', () => {
+    const { host, state } = open('map-tab');
+    expect(screen.getByLabelText('行程站点')).toBeTruthy();
+    fireEvent.click(host.querySelector<HTMLInputElement>('input[data-tab-key="tab-cost"]')!);
+    expect(screen.queryByLabelText('行程站点')).toBeNull();
+    fireEvent.click(host.querySelector<HTMLInputElement>('input[data-tab-key="tab-trip"]')!);
+    expect(screen.getByLabelText('行程站点')).toBeTruthy();
+    expect(state()?.day).toBe(1);
+  });
+
+  it('窄屏从重复地点打开地图，返回原行并保留交通展开和阅读位置，可再次用键盘打开', async () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      media, matches: media.includes('max-width'), addEventListener() {}, removeEventListener() {},
+      addListener() {}, removeListener() {},
+    }));
+    const { host, state } = open('map-return');
+    const side = host.querySelector<HTMLElement>('#side')!;
+    const stop = host.querySelectorAll<HTMLElement>('#daylist .spot[data-key="p2"]')[1]!;
+    const details = host.querySelector<HTMLDetailsElement>('details[data-segment-details]')!;
+    fireEvent.click(details.querySelector('summary')!);
+    expect(details.open).toBe(true);
+    expect(screen.queryByTestId('trip-map-overlay')).toBeNull();
+    side.scrollTop = 230;
+    fireEvent.click(stop);
+    expect(await screen.findByTestId('trip-map-overlay')).toBeTruthy();
+    expect(state()?.spot).toBe('p2');
+    fireEvent.click(screen.getByText('回到行程'));
+    await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
+    expect(stop.isConnected).toBe(true);
+    expect(document.activeElement).toBe(stop);
+    expect(side.scrollTop).toBe(230);
+    expect(details.open).toBe(true);
+    fireEvent.keyDown(stop, { key: 'Enter' });
+    expect(await screen.findByTestId('trip-map-overlay')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('trip-map-days').querySelector('[data-day-no="2"]')!);
+    const next = screen.getAllByTestId('map-directory-item').find(item => item.dataset.entryKind === 'spot')!;
+    fireEvent.click(next);
+    expect(state()?.day).toBe(1);
+    expect(details.open).toBe(true);
+    fireEvent.click(screen.getByText('查看这一站'));
+    await waitFor(() => expect(screen.queryByTestId('trip-map-overlay')).toBeNull());
+    expect(state()).toMatchObject({ day: 2, spot: 'p3' });
+    expect(document.activeElement).toBe(host.querySelector('#daylist .spot[data-key="p3"]'));
+  });
+
   it('首次打开今天，跨午夜只更新日期栏，点原按钮即可切到新的一天', () => {
     const { chip, state, host } = open('entry-midnight');
     const first = chip(1);

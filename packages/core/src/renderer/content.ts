@@ -29,7 +29,6 @@ import { avgOf, formatCents } from '../money/index.js';
 import { budgetItemAvg, filterBudgetItems, summarizeBudget } from '../budget/index.js';
 // 节点投影与时段字典：渲染器运行时也会内联它们（见 runtimeProgram.ts）。
 import {
-  LIVE_OTHER_LABEL,
   LIVE_SLOT_LABELS,
   planDayNodes,
   resolveExpenseAttribution,
@@ -120,18 +119,18 @@ export function indexPlaces(data: TripData): Record<string, Place> {
  *
  * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  */
-export function transitOf(data: TripData, segment: Segment): string {
+export function transitOf(data: TripData, segment: Segment): { timing: string; more: string } {
   const detail = data.transit_details[`${segment.day_no}|${segment.from_key}>${segment.to_key}`];
-  if (!detail) return '';
+  if (!detail) return { timing: '', more: '' };
   const parts: string[] = [];
   if (detail.line) parts.push(`<div class="line2"><b>线路/班次</b>：${escapeHtml(detail.line)}</div>`);
-  if (detail.first_last) {
-    parts.push(`<div class="time2"><b>首末班</b>：${escapeHtml(detail.first_last)}</div>`);
-  }
   if (detail.ticket_channel) {
     parts.push(`<div class="buy2"><b>购票/预约</b>：${escapeHtml(detail.ticket_channel)}</div>`);
   }
-  return parts.join('');
+  return {
+    timing: detail.first_last ? `<div class="time2"><b>首末班</b>${escapeHtml(detail.first_last)}</div>` : '',
+    more: parts.join(''),
+  };
 }
 
 /**
@@ -249,8 +248,7 @@ export function spotHtml(data: TripData, key: string): string {
 /**
  * 渲染一条交通段（`.mini[data-from][data-to]` 是地图联动与就地编辑的锚点）。
  *
- * `怎么坐 / 班线 / 提醒` 折进 `<details>`：长段默认收起，行高稳定（需求 1.7）。
- * 耗时与费用留在摘要行（扫一眼就知道这一趟多久、多少钱）。
+ * 首末班与明确提醒常显，乘车说明、票价和购票信息在原地展开。
  *
  * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  *
@@ -264,30 +262,25 @@ export function segmentHtml(ctx: RenderContext, data: TripData, segment: Segment
   const to = placeMap[segment.to_key];
   const fromName = from ? from.name : segment.from_key;
   const toName = to ? to.name : segment.to_key;
-  const metaParts: string[] = [];
-  if (segment.duration) {
-    metaParts.push(`<span class="mchip"><b>耗时</b>${escapeHtml(segment.duration)}</span>`);
-  }
-  if (segment.cost_text) {
-    metaParts.push(`<span class="mchip"><b>费用</b>${escapeHtml(segment.cost_text)}</span>`);
-  }
-  const meta = metaParts.length > 0 ? `<div class="meta2">${metaParts.join('')}</div>` : '';
+  const duration = segment.duration ? `<span class="mini-duration">${escapeHtml(segment.duration)}</span>` : '';
+  const cost = segment.cost_text ? `<div class="buy2"><b>费用</b>${escapeHtml(segment.cost_text)}</div>` : '';
   const how = segment.how ? `<div class="how2"><b>怎么坐</b>${escapeHtml(segment.how)}</div>` : '';
   const alert = segment.alert
     ? `<div class="cny2"><b>特别提醒</b>${escapeHtml(segment.alert)}</div>`
     : '';
-  const more = how + transitOf(data, segment) + alert;
+  const transit = transitOf(data, segment);
+  const more = how + transit.more + cost;
   return (
     `<div class="mini t-${segment.mode}" role="button" tabindex="0" data-mode="${segment.mode}"` +
     ` data-segment-id="${escapeHtml(segment.id)}"` +
     ` data-from="${escapeHtml(segment.from_key)}" data-to="${escapeHtml(segment.to_key)}">` +
     `<div class="top"><span class="mini-mode">${escapeHtml(
       segment.mode_label ?? ctx.segmentModeLabels[segment.mode] ?? segment.mode,
-    )}</span><span class="mini-route">${escapeHtml(fromName)}<i class="arr" aria-hidden="true">→</i>${escapeHtml(toName)}</span></div>` +
-    meta +
+    )}</span>${duration}</div><div class="mini-route">${escapeHtml(fromName)}<i class="arr" aria-hidden="true">→</i>${escapeHtml(toName)}</div>` +
+    transit.timing + alert +
     (more === ''
       ? ''
-      : `<details class="more2" data-segment-details><summary>怎么坐 / 提醒</summary><div class="more-body">${more}</div></details>`) +
+      : `<details class="more2" data-segment-details><summary>怎么坐</summary><div class="more-body">${more}</div></details>`) +
     `</div>`
   );
 }
@@ -316,25 +309,27 @@ export function renderLiveNode(
     const ref = node.ref ?? '';
     const placeKey = ref.indexOf('place:') === 0 ? ref.slice('place:'.length) : node.text;
     const card = buildPlaceCard(data, placeKey);
-    // 标题行：地点名 + 口碑标签（spotHtml）后补地点类型标签；摘要要点只放取舍/建议时长/门票等键值。
+    // 口碑标签由 spotHtml 提供；票务归入详情，风险提示不随详情折叠。
     const typeTag = card.typeLabel
       ? `<span class="ptype" data-place-type>${escapeHtml(card.typeLabel)}</span>`
       : '';
-    const metaParts = card.badges
-      .filter((badge) => badge.key !== 'verdict')
+    const badges = (key: string) => card.badges
+      .filter((badge) => badge.key === key)
       .map(
         (badge) =>
           `<span class="mchip" data-place-badge="${escapeHtml(badge.key)}"><b>${escapeHtml(badge.label)}</b>${escapeHtml(badge.value)}</span>`,
-      );
-    const meta = metaParts.length > 0 ? `<div class="meta2">${metaParts.join('')}</div>` : '';
+      ).join('');
+    const meta = badges('duration');
+    const risk = card.fields.find((field) => field.key === 'risk');
+    const warning = risk ? `<ul class="livedetail"><li class="ld-row" data-field="risk"><span class="ld-label">${escapeHtml(risk.label)}</span><span class="ld-value">${escapeHtml(risk.value)}</span></li></ul>` : '';
     const groups: Array<{ key: string; title: string }> = [
       { key: 'info', title: '实用信息' },
       { key: 'tips', title: '看点与贴士' },
       { key: 'rating', title: '口碑依据' },
     ];
-    let detailHtml = '';
+    let detailHtml = badges('ticket');
     for (const group of groups) {
-      const rows = card.fields.filter((field) => field.group === group.key);
+      const rows = card.fields.filter((field) => field.group === group.key && field.key !== 'risk');
       if (rows.length === 0) continue;
       detailHtml +=
         `<div class="livedetail-group" data-field-group="${group.key}">` +
@@ -355,7 +350,7 @@ export function renderLiveNode(
         : `<details class="more2" data-place-details><summary>地点详情</summary>${detailHtml}${guide}</details>`;
     return (
       `<li class="livenode sub" data-live-node="${escapeHtml(node.key)}" data-kind="spot">` +
-      `<div class="noderow"><div class="nodebody" data-place-key="${escapeHtml(placeKey)}">${spotHtml(data, placeKey)}${typeTag}${meta}${more}</div></div>` +
+      `<div class="noderow"><div class="nodebody" data-place-key="${escapeHtml(placeKey)}"><div>${spotHtml(data, placeKey)} ${typeTag}</div>${meta}${warning}${more}</div></div>` +
       `</li>`
     );
   }
@@ -404,7 +399,7 @@ export function groupDayNodes(
     }
     groups.push({
       slot,
-      label: node.slot ? LIVE_SLOT_LABELS[node.slot] : LIVE_OTHER_LABEL,
+      label: node.slot ? LIVE_SLOT_LABELS[node.slot] : '',
       nodes: [node],
     });
   }
@@ -442,7 +437,8 @@ export function renderDayCards(ctx: RenderContext, data: TripData, filter?: DayF
           .join('');
         return (
           `<li class="livegrp" data-live-group="${escapeHtml(group.slot)}">` +
-          `<div class="livegrphead"><span class="lab">${escapeHtml(group.label)}</span>` +
+          `<div class="livegrphead">` +
+          (group.label ? `<span class="lab">${escapeHtml(group.label)}</span>` : '') +
           `<span class="grpsum" data-live-group-sum="${escapeHtml(group.slot)}"></span></div>` +
           `<ul class="livenodes">${items}</ul>` +
           `</li>`
@@ -453,12 +449,15 @@ export function renderDayCards(ctx: RenderContext, data: TripData, filter?: DayF
       ? `${Number(day.date!.slice(5, 7))}月${Number(day.date!.slice(8, 10))}日`
       : (day.date ?? '');
     const dateHtml = dateText ? `<span class="daydate" data-day-date>${escapeHtml(dateText)}</span>` : '';
-    const note = day.note
+    const noteRow = day.note
       ? `<div class="daynote-row" data-day-note-row>` +
         `<span class="daynote-label">备注</span>` +
         `<div class="daynote" data-day-note>${escapeHtml(day.note)}</div>` +
         `</div>`
       : '';
+    const note = day.note && (day.note.length > 60 || day.note.includes('\n'))
+      ? `<details class="more2 daynote-details"><summary>当天备注</summary>${noteRow}</details>`
+      : noteRow;
     cards.push(
       `<article class="daycard" data-d="${day.day_no}">` +
         `<header class="dayhd" data-day-head><span class="dbadge">D${day.day_no}</span><div class="dayhd-main">${dateHtml}<h2>${escapeHtml(

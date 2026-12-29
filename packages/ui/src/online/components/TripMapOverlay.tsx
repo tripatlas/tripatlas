@@ -20,7 +20,8 @@ import {
 import type { PlaceCard } from '@tripatlas/core/renderer';
 import { DAY_SLOT_LABELS } from '@tripatlas/core/constants';
 import type { DaySlotKey, TripData } from '@tripatlas/core/types';
-import { MapView } from './MapView.js';
+import type { StopRef } from './ItineraryMap';
+import { MapView, type MapViewProps } from './MapView.js';
 import { getHostPort } from '../host.js';
 import { useCustomModal } from '../hooks/useCustomModal.js';
 import { useEscapeLayer } from '../hooks/useEscapeLayer.js';
@@ -41,7 +42,7 @@ export interface TripMapOverlayFilter {
 }
 
 /** 全屏地图浮层属性。 */
-export interface TripMapOverlayProps {
+export interface TripMapOverlayProps extends Pick<MapViewProps, 'itineraryDays' | 'onViewStop' | 'onReturnToTrip'> {
   data: TripData;
   payload: MapPayload;
   filter: TripMapOverlayFilter;
@@ -120,6 +121,7 @@ function isEntryActive(
 
 /** 全屏地图浮层。 */
 export function TripMapOverlay({
+  itineraryDays, onViewStop, onReturnToTrip,
   data,
   payload,
   filter,
@@ -148,6 +150,8 @@ export function TripMapOverlay({
   collapsible = true,
   enableDayFilter = false,
 }: TripMapOverlayProps): JSX.Element | null {
+  const [selected, setSelected] = useState<StopRef>();
+  const [preview, setPreview] = useState<StopRef>();
   const [collapsed, setCollapsed] = useState(false);
   const effectiveCollapsed = collapsible && collapsed;
   /** 浮层自己的日期视图：初始继承外层当前日期，切换只影响浮层，不回写外层。 */
@@ -156,6 +160,10 @@ export function TripMapOverlay({
       ? filter.day_no
       : 0,
   );
+  const itinerary = picking ? undefined : itineraryDays;
+  const selectedDay = dayFilter || (selected?.key === spotKey ? selected.dayNo : itinerary?.find(
+    (day) => day.place_keys.includes(spotKey),
+  )?.day_no);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -298,6 +306,8 @@ export function TripMapOverlay({
   const changeDayFilter = (nextDay: number): void => {
     if (nextDay === dayFilter) return;
     setDayFilter(nextDay);
+    setPreview(undefined);
+    setSelected(undefined);
     onSelectSegment('');
     onClearSpot();
   };
@@ -405,7 +415,11 @@ export function TripMapOverlay({
                 >
                   <div className="ta-map-sheet__slottitle">{slotLabel(slotGroup.slot)}</div>
                   {slotGroup.entries.map((entry) => {
-                const active = isEntryActive(entry, spotKey, activeSegmentId);
+                const stop = itinerary && entry.kind === 'spot'
+                  ? { key: entry.place_key, dayNo: group.day_no } : undefined;
+                const index = stop ? itinerary?.find((item) => item.day_no === stop.dayNo)?.place_keys.indexOf(stop.key) : undefined;
+                const numbered = index !== undefined && index >= 0;
+                const active = isEntryActive(entry, spotKey, activeSegmentId) && (!stop || selectedDay === stop.dayNo);
                 const info: CoordinatePickTargetInfo | null =
                   entry.kind === 'spot'
                     ? resolveSpotCoordinateTarget(entry.place_key, placeByKey.get(entry.place_key))
@@ -422,11 +436,14 @@ export function TripMapOverlay({
                       data-entry-day={group.day_no}
                       data-geo-status={entry.geo_status}
                       data-active={active ? 'true' : undefined}
-                      disabled={!entry.has_coords}
+                      disabled={!entry.has_coords && !numbered}
+                      onMouseEnter={() => setPreview(stop)} onMouseLeave={() => setPreview(undefined)}
+                      onFocus={() => setPreview(stop)} onBlur={() => setPreview(undefined)}
                       aria-pressed={active}
                       onClick={() => {
-                        if (!entry.has_coords) return;
+                        if (!entry.has_coords && !numbered) return;
                         if (entry.kind === 'spot') {
+                          setSelected(stop);
                           onSelectPlace(entry.place_key);
                         } else {
                           onSelectSegment(entry.segment_id);
@@ -436,6 +453,7 @@ export function TripMapOverlay({
                       {entry.kind === 'segment' ? (
                         <span className="ta-map-sheet__tag">{entry.tag}</span>
                       ) : null}
+                      {numbered && <span className="ta-map-sheet__tag">第{index + 1}站</span>}
                       <span className="ta-map-sheet__label">{entry.label}</span>
                     </button>
                     {info ? (
@@ -514,6 +532,10 @@ export function TripMapOverlay({
     >
       <div className="ta-map-overlay__stage">
         <MapView
+          itineraryDays={itinerary}
+          directory={{ expanded: !effectiveCollapsed, selected, preview, select: setSelected }}
+          onViewStop={onViewStop ? (dayNo, key) => { onViewStop(dayNo, key); requestClose(); } : undefined}
+          onReturnToTrip={onReturnToTrip ? () => { onReturnToTrip(); requestClose(); } : undefined}
           payload={payload}
           focusKeys={localView.focusKeys}
           empty={localView.empty}
