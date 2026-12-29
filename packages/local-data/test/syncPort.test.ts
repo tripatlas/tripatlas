@@ -448,6 +448,32 @@ describe('SyncPort 绑定会话', () => {
     expect((await h.port.readStatus()).binding).toBe('bound');
   });
 
+  it('切换空间不能使用旧预览，原空间代次变化后也不能提交旧预览', async () => {
+    const first = await createHarness(undefined, { spaceId: 'space_a' });
+    const second = await createHarness(undefined, { spaceId: 'space_b' });
+    for (const h of [first, second]) {
+      h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+      await h.port.connect(SERVER);
+    }
+    first.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 200, json: { binding_session_id: 'bs1', preview_token: 'pt1' } }));
+    first.transport.onPost('/api/sync/v1/bind/preview', () => ({ status: 200, json: { preview_hash: 'ph1' } }));
+    const preview = await first.port.beginBind();
+    const input = { bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash };
+
+    await expect(second.port.confirmBind(input)).rejects.toMatchObject({ code: 'BIND_SESSION_NOT_FOUND' });
+    expect(second.transport.count('POST', '/api/sync/v1/bind/confirm')).toBe(0);
+
+    // 同样的业务清单不能让已跨代的确认通过。
+    const store = createSqliteWorkspaceStore(first.driver);
+    await store.clearAll();
+    await expect(first.port.confirmBind(input)).rejects.toMatchObject({ code: 'PREVIEW_STALE' });
+    await expect(first.port.confirmBind(input)).rejects.toMatchObject({ code: 'BIND_SESSION_NOT_FOUND' });
+    expect(first.transport.count('POST', '/api/sync/v1/bind/confirm')).toBe(0);
+    expect(await first.driver.query('SELECT state, binding_generation FROM sync_binding')).toEqual([
+      { state: 'unbound', binding_generation: 1 },
+    ]);
+  });
+
   it('同账号已在其他本地空间绑定时，confirmBind 拒绝并保持当前空间未绑定', async () => {
     let claimCalls = 0;
     const registry: DeviceBindingRegistryPort = {
@@ -892,6 +918,60 @@ describe('SyncPort 登录/设备/解绑/订阅', () => {
       ),
     ).toBe(0);
     expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
+  });
+
+  it('解绑先取消并等在途同步释放维护登记，再撤销凭证、增加绑定代次', async () => {
+    function deferred() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => { resolve = done; });
+      return { promise, resolve };
+    }
+    const h = await createHarness();
+    await h.seed('plan-1');
+    await h.bindBound('plan-1');
+    const scope = { instanceId: INSTANCE, accountId: 'acct-1' };
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    h.transport.onPost('/api/auth/device-logout', () => ({ status: 204 }));
+    const { promise: pullStarted, resolve: startPull } = deferred();
+    const { promise: aborted, resolve: abortPull } = deferred();
+    const { promise: finishPull, resolve: releasePull } = deferred();
+    h.transport.onGet('/api/sync/v1/pull', async ({ signal }) => {
+      if (!signal) throw new Error('拉取未接入同步取消信号');
+      signal.addEventListener('abort', abortPull, { once: true });
+      startPull();
+      await finishPull;
+      throw new DOMException('同步已取消', 'AbortError');
+    });
+    const sync = h.port.syncNow({ reason: 'manual' });
+
+    try {
+      await Promise.race([pullStarted, sync.then(({ outcome }) => { throw new Error(`同步未到达拉取阶段：${outcome}`); })]);
+      const unbind = h.port.unbind({ mode: 'online' });
+      try {
+        await Promise.race([aborted, unbind.then(() => { throw new Error('解绑先于同步取消完成'); })]);
+        expect(await h.driver.query('SELECT state, binding_generation FROM sync_binding')).toEqual([
+          { state: 'bound', binding_generation: 2 },
+        ]);
+        expect(h.transport.count('POST', '/api/auth/device-logout')).toBe(0);
+      } finally {
+        releasePull();
+        await unbind;
+      }
+    } finally {
+      releasePull();
+      await sync;
+    }
+
+    await expect(sync).resolves.toMatchObject({ outcome: 'cancelled', pulledOps: 0 });
+    expect(await h.driver.query('SELECT state, binding_generation FROM sync_binding')).toEqual([
+      { state: 'unbound', binding_generation: 3 },
+    ]);
+    expect(h.transport.count('POST', '/api/auth/device-logout')).toBe(1);
+    expect(await h.credentials.read(scope)).toBeNull();
+    expect(await h.count("SELECT COUNT(*) AS total FROM plans WHERE id = 'plan-1'")).toBe(1);
   });
 
   it('subscribe 四类事件可达、退订后静默', async () => {

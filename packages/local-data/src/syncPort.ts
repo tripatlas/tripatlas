@@ -22,7 +22,6 @@ import type {
   SyncSessionRecord,
   SyncStatusView,
   SyncTransport,
-  SyncUnbindResultView,
   SyncBindConfirmationView,
   WorkspaceStore,
 } from '@tripatlas/core';
@@ -35,7 +34,6 @@ import {
   canResolveRegisterAsRole,
   describeSyncError,
   resolveSyncFailureCopy,
-  SYNC_OFFLINE_UNBIND_NOTE,
   unresolvableReasonText,
   type SyncConflictInput,
   type SyncConflictView,
@@ -63,11 +61,10 @@ import {
   readBinding,
 } from './boundSyncState.js';
 import type { MaintenanceCoordinator } from './maintenance.js';
-import { collectAttachmentGarbage } from './attachmentGc.js';
 import type { SyncCoordinator, SyncPassResult } from './syncCoordinator.js';
-import { updateSyncRuntimeState, updateSyncRuntimeStateInTx } from './syncCoordinator.js';
+import { updateSyncRuntimeState } from './syncCoordinator.js';
 import { exportLocalRegisters, type LocalRegisterExportResult } from './localRegisterExport.js';
-import { snapshotBootstrapInTx, type SyncSnapshotWrapper } from './snapshotBootstrap.js';
+import type { SyncSnapshotWrapper } from './snapshotBootstrap.js';
 import {
   hasSharedCopies,
   listSharedCopies,
@@ -79,9 +76,10 @@ import {
   type SharedSyncPassResult,
 } from './sharedSync.js';
 import { runPrivateDraftSyncPass } from './privateDraftSync.js';
-import { SyncCoordinatorError, wireErrorCode, wireErrorReason } from './syncErrors.js';
+import { SyncPortError, wireErrorCode, wireErrorReason } from './syncErrors.js';
 import type { DeviceBindingRegistryPort } from './spaceRegistry.js';
 import type { SqliteWorkspaceReset } from './workspaceReset.js';
+import { createBindingLifecycle } from './bindingLifecycle.js';
 
 type Row = Record<string, unknown>;
 
@@ -122,33 +120,7 @@ function versionIssueFromError(json: unknown, code: string): SyncVersionIssue & 
   };
 }
 
-/** SyncPort 编排层错误（风格对齐 BoundSyncError / SyncCoordinatorError）。 */
-export type SyncPortErrorCode =
-  | 'NOT_CONNECTED'
-  | 'NOT_SIGNED_IN'
-  | 'PREVIEW_STALE'
-  | 'BIND_SESSION_NOT_FOUND'
-  | 'PROTOCOL_INCOMPATIBLE'
-  | 'DEGRADED_FORK'
-  | 'INVALID_STATE'
-  | 'CONFIRM_REQUIRED'
-  | 'ACTOR_MEMBER_UNRESOLVED'
-  | 'BLOB_BYTES_MISSING'
-  | 'BLOB_INTEGRITY_MISMATCH'
-  | 'ACCOUNT_SWITCH_BLOCKED'
-  | 'ACCOUNT_BOUND_IN_OTHER_SPACE'
-  | 'CONFLICT_NOT_RESOLVABLE';
-
-export class SyncPortError extends Error {
-  constructor(
-    readonly code: SyncPortErrorCode,
-    message: string,
-    readonly details: Record<string, unknown> = {},
-  ) {
-    super(message);
-    this.name = 'SyncPortError';
-  }
-}
+export { SyncPortError, type SyncPortErrorCode } from './syncErrors.js';
 
 export interface SyncPortDeps {
   readonly driver: SqliteDriver;
@@ -225,7 +197,18 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
   let negotiationIssue: (SyncVersionIssue & { code: string }) | null = null;
   let accountId: string | null = null;
   let account: { accountId: string; displayName: string; email: string } | null = null;
-  const sessions = new Map<string, BindSession>();
+  const bindingLifecycle = createBindingLifecycle<BindSession>({
+    driver, coordinator, maintenance, workspaceReset, bindingRegistry, store, credentials,
+    files: attachmentFiles, spaceId, instanceId, now: () => clock.nowIso(), generateReplicaId,
+    accountId: () => accountId,
+    serverUrl: () => serverUrl,
+    resolveCredentialScope: resolveScope,
+    releaseServerCredentials: releaseServerCredentialsBestEffort,
+    clearAccount: () => {
+      accountId = null;
+      account = null;
+    },
+  });
   const listeners = new Set<(event: SyncChangeEvent) => void>();
 
   const withCredentialWrite = <T>(work: () => Promise<T>): Promise<T> =>
@@ -238,9 +221,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     },
     invalidate: (target) => {
       if (accountId !== null && accountId !== target) return;
-      sessions.clear();
-      accountId = null;
-      account = null;
+      bindingLifecycle.clearIdentity();
     },
   });
 
@@ -373,15 +354,6 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
   function normalizeSha(value: string): string {
     const stripped = value.startsWith('sha256:') ? value.slice('sha256:'.length) : value;
     return stripped.toLowerCase();
-  }
-
-  /** 事务提交后的附件回收；失败只影响回收时机，由下次启动对账重试。 */
-  async function collectGarbage(): Promise<void> {
-    try {
-      await collectAttachmentGarbage({ driver, files: attachmentFiles });
-    } catch {
-      // 提交后的 GC 不改变已完成的绑定/解绑/清空结果。
-    }
   }
 
   async function sendJson(request: Parameters<SyncTransport['send']>[0]): Promise<{ status: number; json: unknown }> {
@@ -776,6 +748,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     const deviceId = isRecord(credential) ? asString(credential['id']) : null;
     if (!token || !deviceId) throw new SyncPortError('NOT_SIGNED_IN', '设备凭证响应缺少 id 或 token', {});
 
+    const priorAccountId = accountId;
     const scopeValue: SyncCredentialScope = credentialScopeFor(nextAccountId);
     await releaseServerCredentialsBestEffort(scopeValue);
     accountId = nextAccountId;
@@ -792,6 +765,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       issuedAt: clock.nowIso(),
       state: 'active',
     });
+    if (priorAccountId !== null && priorAccountId !== nextAccountId) bindingLifecycle.clearBindSessions();
     await credentials.writeSession({
       scope: scopeValue,
       sessionToken,
@@ -927,14 +901,10 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     };
   }
 
-  async function countPendingOutbox(): Promise<number> {
-    const rows = await driver.query<Row>("SELECT COUNT(*) AS total FROM sync_outbox WHERE state = 'pending'");
-    return Number(rows[0]?.['total'] ?? 0);
-  }
-
   async function beginBindInternal(): Promise<SyncBindPreviewView> {
     if (!serverUrl) throw new SyncPortError('NOT_CONNECTED', '尚未配置服务端地址');
     if (protocolVersion === null) await negotiateInternal();
+    const owner = await bindingLifecycle.readOwner();
     const local: LocalRegisterExportResult = await exportLocalRegisters(driver);
     const begin = await sendJson({
       method: 'POST',
@@ -1010,7 +980,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     const estimatedUploadBytes = stagedBlobs.reduce((sum, blob) => sum + blob.byteSize, 0);
 
     const expiresAt = asString(pj['expires_at']) ?? beginExpiresAt;
-    sessions.set(bindingSessionId, {
+    await bindingLifecycle.saveSession(bindingSessionId, owner, {
       bindingSessionId,
       previewToken,
       previewHash,
@@ -1052,40 +1022,25 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
   async function confirmBindInternal(
     input: { bindingSessionId: string; previewHash: string },
   ): Promise<{ view: SyncBindResultView; changedPlanIds: string[] }> {
-    const session = sessions.get(input.bindingSessionId);
-    if (!session) throw new SyncPortError('BIND_SESSION_NOT_FOUND', '绑定会话不存在或已过期');
+    const { owner, value: session } = await bindingLifecycle.readSession(input.bindingSessionId);
     if (input.previewHash !== session.previewHash) {
       throw new SyncPortError('PREVIEW_STALE', '预览哈希不匹配，请重新预览');
     }
     if (isExpired(session.expiresAt, clock.nowIso())) {
-      sessions.delete(session.bindingSessionId);
+      bindingLifecycle.deleteSession(session.bindingSessionId);
       throw new SyncPortError('PREVIEW_STALE', '绑定预览已过期，请重新预览');
     }
     // 预览到确认之间本地寄存器可能被继续修改：确认前重新导出并比对清单哈希，
     // 避免服务端按旧预览生成快照，确认后被 snapshotBootstrapInTx 静默覆盖。
     const fresh = await exportLocalRegisters(driver);
     if (fresh.manifestHash !== session.manifestHash) {
-      sessions.delete(session.bindingSessionId);
+      bindingLifecycle.deleteSession(session.bindingSessionId);
       throw new SyncPortError('PREVIEW_STALE', '本地数据在预览后发生变化，请重新预览绑定', {
         expectedManifestHash: session.manifestHash,
         actualManifestHash: fresh.manifestHash,
       });
     }
-    const scopeAccount = accountId ?? (await boundAccountId());
-    if (scopeAccount && bindingRegistry) {
-      const conflict = await bindingRegistry.findConflict({
-        spaceId,
-        instanceId,
-        accountId: scopeAccount,
-      });
-      if (conflict) {
-        throw new SyncPortError(
-          'ACCOUNT_BOUND_IN_OTHER_SPACE',
-          '同一账号在此设备上已有其他处于绑定态的本地空间，请先解绑那个空间',
-          { spaceId: conflict.spaceId, accountId: scopeAccount },
-        );
-      }
-    }
+    await bindingLifecycle.assertNoOtherSpaceBinding(owner);
 
     // 先暂存 blob（读取真实字节并校验 size/sha256），再 confirm。
     for (const blob of session.stagedBlobs) {
@@ -1109,6 +1064,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
           actualSha256: digest,
         });
       }
+      await bindingLifecycle.checkSessionOwner(owner);
       const staged = await transport.send({
         method: 'POST',
         path: SYNC_ENDPOINTS.bindBlobs(session.bindingSessionId),
@@ -1123,7 +1079,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       if (staged.status >= 400) {
         const code = errorCodeOf(staged.json);
         if (code === 'PREVIEW_STALE') {
-          sessions.delete(session.bindingSessionId);
+          bindingLifecycle.deleteSession(session.bindingSessionId);
           throw new SyncPortError('PREVIEW_STALE', '暂存 blob 时预览已过期，请重新预览');
         }
         throw new SyncPortError('INVALID_STATE', '暂存 blob 失败', {
@@ -1134,6 +1090,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       }
     }
 
+    await bindingLifecycle.checkSessionOwner(owner);
     const confirm = await sendJson({
       method: 'POST',
       path: SYNC_ENDPOINTS.bindConfirm,
@@ -1147,7 +1104,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     });
     if (confirm.status >= 400 || !isRecord(confirm.json)) {
       if (confirm.status === 409 && errorCodeOf(confirm.json) === 'PREVIEW_STALE') {
-        sessions.delete(session.bindingSessionId);
+        bindingLifecycle.deleteSession(session.bindingSessionId);
         throw new SyncPortError('PREVIEW_STALE', '绑定预览已过期，请重新预览后再确认');
       }
       throw new SyncPortError('INVALID_STATE', '绑定确认失败', {
@@ -1165,12 +1122,13 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       : session.planIds;
     if (!libraryId) throw new SyncPortError('INVALID_STATE', '绑定确认响应缺少 library_id', {});
     if (session.libraryId !== null && session.libraryId !== libraryId) {
-      sessions.delete(session.bindingSessionId);
+      bindingLifecycle.deleteSession(session.bindingSessionId);
       throw new SyncPortError('PREVIEW_STALE', '绑定期间账号计划库已变化，请重新预览');
     }
     const confirmConflictCount = Array.isArray(cj['conflicts']) ? (cj['conflicts'] as unknown[]).length : 0;
 
     // 服务端合并已生效：取最新快照作为本地权威起点（保留未覆盖的发件箱）。
+    await bindingLifecycle.checkSessionOwner(owner);
     const snapshotResp = await sendJson({
       method: 'GET',
       path: SYNC_ENDPOINTS.snapshot,
@@ -1192,140 +1150,9 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       });
     }
 
-    // 先做本地绑定前置校验，避免 claim 成功后才发现本地库/账号冲突。
-    const preBinding = await readBindingRow();
-    const preExistingBound = Boolean(preBinding && preBinding['state'] === 'bound');
-    const preExistingLibrary =
-      typeof preBinding?.['library_id'] === 'string' ? (preBinding['library_id'] as string) : null;
-    const preExistingAccount =
-      typeof preBinding?.['account_id'] === 'string' ? (preBinding['account_id'] as string) : null;
-    if (preExistingBound && preExistingLibrary && preExistingLibrary !== libraryId) {
-      throw new SyncPortError('INVALID_STATE', '当前本地空间已绑定其他账号计划库，不能直接切换', {
-        boundLibraryId: preExistingLibrary,
-        nextLibraryId: libraryId,
-      });
-    }
-    if (preExistingBound && preExistingAccount && scopeAccount && preExistingAccount !== scopeAccount) {
-      throw new SyncPortError('ACCOUNT_SWITCH_BLOCKED', '当前本地空间已绑定其他账号，不能直接用该凭证绑定', {
-        boundAccountId: preExistingAccount,
-        nextAccountId: scopeAccount,
-      });
-    }
-
-    // 设备级绑定占位必须在本地绑定事务提交之前成功；claim 冲突不留下本地已绑定状态。
-    let claimed = false;
-    if (scopeAccount && bindingRegistry) {
-      try {
-        await bindingRegistry.claim({
-          spaceId,
-          instanceId,
-          accountId: scopeAccount,
-          libraryId,
-        });
-        claimed = true;
-      } catch (error) {
-        sessions.delete(session.bindingSessionId);
-        const code =
-          error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
-        if (code === 'ACCOUNT_BOUND_IN_OTHER_SPACE' || code === 'SPACE_BOUND_OTHER_ACCOUNT') {
-          throw new SyncPortError('ACCOUNT_BOUND_IN_OTHER_SPACE', error instanceof Error ? error.message : '账号已绑定其他本地空间', {
-            code,
-          });
-        }
-        throw error;
-      }
-    }
-
-    const now = clock.nowIso();
-    let changedPlanIds: string[] = [];
-    try {
-      await driver.transaction(async (tx) => {
-        const rows = await tx.query<Row>('SELECT * FROM sync_binding WHERE id = 1');
-        const existing = rows[0];
-        const existingBound = Boolean(existing && existing['state'] === 'bound');
-        const existingLibrary = typeof existing?.['library_id'] === 'string' ? (existing['library_id'] as string) : null;
-        const existingAccount = typeof existing?.['account_id'] === 'string' ? (existing['account_id'] as string) : null;
-        const existingReplica = typeof existing?.['replica_id'] === 'string' ? (existing['replica_id'] as string) : null;
-        if (existingBound && existingLibrary && existingLibrary !== libraryId) {
-          throw new SyncPortError('INVALID_STATE', '当前本地空间已绑定其他账号计划库，不能直接切换', {
-            boundLibraryId: existingLibrary,
-            nextLibraryId: libraryId,
-          });
-        }
-        if (existingBound && existingAccount && scopeAccount && existingAccount !== scopeAccount) {
-          throw new SyncPortError('ACCOUNT_SWITCH_BLOCKED', '当前本地空间已绑定其他账号，不能直接用该凭证绑定', {
-            boundAccountId: existingAccount,
-            nextAccountId: scopeAccount,
-          });
-        }
-        const generation = Number(existing?.['binding_generation'] ?? 0) + 1;
-        const replicaId =
-          existingBound && existingLibrary === libraryId && existingReplica
-            ? existingReplica
-            : generateReplicaId();
-
-        if (!existingBound) {
-          for (const table of [
-            'sync_outbox',
-            'sync_ack_receipts',
-            'sync_applied_ops',
-            'sync_conflicts',
-            'sync_blob_cache',
-            'sync_snapshot_meta',
-            'sync_merge_state',
-            'sync_cursor',
-            'sync_replica',
-            'sync_member_links',
-          ]) {
-            await tx.execute(`DELETE FROM ${table}`);
-          }
-        }
-
-        const boundAt = typeof existing?.['bound_at'] === 'string' ? (existing['bound_at'] as string) : now;
-        const bindingAccount = scopeAccount ?? existingAccount ?? null;
-        await tx.execute(
-          `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
-             replica_id, bound_at, updated_at, read_only)
-           VALUES (1, 'bound', ?, ?, ?, ?, ?, ?, ?, ?, 0)
-           ON CONFLICT(id) DO UPDATE SET state = 'bound', library_id = excluded.library_id,
-             account_id = excluded.account_id, instance_id = excluded.instance_id, epoch = excluded.epoch,
-             binding_generation = excluded.binding_generation, replica_id = excluded.replica_id,
-             bound_at = excluded.bound_at, updated_at = excluded.updated_at, read_only = 0`,
-          [libraryId, bindingAccount, instanceId, epoch, generation, replicaId, boundAt, now],
-        );
-        const bootstrapped = await snapshotBootstrapInTx(tx, {
-          wrapper,
-          passGeneration: generation,
-          now,
-        });
-        changedPlanIds = bootstrapped.changedPlanIds;
-        await updateSyncRuntimeStateInTx(
-          tx,
-          {
-            state: 'idle',
-            reasonCode: null,
-            attemptCount: 0,
-            retryAfterAt: null,
-            lastAttemptAt: now,
-            lastSuccessAt: now,
-            lastErrorCode: null,
-            lastErrorAt: null,
-          },
-          now,
-        );
-      });
-    } catch (error) {
-      // 本地事务失败时回滚本次新占用的设备级绑定；原本已绑定的空间保留原占位。
-      if (claimed && !preExistingBound && bindingRegistry) {
-        await bindingRegistry.release(spaceId).catch(() => undefined);
-      }
-      if (error instanceof SyncCoordinatorError) {
-        throw new SyncPortError('INVALID_STATE', `绑定后快照引导失败：${error.message}`, { code: error.code });
-      }
-      throw error;
-    }
-    sessions.delete(session.bindingSessionId);
-    await collectGarbage();
+    const changedPlanIds = await bindingLifecycle.commitBinding({
+      sessionId: session.bindingSessionId, owner, libraryId, epoch, wrapper,
+    });
 
     emit({ type: 'binding', state: 'bound', libraryId });
     if (changedPlanIds.length > 0) {
@@ -1350,12 +1177,9 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
   }
 
   async function cancelBindInternal(input: { bindingSessionId: string }): Promise<void> {
-    const session = sessions.get(input.bindingSessionId);
-    if (!session) {
-      throw new SyncPortError('BIND_SESSION_NOT_FOUND', '绑定会话不存在或已过期');
-    }
+    const { value: session } = await bindingLifecycle.readSession(input.bindingSessionId);
     if (isExpired(session.expiresAt, clock.nowIso())) {
-      sessions.delete(session.bindingSessionId);
+      bindingLifecycle.deleteSession(session.bindingSessionId);
       throw new SyncPortError('PREVIEW_STALE', '绑定预览已过期，无需取消');
     }
     const cancel = await sendJson({
@@ -1366,7 +1190,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     });
     if (cancel.status >= 400) {
       if (cancel.status === 404) {
-        sessions.delete(session.bindingSessionId);
+        bindingLifecycle.deleteSession(session.bindingSessionId);
         throw new SyncPortError('BIND_SESSION_NOT_FOUND', '绑定会话不存在或已过期');
       }
       throw new SyncPortError('INVALID_STATE', '取消绑定会话失败', {
@@ -1375,12 +1199,11 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         reason: errorReasonOf(cancel.json),
       });
     }
-    sessions.delete(session.bindingSessionId);
+    bindingLifecycle.deleteSession(session.bindingSessionId);
   }
 
   async function attemptForkRepair(): Promise<{ degraded: boolean; reason: string | null; changedPlanIds: string[] }> {
-    return maintenance.runExclusive('bind', async () => {
-      await workspaceReset?.assertNoPending();
+    return bindingLifecycle.runBinding(async () => {
       let preview: SyncBindPreviewView;
       try {
         preview = await beginBindInternal();
@@ -1462,6 +1285,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         await negotiateInternal();
       }
       const scopeValue = credentialScopeFor(input.account.accountId);
+      const priorAccountId = accountId;
       await releaseServerCredentialsBestEffort(scopeValue);
       accountId = input.account.accountId;
       account = { ...input.account };
@@ -1473,6 +1297,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         issuedAt: input.issuedAt ?? clock.nowIso(),
         state: 'active',
       });
+      if (priorAccountId !== null && priorAccountId !== input.account.accountId) bindingLifecycle.clearBindSessions();
       const runtime = await coordinator.readRuntime();
       if (runtime.state === 'needs_relogin') {
         await updateSyncRuntimeState(
@@ -1521,9 +1346,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         await releaseServerCredentialsBestEffort(credentialScope);
         await credentials.clearSyncCredentials(credentialScope);
       }
-      sessions.clear();
-      accountId = null;
-      account = null;
+      bindingLifecycle.clearIdentity();
       const view = await buildConnection('connected_signed_out');
       emit({ type: 'connection', connection: view });
       emit({ type: 'status', status: await buildStatus() });
@@ -1536,9 +1359,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         await releaseServerCredentialsBestEffort(credentialScope);
         await credentials.clearSyncCredentials(credentialScope);
       }
-      sessions.clear();
-      accountId = null;
-      account = null;
+      bindingLifecycle.clearIdentity();
       serverUrl = null;
       protocolVersion = null;
       mergeRulesVersion = null;
@@ -1557,22 +1378,18 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     },
 
     async beginBind(): Promise<SyncBindPreviewView> {
-      return maintenance.runExclusive('bind', async () => {
-        await workspaceReset?.assertNoPending();
-        return beginBindInternal();
-      });
+      return bindingLifecycle.runBinding(() => beginBindInternal());
     },
 
     async confirmBind(input): Promise<SyncBindResultView> {
-      return maintenance.runExclusive('bind', async () => {
-        await workspaceReset?.assertNoPending();
+      return bindingLifecycle.runBinding(async () => {
         const result = await confirmBindInternal(input);
         return result.view;
       });
     },
 
     async cancelBind(input): Promise<void> {
-      return maintenance.runExclusive('bind', () => cancelBindInternal(input));
+      return bindingLifecycle.cancelBinding(() => cancelBindInternal(input));
     },
 
     async readStatus(): Promise<SyncStatusView> {
@@ -2005,113 +1822,23 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       };
     },
 
-    async unbind(input): Promise<SyncUnbindResultView> {
-      if (input.mode === 'offline_clear_pending') {
-        const pending = await countPendingOutbox();
-        // 离线仅返回二次确认语义与未发送操作去向说明，不立即清除。
-        return {
-          mode: 'offline_clear_pending',
-          clearedPendingOps: pending,
-          localDataRetained: true,
-          remoteLibraryRetained: true,
-          note: SYNC_OFFLINE_UNBIND_NOTE,
-        };
-      }
-      let pending = 0;
-      await maintenance.runExclusive('unbind', async () => {
-        pending = await countPendingOutbox();
-        const credentialScope = await resolveScope();
-        if (credentialScope) await releaseServerCredentialsBestEffort(credentialScope);
-        await coordinator.resetSyncScope({ reason: 'unbind' });
-        // 解绑后本地空间不再归属任何账号：与备份恢复保持同一口径，剥离业务表里的账号身份，
-        // 让本地 owner 占位（local-owner）在降级为本地能力档案后仍能通过成员/权限判定。
-        await driver.transaction(async (tx) => {
-          await tx.execute(`UPDATE plans SET owner_user_id = 'local-owner' WHERE owner_user_id <> 'local-owner' OR owner_user_id IS NULL`);
-          await tx.execute(`UPDATE plan_member_accounts SET user_id = NULL, contact_type = 'none', contact_value = NULL`);
-        });
-        await collectGarbage();
-        if (credentialScope) await credentials.clearSyncCredentials(credentialScope);
-        if (bindingRegistry) await bindingRegistry.release(spaceId);
-        sessions.clear();
-        accountId = null;
-        account = null;
-      });
+    async unbind(input) {
+      const result = await bindingLifecycle.unbind(input);
+      if (input.mode === 'offline_clear_pending') return result;
       const planRows = await driver.query<{ id: string }>('SELECT id FROM plans ORDER BY id ASC');
       emit({ type: 'binding', state: 'unbound', libraryId: null });
       emit({ type: 'data-changed', planIds: planRows.map((row) => row.id), reason: 'unbind' });
       emit({ type: 'status', status: await buildStatus() });
       emit({ type: 'connection', connection: await buildConnection() });
-      return {
-        mode: 'online',
-        clearedPendingOps: pending,
-        localDataRetained: true,
-        remoteLibraryRetained: true,
-        note: null,
-      };
+      return result;
     },
 
     async prepareSyncCredentialCleanup(): Promise<() => Promise<void>> {
-      const credentialScope = await resolveScope();
-      let completed = false;
-      return async () => {
-        if (completed) return;
-        try {
-          if (credentialScope) {
-            await releaseServerCredentialsBestEffort(credentialScope);
-            await credentials.clearSyncCredentials(credentialScope);
-          }
-          completed = true;
-        } finally {
-          sessions.clear();
-          accountId = null;
-          account = null;
-        }
-      };
+      return bindingLifecycle.prepareSyncCredentialCleanup();
     },
 
     async removeLocalCopy(input): Promise<void> {
-      if (!input.confirmed) throw new SyncPortError('CONFIRM_REQUIRED', '移除本机副本需要显式确认');
-      await maintenance.runExclusive('clear', async () => {
-        // 复用既有统一清空入口（WorkspaceStore.clearAll 同时清业务表与同步表）。
-        // clearAll 会删除 sync_binding，必须先解析当前空间凭证 scope，避免误清其他空间凭证。
-        const credentialScope = await resolveScope();
-        if (credentialScope) await releaseServerCredentialsBestEffort(credentialScope);
-        const rows = await driver.query<Row>('SELECT binding_generation FROM sync_binding WHERE id = 1');
-        const generation = Number(rows[0]?.['binding_generation'] ?? 0) + 1;
-        await store.clearAll();
-        const now = clock.nowIso();
-        await driver.transaction(async (tx) => {
-          // clearAll 已删除 sync_binding 行：重建 unbound 行并把代次 +1。
-          await tx.execute(
-            `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
-               replica_id, bound_at, updated_at, read_only)
-             VALUES (1, 'unbound', NULL, NULL, NULL, NULL, ?, NULL, NULL, ?, 0)
-             ON CONFLICT(id) DO UPDATE SET state = 'unbound', library_id = NULL, account_id = NULL,
-               instance_id = NULL, epoch = NULL, binding_generation = excluded.binding_generation,
-               replica_id = NULL, bound_at = NULL, read_only = 0, updated_at = excluded.updated_at`,
-            [generation, now],
-          );
-          await updateSyncRuntimeStateInTx(
-            tx,
-            {
-              state: 'unbound',
-              reasonCode: 'remove_local_copy',
-              attemptCount: 0,
-              retryAfterAt: null,
-              lastAttemptAt: null,
-              lastErrorCode: null,
-              lastErrorAt: null,
-            },
-            now,
-          );
-        });
-        await collectGarbage();
-        if (credentialScope) await credentials.clearSyncCredentials(credentialScope);
-        if (bindingRegistry) await bindingRegistry.release(spaceId);
-        sessions.clear();
-        accountId = null;
-        account = null;
-      });
+      await bindingLifecycle.removeLocalCopy(input);
       emit({ type: 'binding', state: 'unbound', libraryId: null });
       emit({ type: 'status', status: await buildStatus() });
       emit({ type: 'connection', connection: await buildConnection() });
