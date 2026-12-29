@@ -63,11 +63,11 @@ export const FIXTURE_PLAN: OnlinePlanSummary = {
   budget_estimate_yuan: 4380,
 };
 
-export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'draft-review-walk';
+export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'draft-review-walk' | 'budget-review';
 
 export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
   if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading' || value === 'plans-opening') return value;
-  if (value === 'profile-participant' || value === 'draft-review-walk') return value;
+  if (value === 'profile-participant' || value === 'draft-review-walk' || value === 'budget-review') return value;
   return 'default';
 }
 
@@ -198,6 +198,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
   } as unknown as Plan;
 
   if (mode === 'draft-review-walk') rawTrip.places.sx_2!.name = rawTrip.places.yl_5!.name;
+  if (mode === 'budget-review') rawTrip.extras = [{ day: 2, label: '景区接驳', category: '当地交通', low: 140, high: 160 }];
   const baseTripData = compileStoredTrip(rawTrip, planDetail).view;
 
   const versionDetail = {
@@ -210,7 +211,10 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
     is_active: true,
     data: baseTripData,
     trip: rawTrip,
-    phases: [],
+    phases: mode === 'budget-review' ? [
+      { id: 'arrival', name: '初到云岭', start_day_no: 1, end_day_no: 3, source: 'manual' },
+      { id: 'return', name: '山间漫游与返程', start_day_no: 4, end_day_no: 9, source: 'manual' },
+    ] : [],
   } as unknown as ItineraryVersionDetail;
 
   const versionSummary: ItineraryVersionSummary = {
@@ -367,6 +371,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
     },
     {
       id: 'e2',
+      ...(mode === 'budget-review' && { budget_item_id: baseTripData.budget_items[0]!.id }),
       occurred_on: '2031-05-02',
       created_at: '2031-05-02T02:15:00.000Z',
       phase_auto: true,
@@ -494,6 +499,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
       listPlans,
       listDeletedPlans: async () => [],
       createPlan: unsupported,
+      createFromRoute: unsupported,
       getPlan: async () => planDetail,
       getPlanRecord: async () => planRecord,
       updatePlan: unsupported,
