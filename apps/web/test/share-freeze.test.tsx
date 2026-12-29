@@ -216,7 +216,7 @@ describe('分享对话框：快照语义与地图开关', () => {
   });
 });
 
-describe('页头导出菜单只剩「复制分享链接」', () => {
+describe('团队分享预览与页头快捷复制', () => {
   beforeEach(() => {
     fakeServer.install();
     fakeServer.reset();
@@ -248,7 +248,7 @@ describe('页头导出菜单只剩「复制分享链接」', () => {
           id: 'mem_share_owner',
           plan_id: PLAN_ID,
           user_id: user.id,
-          display_name: '我',
+            display_name: '演示领队',
           role: 'owner',
           contact: 'none',
           joined_at: NOW,
@@ -279,6 +279,59 @@ describe('页头导出菜单只剩「复制分享链接」', () => {
   });
 
   const PLAN_ROUTES = createOnlineRoutes();
+  it('八种分享范围按公开页渲染；预览不访问链接，返回保留密码和时限，仅最终提交写入', async () => {
+    vi.mocked(createShareLink).mockClear();
+    vi.mocked(getPublicPlan).mockClear();
+    render(
+      <MemoryRouter>
+        <TestAppProviders>
+          <TeamTab planId={PLAN_ID} permissions={makePermissions()} />
+        </TestAppProviders>
+      </MemoryRouter>,
+    );
+    const click = (id: string): void => { fireEvent.click(screen.getByTestId(id)); };
+    fireEvent.click(await screen.findByTestId('create-share-link'));
+    await screen.findByTestId('share-preview');
+    click('share-expires-permanent');
+    const password = (): HTMLInputElement => screen.getByLabelText('访问密码（可选）');
+    fireEvent.change(password(), { target: { value: '123' } });
+    expect((screen.getByTestId('share-submit') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(password(), { target: { value: '082619' } });
+    for (const mode of ['latest', 'frozen']) {
+      click(`share-mode-${mode}`);
+      for (const budget of [true, false]) {
+        for (const members of [false, true]) {
+          for (const [id, value] of [['share-include-budget', budget], ['share-show-members', members]] as const) {
+            if ((screen.getByTestId(id) as HTMLInputElement).checked !== value) click(id);
+          }
+          const summary = screen.getByTestId('share-scope').textContent;
+          expect(summary).toContain(mode === 'latest' ? '之后的行程改动也会展示给对方' : '版本 v1');
+          expect(summary).toContain(budget ? '包含预算估算' : '不含预算估算');
+          expect(summary).toContain(members ? '显示同行人昵称' : '隐藏同行人昵称');
+          click('share-preview');
+          const dialog = await screen.findByTestId('share-preview-dialog');
+          expect(dialog.querySelector('[data-tab-key="tab-stay"]')).not.toBeNull();
+          expect(Boolean(dialog.querySelector('[data-tab-key="tab-cost"]'))).toBe(budget);
+          expect(dialog.textContent?.includes('演示领队')).toBe(members);
+          expect(dialog.innerHTML).not.toContain('082619');
+          expect(dialog.innerHTML).not.toContain('mem_share_owner');
+          expect(dialog.querySelector('input[type="password"]')).toBeNull();
+          expect(screen.queryByTestId('share-submit')).toBeNull();
+          click('share-preview-back');
+          expect(password().type).toBe('password');
+          expect(password().value).toBe('082619');
+          expect(screen.queryByTestId('share-expires-permanent')).toBeNull();
+        }
+      }
+    }
+    expect(getPublicPlan).not.toHaveBeenCalled();
+    expect(createShareLink).not.toHaveBeenCalled();
+    click('share-submit');
+    await waitFor(() => expect(createShareLink).toHaveBeenCalledTimes(1));
+    expect(createShareLink).toHaveBeenCalledWith(PLAN_ID, expect.objectContaining({
+      mode: 'frozen', show_members: true, include_budget: false, password: '082619', expires_at: null,
+    }));
+  });
   function PlanWorkspaceRoutes(): JSX.Element | null {
     const routes = useMemo(() => PLAN_ROUTES, []);
     return useRoutes(routes);

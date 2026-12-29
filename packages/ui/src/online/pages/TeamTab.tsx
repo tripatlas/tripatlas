@@ -27,6 +27,9 @@ import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useAsyncData } from '../hooks/useAsyncData.js';
+import { loadShareSource } from '../lib/sharePreview.js';
+import { PublicShareContent } from '../components/PublicShareContent.js';
+import type { OnlinePublicPlanDTO } from '../types/share.js';
 import { useActiveRefresh } from '../hooks/useActiveRefresh.js';
 import { useOnlineServices } from '../services.js';
 import { copyText } from '../lib/clipboard.js';
@@ -188,7 +191,17 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
   const [inviteBusy, setInviteBusy] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const inviteBusyRef = useRef(false);
-  const [shareOpen, setShareOpen] = useState(false);
+  const [sharePlan, setSharePlan] = useState<string | null>(null);
+  const shareOpen = sharePlan === planId && canShare && active;
+  const [sharePassword, setSharePassword] = useState('');
+  const invalidPassword = Boolean(sharePassword && !/^\d{4,6}$/.test(sharePassword));
+  const [preview, setPreview] = useState<OnlinePublicPlanDTO | null>(null);
+  const source = useAsyncData(() => loadShareSource(services, planId), [services, planId], shareOpen);
+  const closeShare = (): void => {
+    setPreview(null);
+    setSharePassword('');
+    setSharePlan(null);
+  };
   const [shareBusy, setShareBusy] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const shareBusyRef = useRef(false);
@@ -432,12 +445,12 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
       mode: 'latest',
     });
     setShareError(null);
-    setShareOpen(true);
+    setSharePlan(planId);
   };
 
   /** 创建分享链接：成功后只刷新列表并标记新行，不再额外展示重复的链接框。 */
   const handleCreateLink = async (): Promise<void> => {
-    if (shareBusyRef.current) return;
+    if (shareBusyRef.current || invalidPassword || !shareOpen || preview) return;
     shareBusyRef.current = true;
     setShareBusy(true);
     setShareError(null);
@@ -447,10 +460,11 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
         show_members: canManageAllShares ? shareOptions.show_members : false,
         include_notes: true,
         expires_at: shareExpiryToIso(shareOptions.expires_date),
+        ...(sharePassword ? { password: sharePassword } : {}),
         mode: shareOptions.mode,
         show_map: true,
       });
-      setShareOpen(false);
+      closeShare();
       setCreatedLinkId(created.id);
       setNotice('分享链接已创建');
       await reloadLinks();
@@ -1140,9 +1154,9 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
 
       {/* 创建分享链接 */}
       <Dialog
-        open={shareOpen}
+        open={shareOpen && !preview}
         onClose={() => {
-          if (!shareBusy) setShareOpen(false);
+          if (!shareBusy) closeShare();
         }}
         maxWidth="xs"
         fullWidth
@@ -1152,11 +1166,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
       >
         <DialogTitle>创建分享链接</DialogTitle>
         <DialogContent>
-          <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
-            {/*
-              「链接内容」决定分享页展示哪份行程：跟随最新表示每次打开都看当前生效版本，
-              冻结表示固定为创建链接时的快照。缺省跟随最新，避免用户修改行程后分享页仍停在旧版。
-            */}
+          <fieldset disabled={shareBusy} style={{ display: 'grid', gap: 8, margin: '8px 0 0', padding: 0, border: 0, minWidth: 0 }}>
             <FormControl>
               <FormLabel sx={{ fontSize: 12.5 }}>链接内容</FormLabel>
               <RadioGroup
@@ -1177,11 +1187,6 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
                   label="冻结当前版本"
                 />
               </RadioGroup>
-              <FormHelperText sx={{ mt: 0 }}>
-                {shareOptions.mode === 'frozen'
-                  ? '冻结当前版本：之后行程再改，这条链接仍显示现在的内容。'
-                  : '跟随最新：每次打开都显示当前生效的行程。'}
-              </FormHelperText>
             </FormControl>
             <FormControlLabel
               control={
@@ -1220,6 +1225,32 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
                 </FormHelperText>
               </>
             ) : null}
+            <Paper variant="outlined" sx={{ p: 1.5, mb: 1, display: 'grid', gap: 1, bgcolor: 'action.hover' }}>
+              <div className="ta-small" aria-live="polite" data-testid="share-scope">
+                {shareOptions.mode === 'frozen'
+                  ? `对方看到的是创建链接时的行程${source.data && !source.loading && !source.error ? `（当前：${source.data.version}）` : ''}，之后的行程改动不会展示。`
+                  : '对方看到的是最新行程，之后的行程改动也会展示给对方。'}
+                {shareOptions.include_budget ? '包含预算估算' : '不含预算估算'}，
+                {canManageAllShares && shareOptions.show_members ? '显示同行人昵称' : '隐藏同行人昵称'}，不含账单。
+              </div>
+              {source.loading ? <span role="status" className="ta-small">正在读取行程…</span>
+                : source.error || !source.data || (canManageAllShares && shareOptions.show_members && membersError) ? (
+                  <div role="alert" className="ta-small">
+                    {source.error ? '无法读取行程。' : !source.data ? '请先完成同步并处理冲突，再预览。' : '无法读取同行人名单。'}
+                    <Button size="small" onClick={() => { void source.reload(); if (membersError) void reload(); }}>重试</Button>
+                  </div>
+                ) : (
+                  <Button variant="outlined" data-testid="share-preview" disabled={shareBusy || (shareOptions.show_members && !members)}
+                    onClick={() => {
+                      const roster = canManageAllShares && shareOptions.show_members
+                        ? rows.filter((member) => member.status === 'active').map((member) => member.display_name)
+                        : null;
+                      if (source.data) setPreview(source.data.project(shareOptions.include_budget, roster));
+                    }}>
+                    预览对方看到的内容
+                  </Button>
+                )}
+            </Paper>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <PlatformDatePicker
@@ -1251,6 +1282,10 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
                 </Button>
               ) : null}
             </div>
+            <TextField size="small" type="password" label="访问密码（可选）" autoComplete="new-password"
+              value={sharePassword} onChange={(event) => setSharePassword(event.target.value)}
+              inputProps={{ inputMode: 'numeric' }} error={invalidPassword}
+              helperText={invalidPassword ? '请输入 4 至 6 位数字。' : '4 至 6 位数字，留空则无需密码。'} />
             {shareError ? (
               <div
                 className="ta-notice ta-notice--danger"
@@ -1260,11 +1295,11 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
                 {shareError}
               </div>
             ) : null}
-          </div>
+          </fieldset>
         </DialogContent>
         <DialogActions>
           <Button
-            onClick={() => setShareOpen(false)}
+            onClick={closeShare}
             disabled={shareBusy}
             data-testid="share-cancel"
           >
@@ -1273,12 +1308,21 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
           <Button
             variant="contained"
             onClick={() => void handleCreateLink()}
-            disabled={shareBusy}
+            disabled={shareBusy || invalidPassword}
             data-testid="share-submit"
           >
             {shareBusy ? '创建中…' : '创建'}
           </Button>
         </DialogActions>
+      </Dialog>
+      <Dialog open={shareOpen && Boolean(preview) && (!preview?.public_meta.show_members || canManageAllShares)}
+        onClose={() => setPreview(null)} fullScreen data-testid="share-preview-dialog"
+        PaperProps={{ className: 'ta-share-dialog' }}>
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 2, px: 2, pb: 1 }}>
+          <Button onClick={() => setPreview(null)} data-testid="share-preview-back">返回设置</Button>
+          <span className="ta-small">分享预览 · 尚未创建链接</span>
+        </DialogTitle>
+        {preview ? <PublicShareContent data={preview} locked={Boolean(sharePassword)} /> : null}
       </Dialog>
     </div>
   );
