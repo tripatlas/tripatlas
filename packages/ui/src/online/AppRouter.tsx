@@ -13,7 +13,7 @@
  * 所有路由最外层由 RouteStackRecorder 维护内存条目栈与路由切换播报。
  */
 
-import type { ComponentType, ReactNode } from 'react';
+import { useMemo, type ComponentType, type ReactNode } from 'react';
 import {
   createBrowserRouter,
   createHashRouter,
@@ -259,11 +259,21 @@ export function createOnlineRouter(options: OnlineRouterOptions = {}) {
   return options.history === 'hash' ? createHashRouter(routes) : createBrowserRouter(routes);
 }
 
+const routerKeys = new WeakMap<ReturnType<typeof createOnlineRouter>, number>();
+let nextRouterKey = 0;
+
 /** 默认路由 Provider。 */
 export function OnlineRouterProvider({
-  router = createOnlineRouter(),
+  router,
 }: {
   router?: ReturnType<typeof createOnlineRouter>;
 }): JSX.Element {
-  return <RouterProvider router={router} />;
+  const activeRouter = useMemo(() => router ?? createOnlineRouter(), [router]);
+  let key = routerKeys.get(activeRouter);
+  if (key === undefined) {
+    key = nextRouterKey++;
+    routerKeys.set(activeRouter, key);
+  }
+  // RouterProvider 只在挂载时读取初始位置与匹配；能力切换换路由器时必须丢弃旧匹配。
+  return <RouterProvider key={key} router={activeRouter} />;
 }
