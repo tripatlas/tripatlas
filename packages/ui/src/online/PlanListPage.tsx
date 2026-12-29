@@ -25,7 +25,7 @@ import { DeletePlanDialog } from './components/DeletePlanDialog.js';
 import { EmptyState } from './components/EmptyState.js';
 import { RecycleBinDialog } from './components/RecycleBinDialog.js';
 import { Icon } from './components/Icon.js';
-import { MEMBER_ROLE_LABELS } from './lib/capabilities.js';
+import { hasCapability, MEMBER_ROLE_LABELS } from './lib/capabilities.js';
 import { daysBetween } from './lib/date.js';
 import { money, yuan } from './lib/format.js';
 import {
@@ -459,7 +459,8 @@ function PlanCard({
       <div className="ta-plancard__body">
         <div className="ta-plancard__meta">
           <span>
-            实际支出 <b>{money(plan.expense_total_cents)}</b>
+            {hasCapability(plan.my_role, 'expense:team_summary') ? '团队支出' : '我付款或参与的账单总额'}{' '}
+            <b>{money(plan.expense_total_cents)}</b>
             {hasExpense ? '' : '（暂无账单）'}
           </span>
           <span>

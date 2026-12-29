@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Shared ledger settlement must wait for role-filtered balances and conflict data. */
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Expense, Member } from '@tripatlas/core/types';
 import type { ExpenseSettlementSnapshot } from '@tripatlas/core/contracts/services';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -121,6 +121,69 @@ function makeHarness({ participant = false, rows = [meal], bound = true } = {}) 
 function expectNoConclusion(): void {
   expect(document.body.textContent).not.toMatch(/¥0|还没有账单|已结清|无需转账|→/);
 }
+
+describe('账单范围与筛选', () => {
+  const paidByOwner: Expense = { ...meal, id: 'paid', payer_id: 'm1', category: '住宿',
+    amount: 30000, participants: ['m0', 'm1', 'm2'], shares: { m0: 10000, m1: 10000, m2: 10000 },
+    note: '私人备注', receipts: ['private.jpg'] };
+
+  it.each([1280, 390])('在 %ipx 切换个人和仅我付款时排除无关记录，切回团队恢复全部', async (width) => {
+    vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: width <= 768 && media.includes('max-width:768px'),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }));
+    const prefix = width === 390 ? 'expense-card-' : 'expense-row-';
+    makeHarness({ rows: [{ ...paidByOwner, amount: 4000, currency: 'USD', amount_cny: 30000 }, meal, even] }).mount();
+    await screen.findByTestId(prefix + 'even');
+    expect(screen.getByTestId(prefix + 'paid').textContent).toContain('¥300');
+    fireEvent.click(screen.getByRole('tab', { name: '个人账单' }));
+    expect(screen.queryByTestId(prefix + 'even')).toBeNull();
+    expect(screen.getByTestId(prefix + 'meal').textContent).toContain('¥60');
+    expect(screen.getByTestId(prefix + 'paid')).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: '仅我付款' }));
+    expect(screen.queryByTestId(prefix + 'meal')).toBeNull();
+    expect(screen.getByTestId(prefix + 'paid')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: '团队账单' }));
+    for (const id of ['meal', 'paid', 'even']) expect(screen.getByTestId(prefix + id)).toBeTruthy();
+  });
+
+  it.each([1280, 390])('在 %ipx 仅参与时可核对本人份额但无他人明细和票据入口', async (width) => {
+    vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: width <= 768 && media.includes('max-width:768px'),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }));
+    const harness = makeHarness({ participant: true, rows: [paidByOwner] });
+    harness.getSettlementSnapshot.mockResolvedValue({ ...balancedSelf, balances: [
+      { member_id: 'm0', paid: 0, due: 10000, net: -10000 },
+    ] });
+    harness.mount();
+    const row = await screen.findByTestId(width === 390 ? 'expense-card-paid' : 'expense-row-paid');
+    expect(row.textContent).toContain('¥100');
+    expect(row.textContent).toContain('住宿');
+    expect(within(row).queryByRole('button')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/私人备注|private.jpg|小周|¥300|团队总支出/);
+    expect(document.body.textContent).toContain('应付 ¥100');
+    fireEvent.click(screen.getByRole('checkbox', { name: '仅我付款' }));
+    expect(screen.getByText('当前筛选没有结果')).toBeTruthy();
+    expect(screen.queryByText('还没有账单')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    expect(screen.getByText('住宿')).toBeTruthy();
+    expect(harness.listExpensesAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('按阶段和类型组合筛空后可清除，行程外记录可单独查看', async () => {
+    const harness = makeHarness({ rows: [meal, { ...paidByOwner, phase_auto: false, phase_id: 'day1' }] });
+    harness.getActiveItinerary.mockResolvedValue({ data: { days: [] }, phases: [{ id: 'day1', name: '第一站' }] } as never);
+    harness.mount();
+    await screen.findByTestId('expense-row-meal');
+    fireEvent.mouseDown(screen.getAllByRole('combobox')[0]!);
+    fireEvent.click(await screen.findByRole('option', { name: '行程外' }));
+    expect(screen.queryByTestId('expense-row-paid')).toBeNull();
+    expect(screen.getByTestId('expense-row-meal')).toBeTruthy();
+    fireEvent.mouseDown(screen.getAllByRole('combobox')[1]!);
+    fireEvent.click(await screen.findByRole('option', { name: '住宿' }));
+    expect(screen.getByText('当前筛选没有结果')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    expect(screen.getByTestId('expense-row-paid')).toBeTruthy();
+    expect(screen.getByTestId('expense-row-meal')).toBeTruthy();
+  });
+});
 
 describe('ExpenseTab · role-filtered settlement snapshot', () => {
   it('counts unique conflicted expense IDs and links to conflict resolution', async () => {
@@ -360,6 +423,7 @@ describe('ExpenseTab · role-filtered settlement snapshot', () => {
       addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(),
     }));
     const harness = makeHarness({ participant: true });
+    harness.listExpensesAll.mockResolvedValueOnce([{ ...meal, shares: { m0: 11000, m1: 1000 } }]);
     harness.getSettlementSnapshot.mockResolvedValueOnce({ balanced: true, complete: true, transfers: [], balances: [
       { member_id: 'm0', due: 11000, paid: 12000, net: 1000 },
     ] });

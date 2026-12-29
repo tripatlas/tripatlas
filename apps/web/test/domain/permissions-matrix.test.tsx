@@ -362,7 +362,7 @@ describe('QA · 能力矩阵逐条走 UI 行为', () => {
     cleanup();
   });
 
-  it('expense:others_detail：owner/admin 能看到他人付款的账单；participant 只能看到自己付款的', async () => {
+  it('expense:others_detail：participant 仅能看到自己付款的明细，参与的其他账单只显示本人份额', async () => {
     const expenseRowCount = (container: HTMLElement): number => {
       const table = container.querySelector('table');
       return table ? table.querySelectorAll('tbody tr').length : -1;
@@ -377,12 +377,18 @@ describe('QA · 能力矩阵逐条走 UI 行为', () => {
     cleanup();
 
     const participant = await renderPlanDetail('participant', 'expenses');
-    expect(expenseRowCount(participant)).toBe(1);
+    expect(expenseRowCount(participant)).toBe(3);
+    for (const [id, share] of [['exp_owner', '¥33.33'], ['exp_admin', '¥100']] as const) {
+      const row = screen.getByTestId(`expense-row-${id}`);
+      expect(row.textContent).toContain(share);
+      expect(row.textContent).not.toMatch(/整笔|张三|李四|票据|编辑|删除/);
+      expect(row.querySelector('button')).toBeNull();
+    }
     const table = participant.querySelector('table') as HTMLTableElement;
     const payers = [...table.querySelectorAll('tbody tr td:nth-child(3)')].map(
       (cell) => cell.textContent ?? '',
     );
-    expect(payers).toEqual(['王五']);
+    expect(payers.sort()).toEqual(['', '', '王五']);
     cleanup();
   });
 
@@ -406,7 +412,7 @@ describe('QA · 能力矩阵逐条走 UI 行为', () => {
     for (const user of ['owner', 'admin', 'participant'] as const) {
       await renderPlanDetail(user, 'expenses');
       const panel = screen.getByTestId('settlement-panel').textContent ?? '';
-      expect(panel, `${user} 应看到应付/已付/净额`).toContain('应付');
+      expect(panel).toContain(user === 'participant' ? '我承担' : '应付');
       expect(panel).toContain('已付');
       expect(panel).toContain('净额');
       cleanup();

@@ -13,6 +13,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import { BackDialog as Dialog, BackDrawer as Drawer } from '../components/BackOverlays.js';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -70,6 +72,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   const [view, setView] = useState<'personal' | 'team'>('team');
   const [phaseFilter, setPhaseFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [onlyMyPayments, setOnlyMyPayments] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
   /** 账单保存进行中；同步 ref 保证双击/连续回车在重渲染前就短路。 */
@@ -157,6 +160,22 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   const teamMembers = members ?? [];
   const phases = version?.phases ?? [];
 
+  const hasOthersDetail = permissions.can('expense:others_detail');
+  const canSeeTeam = hasOthersDetail && permissions.can('expense:team_summary') && permissions.can('settlement:view');
+  const effectiveView = canSeeTeam ? view : 'personal';
+  const personal = effectiveView === 'personal';
+  const listSlideClass = useTabSlide(effectiveView, ['team', 'personal']);
+  const myId = permissions.myMemberId;
+  // 参与人可以承担零份额；个人支出则只与付款人相关。
+  const scopedRows = useMemo(() => {
+    if (!personal) return rows;
+    if (!myId) return [];
+    return rows.filter((expense) => expense.payer_id === myId || (
+      expense.split_mode !== 'exclude_all' &&
+      (expense.participants.includes(myId) || (expense.shares[myId] ?? 0) > 0)
+    ));
+  }, [rows, personal, myId]);
+
   /** 双人均口径统计。 */
   const stats = useMemo(() => computePersonalStats(rows, teamMembers), [rows, teamMembers]);
   /** 结算金额只由服务端或本地领域用例返回的角色裁剪快照提供。 */
@@ -186,8 +205,8 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
             : 'ready';
   const confirmed = settlementStatus === 'ready' && settlement.balanced;
   const hasSharedExpenses = useMemo(
-    () => rows.some((expense) => expense.split_mode !== 'exclude_all'),
-    [rows],
+    () => scopedRows.some((expense) => expense.split_mode !== 'exclude_all'),
+    [scopedRows],
   );
   /** 我自己的净额（参与角色唯一可见的结算口径）。 */
   const myNet = useMemo(() => {
@@ -242,26 +261,29 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     return { buckets: [...buckets.entries()].map(([id, bucket]) => ({ id, ...bucket })), outside };
   }, [expensePhaseKeys, rows, phases]);
 
-  /** 当前视图可见的账单。 */
-  const visibleExpenses = useMemo(() => {
-    let list = rows;
-    if (!permissions.can('expense:others_detail')) {
-      // 参与角色看不到他人分摊明细 → 只看自己付款的。
-      list = list.filter((expense) => expense.payer_id === permissions.myMemberId);
-    }
-    if (phaseFilter) {
-      list = list.filter(
-        (expense) =>
-          (expensePhaseKeys.get(expense.id) ?? OUT_OF_TRIP_PHASE_KEY) === phaseFilter,
-      );
-    }
-    if (categoryFilter) list = list.filter((expense) => expense.category === categoryFilter);
-    return list;
-  }, [rows, permissions, phaseFilter, categoryFilter, expensePhaseKeys]);
-
-  const canSeeTeam = permissions.can('expense:team_summary') && permissions.can('settlement:view');
-  const effectiveView = canSeeTeam ? view : 'personal';
-  const listSlideClass = useTabSlide(effectiveView, ['team', 'personal']);
+  const categories = [...new Set(scopedRows.map((expense) => expense.category))];
+  const hasOutside = !versionLoading && !versionError &&
+    scopedRows.some((expense) => expensePhaseKeys.get(expense.id) === OUT_OF_TRIP_PHASE_KEY);
+  const selectedPhase = (phaseFilter === OUT_OF_TRIP_PHASE_KEY ? hasOutside : phases.some(({ id }) => id === phaseFilter))
+    ? phaseFilter : '';
+  const selectedCategory = categories.find((category) => category === categoryFilter) ?? '';
+  // 表格与卡片共用同一份摘要；无权查看的整笔记录不传给明细和操作区。
+  const visibleExpenses = scopedRows.filter((expense) =>
+    (!personal || !onlyMyPayments || expense.payer_id === myId) &&
+    (!selectedPhase || expensePhaseKeys.get(expense.id) === selectedPhase) &&
+    (!selectedCategory || expense.category === selectedCategory),
+  ).map((expense) => ({
+    id: expense.id,
+    date: expense.occurred_on,
+    category: expense.category,
+    share: expense.split_mode === 'exclude_all' ? null : money(expense.shares[myId ?? ''] ?? 0),
+    detail: hasOthersDetail || expense.payer_id === myId ? expense : null,
+  }));
+  const clearFilters = (): void => {
+    setPhaseFilter('');
+    setCategoryFilter('');
+    setOnlyMyPayments(false);
+  };
 
   /** 打开「记一笔」（新增）。 */
   const handleOpenCreate = (): void => {
@@ -421,15 +443,20 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
           <SettlementPanel
             settlement={settlement}
             members={teamMembers}
-            selfOnly={!canSeeTeam}
+            selfOnly={personal}
             currentMemberId={permissions.myMemberId}
             status={settlementStatus}
             hasSharedExpenses={hasSharedExpenses}
           />
+          {personal ? (
+            <div className="ta-small ta-muted" style={{ marginTop: 8 }}>
+              结算只计共同支出，不受列表筛选影响。我承担的是分摊份额，扣除我已付的金额后，才是应付或应收的差额。
+            </div>
+          ) : null}
         </Paper>
 
         <div className="ta-expense-page__tabsrow" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <Tabs value={effectiveView} onChange={(_e, next) => setView(next)} sx={{ minHeight: 34 }}>
+          <Tabs value={effectiveView} onChange={(_e, next) => { clearFilters(); setView(next); }} sx={{ minHeight: 34 }}>
             {/* 顺序：团队在前、个人在后 —— 默认落点也是团队（见 `useState('team')`），
                 标签顺序跟默认值反着来会让人以为点错了 */}
             <Tab label="团队账单" value="team" disabled={!canSeeTeam} />
@@ -454,7 +481,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
             size="small"
             label="阶段"
             disabled={versionLoading || !!versionError}
-            value={phaseFilter}
+            value={selectedPhase}
             onChange={(event) => setPhaseFilter(event.target.value)}
             inputProps={{ 'data-testid': 'expense-phase-filter' }}
             sx={{ width: { xs: '100%', sm: 170 } }}
@@ -465,45 +492,66 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
                 {phase.name}
               </MenuItem>
             ))}
+            {hasOutside ? <MenuItem value={OUT_OF_TRIP_PHASE_KEY}>行程外</MenuItem> : null}
           </TextField>
           <TextField
             select
             size="small"
             label="类型"
-            value={categoryFilter}
+            value={selectedCategory}
+            inputProps={{ 'data-testid': 'expense-category-filter' }}
             onChange={(event) => setCategoryFilter(event.target.value)}
             sx={{ width: { xs: '100%', sm: 140 } }}
           >
             <MenuItem value="">全部</MenuItem>
-            {[...new Set(rows.map((expense) => expense.category))].map((category) => (
+            {categories.map((category) => (
               <MenuItem key={category} value={category}>
                 {category}
               </MenuItem>
             ))}
           </TextField>
+          {personal ? (
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <FormControlLabel
+                sx={{ m: 0, '& .MuiFormControlLabel-label': { fontSize: 13 } }}
+                control={<Checkbox size="small" checked={onlyMyPayments} onChange={(_event, checked) => setOnlyMyPayments(checked)} />}
+                label="仅我付款"
+              />
+              <span className="ta-small ta-muted">默认显示我付款或我参与的账单</span>
+            </div>
+          ) : null}
         </div>
 
         <div className={`ta-expense-page__list ${listSlideClass}`}>
-        {visibleExpenses.length === 0 ? confirmed ? (
+        {visibleExpenses.length === 0 ? confirmed && !versionError && !versionLoading ? scopedRows.length > 0 ? (
+          <EmptyState compact title="当前筛选没有结果" actionLabel="清除筛选" onAction={clearFilters} />
+        ) : (
           <EmptyState
             compact
-            title="还没有账单"
+            title={personal && rows.length > 0 ? '还没有与我相关的账单' : '还没有账单'}
             description="共同支出可按人数、金额或比例分摊，个人支出不参与结算。"
           />
         ) : null : isMobile ? (
           <Paper variant="outlined" sx={{ p: 1.5 }} data-testid="expense-cards">
             <div className="ta-expense-cards">
-              {visibleExpenses.map((expense) => (
-                <div key={expense.id} className="ta-expense-card" data-testid={`expense-card-${expense.id}`}>
+              {visibleExpenses.map(({ id, category, date, share, detail }) => (
+                <div key={id} className="ta-expense-card" data-testid={`expense-card-${id}`}>
                   <div className="ta-expense-card__top">
-                    <span className="ta-expense-card__cat">{expense.category}</span>
-                    <span className="ta-expense-card__amount">{money(expense.amount)}</span>
+                    <span className="ta-expense-card__cat">{category}</span>
+                    <span className="ta-expense-card__amount">
+                      {personal || !detail ? (share === null ? '不参与结算' : `我承担 ${share}`) : money(detail.amount_cny ?? detail.amount)}
+                    </span>
                   </div>
                   <div className="ta-expense-card__meta">
-                    {expense.occurred_on} · {memberName(expense.payer_id)} · {expense.participants.length} 人 ·{' '}
-                    {SPLIT_MODE_LABELS[expense.split_mode] ?? expense.split_mode}
+                    {date}
+                    {detail ? (
+                      <> · {memberName(detail.payer_id)} · {detail.participants.length} 人 ·{' '}
+                        {SPLIT_MODE_LABELS[detail.split_mode] ?? detail.split_mode}
+                        {personal ? ` · 整笔 ${money(detail.amount_cny ?? detail.amount)}` : null}
+                      </>
+                    ) : null}
                   </div>
-                  <div className="ta-expense-card__actions">{renderExpenseActions(expense)}</div>
+                  {detail ? <div className="ta-expense-card__actions">{renderExpenseActions(detail)}</div> : null}
                 </div>
               ))}
             </div>
@@ -517,23 +565,25 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
                   <th style={{ textAlign: 'left', padding: 6 }}>日期</th>
                   <th style={{ textAlign: 'left', padding: 6 }}>类别</th>
                   <th style={{ textAlign: 'left', padding: 6 }}>付款人</th>
-                  <th style={{ textAlign: 'right', padding: 6 }}>金额</th>
+                  <th style={{ textAlign: 'right', padding: 6 }}>{personal ? '我承担' : '金额'}</th>
                   <th style={{ textAlign: 'left', padding: 6 }}>分摊</th>
                   <th style={{ textAlign: 'right', padding: 6 }}>操作</th>
                 </tr>
               </thead>
               <tbody>
-                {visibleExpenses.map((expense) => (
-                  <tr key={expense.id} style={{ borderTop: '1px solid var(--line)' }}>
-                    <td style={{ padding: 6 }}>{expense.occurred_on}</td>
-                    <td style={{ padding: 6 }}>{expense.category}</td>
-                    <td style={{ padding: 6 }}>{memberName(expense.payer_id)}</td>
+                {visibleExpenses.map(({ id, category, date, share, detail }) => (
+                  <tr key={id} data-testid={`expense-row-${id}`} style={{ borderTop: '1px solid var(--line)' }}>
+                    <td style={{ padding: 6 }}>{date}</td>
+                    <td style={{ padding: 6 }}>{category}</td>
+                    <td style={{ padding: 6 }}>{detail ? memberName(detail.payer_id) : null}</td>
                     <td style={{ padding: 6, textAlign: 'right', fontWeight: 600 }}>
-                      {money(expense.amount)}
+                      {personal || !detail ? share ?? '不参与结算' : money(detail.amount_cny ?? detail.amount)}
+                      {personal && detail ? (
+                        <div className="ta-small ta-muted" style={{ fontWeight: 400 }}>整笔 {money(detail.amount_cny ?? detail.amount)}</div>
+                      ) : null}
                     </td>
                     <td style={{ padding: 6 }}>
-                      {expense.participants.length} 人 ·{' '}
-                      {SPLIT_MODE_LABELS[expense.split_mode] ?? expense.split_mode}
+                      {detail ? <>{detail.participants.length} 人 · {SPLIT_MODE_LABELS[detail.split_mode] ?? detail.split_mode}</> : null}
                     </td>
                     <td style={{ padding: 6, textAlign: 'right' }}>
                       <div
@@ -543,7 +593,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
                           justifyContent: 'flex-end',
                         }}
                       >
-                        {renderExpenseActions(expense)}
+                        {detail ? renderExpenseActions(detail) : null}
                       </div>
                     </td>
                   </tr>
@@ -563,7 +613,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
           只有拥有该能力的角色可见；参与角色只看自己的应付/已付/净额，
           以及本人可见的账单数。
         */}
-        {confirmed && canSeeTeam ? (
+        {confirmed && !personal ? (
           <Paper variant="outlined" sx={{ p: 2 }} className="ta-expense-page__summary">
             <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>
               团队总支出（全部记录金额）
@@ -614,18 +664,18 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
             ) : null}
           </Paper>
         ) : confirmed ? (
-          <Paper variant="outlined" sx={{ p: 2 }} className="ta-expense-page__summary">
+          <Paper variant="outlined" sx={{ p: 2 }} className="ta-expense-page__summary" data-testid="expense-personal-summary">
             <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>
               我的账务
             </div>
             {myNet !== null && (
               <>
-                <div className="ta-small ta-muted">应付（个人份额）</div>
+                <div className="ta-small ta-muted">我承担</div>
                 <div style={{ fontSize: 16, fontWeight: 600 }}>
                   {money(settlement.due[permissions.myMemberId ?? ''] ?? 0)}
                 </div>
                 <div className="ta-small ta-muted" style={{ marginTop: 6 }}>
-                  已付
+                  我已付
                 </div>
                 <div style={{ fontSize: 16, fontWeight: 600 }}>
                   {money(settlement.paid[permissions.myMemberId ?? ''] ?? 0)}
@@ -650,12 +700,12 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
               </>
             )}
             <div className="ta-small ta-muted" style={{ marginTop: 10 }}>
-              本人可见账单 {rows.length} 笔
+              本人可见账单 {scopedRows.length} 笔
             </div>
           </Paper>
         ) : null}
 
-        {canSeeTeam && confirmed && !versionError && !versionLoading ? (
+        {!personal && confirmed && !versionError && !versionLoading ? (
           <Paper variant="outlined" sx={{ p: 2 }} className="ta-expense-page__phases">
             <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>按阶段汇总</div>
             {phaseSummary.buckets.length === 0 ? (

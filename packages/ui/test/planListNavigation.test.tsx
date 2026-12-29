@@ -35,7 +35,7 @@ function makeServices(): OnlineServices {
   });
 }
 
-function planSummary(id: string, title: string): never {
+function planSummary(id: string, title: string, role = 'owner'): never {
   return {
     id,
     title,
@@ -45,7 +45,7 @@ function planSummary(id: string, title: string): never {
     date_from: '2026-05-01',
     date_to: '2026-05-04',
     travelers: 2,
-    my_role: 'owner',
+    my_role: role,
     latest_version_no: 1,
     itinerary_version_count: 1,
     member_count: 2,
@@ -147,6 +147,18 @@ afterEach(() => {
 });
 
 describe('PlanListPage 预取与导航', () => {
+  it('按计划角色区分团队支出与本人可见账单整笔总额', async () => {
+    const services = makeServices();
+    services.plans.listPlans = vi.fn(async () => [
+      planSummary('team', '团队行程'), planSummary('self', '参与行程', 'participant'),
+    ]);
+    renderList(services);
+    expect((await screen.findByTestId('plan-card-team')).textContent).toContain('团队支出 ¥128.5');
+    const self = screen.getByTestId('plan-card-self');
+    expect(self.textContent).toContain('我付款或参与的账单总额 ¥128.5');
+    expect(self.textContent).not.toContain('团队支出');
+  });
+
   it.each([
     ['打开行程', 'itinerary'],
     ['记账', 'expenses'],

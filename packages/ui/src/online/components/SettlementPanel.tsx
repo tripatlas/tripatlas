@@ -85,10 +85,10 @@ export function SettlementPanel({
       <div className="ta-settle-grid">
         <div className="ta-muted ta-small">成员</div>
         <div className="ta-muted ta-small" style={{ textAlign: 'right' }}>
-          应付
+          {selfOnly ? '我承担' : '应付'}
         </div>
         <div className="ta-muted ta-small" style={{ textAlign: 'right' }}>
-          已付
+          {selfOnly ? '我已付' : '已付'}
         </div>
         <div className="ta-muted ta-small" style={{ textAlign: 'right' }}>
           净额
