@@ -114,6 +114,7 @@ describe('共享公开分享 DTO 白名单构造器', () => {
   it.each([false, true])('公开页与工作区均显示高铁而非公路分类（含预算：%s）', (includeBudget) => {
     const { view } = compileTrip(normalizeTrip(ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN), ZHANGJIAJIE_PLAN);
     const input = baseInput({ includeBudget });
+    if (!input.itinerary) throw new Error('分享样例缺少行程');
     const { itinerary } = buildPublicPlanDTO({
       ...input,
       itinerary: { ...input.itinerary, data: { ...view } },
