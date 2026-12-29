@@ -24,6 +24,8 @@ import { useDelayedSaving } from '../hooks/useDelayedSaving.js';
 import { ItineraryCanvas } from '../components/ItineraryCanvas.js';
 import { DraftApplyDialog } from '../components/DraftApplyDialog.js';
 import { DraftReview } from '../components/DraftReview.js';
+import { DraftReviewWalk } from '../components/DraftReviewWalk.js';
+import './draftReviewWalk.css';
 import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftGeometryPanel } from '../components/DraftGeometryPanel.js';
 import { DraftGeometryMapPicker } from '../components/DraftGeometryMapPicker.js';
@@ -791,6 +793,17 @@ export function DraftWorkspacePage({
     if (!targetDetail || !view) return null;
     return diffTrips(targetDetail.data, view);
   }, [targetDetail, view]);
+  const reviewIdentity = useMemo(
+    () => JSON.stringify([draft?.id, draft?.updated_at, effectiveTarget, targetDetail?.id, diff]),
+    [draft?.id, draft?.updated_at, effectiveTarget, targetDetail?.id, diff],
+  );
+  const previousReview = useRef<string | null>(null);
+  const [reviewReset, setReviewReset] = useState(false);
+  useEffect(() => {
+    if (!diff) return;
+    if (previousReview.current !== null && previousReview.current !== reviewIdentity) setReviewReset(true);
+    previousReview.current = reviewIdentity;
+  }, [diff, reviewIdentity]);
   const diffCounts = useMemo(() => {
     const lines = [
       ...(diff?.days ?? []).flatMap((day) => day.lines),
@@ -1338,7 +1351,18 @@ export function DraftWorkspacePage({
                   ) : null}
                 </div>
 
-                                <div
+                {reviewReset && <p role="status">对比内容已更新，审阅进度已重新计算。</p>}
+                <DraftReviewWalk
+                  key={reviewIdentity}
+                  diff={diff}
+                  inDetails={compareView === 'itinerary'}
+                  onReturn={() => switchCompareView('changes')}
+                  onInspect={(day, key, targets) => {
+                    if (targets) jumpToChangeTarget(targets, key);
+                    else if (day !== null) jumpToChangeDay(day, key);
+                  }}
+                />
+                <div
                   id="draft-compare-panel"
                   role="tabpanel"
                   aria-labelledby={

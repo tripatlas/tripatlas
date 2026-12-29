@@ -63,11 +63,11 @@ export const FIXTURE_PLAN: OnlinePlanSummary = {
   budget_estimate_yuan: 4380,
 };
 
-export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant';
+export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'draft-review-walk';
 
 export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
   if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading' || value === 'plans-opening') return value;
-  if (value === 'profile-participant') return value;
+  if (value === 'profile-participant' || value === 'draft-review-walk') return value;
   return 'default';
 }
 
@@ -197,6 +197,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
     deleted_at: null,
   } as unknown as Plan;
 
+  if (mode === 'draft-review-walk') rawTrip.places.sx_2!.name = rawTrip.places.yl_5!.name;
   const baseTripData = compileStoredTrip(rawTrip, planDetail).view;
 
   const versionDetail = {
@@ -234,6 +235,10 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default'): Onli
   const rawAfter = structuredClone(rawTrip);
   rawAfter.title = afterData.title;
   if (rawAfter.days[0] && firstDay) rawAfter.days[0].note = firstDay.note;
+  if (mode === 'draft-review-walk') {
+    const moved = rawAfter.days[2]!.steps.shift()!;
+    rawAfter.days[8]!.steps.unshift(moved);
+  }
   const afterTripData = compileStoredTrip(rawAfter, planDetail).view;
   const draft: DraftView = {
     id: 'draft-visual-1',

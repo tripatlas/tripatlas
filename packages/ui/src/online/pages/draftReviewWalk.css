@@ -1,0 +1,3 @@
+﻿.ta-review-walk { display: grid; gap: .75rem; padding: 1rem; overflow-wrap: anywhere; }
+.ta-review-walk p { margin: .35rem 0; }
+.ta-review-walk__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
