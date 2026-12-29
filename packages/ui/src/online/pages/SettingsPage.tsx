@@ -239,7 +239,7 @@ export function SettingsPage(): JSX.Element {
     }
   };
 
-  /** 二次确认后执行恢复；失败时本地数据层会回滚，界面展示原因。 */
+  /** 二次确认后执行恢复。提交前失败可回滚；提交后若附件收尾失败，数据已替换，需重新打开应用继续。 */
   const handleConfirmRestore = async (): Promise<void> => {
     if (!dataAdmin || !restorePlan) return;
     setDataBusy(true);
