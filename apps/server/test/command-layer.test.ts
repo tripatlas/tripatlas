@@ -315,7 +315,7 @@ describe('绑定计划命令层', () => {
 
   it('费用命令写入修订寄存器并投影到旧 expenses 表，支持幂等重试', async () => {
     const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '费用命令计划');
-    await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+    const { libraryId, baselineOps } = await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
     let revision = await getPlanRevision(harness, ownerToken, planId);
 
     const createBody = {
@@ -341,7 +341,31 @@ describe('绑定计划命令层', () => {
       .send(createBody);
     expect(created.status).toBe(200);
     const expenseId = String(created.body['expense_id']);
-    const createOpId = String(created.body['op_id']);
+    const initialExpense = {
+      occurredOn: '2031-05-01',
+      phaseId: null,
+      phaseAuto: true,
+      category: '餐饮',
+      paymentMethod: '现金',
+      payerId: ownerMemberId,
+      amountCents: 12000,
+      amountCnyCents: 12000,
+      currency: 'CNY',
+      fxRate: null,
+      unitBasis: 'per_item',
+      unitPriceCents: null,
+      quantity: null,
+      splitMode: 'equal',
+      participants: [ownerMemberId],
+      shares: { [ownerMemberId]: 12000 },
+      note: '午餐',
+      attachmentIds: [],
+      relatedExpenseId: null,
+      budgetItemId: null,
+      nodeKey: null,
+      createdAt: expect.any(String),
+    };
+    expect(created.body['expense']).toEqual(initialExpense);
     const row = await harness.db.query<Record<string, unknown>>('SELECT * FROM expenses WHERE id = ?', [expenseId]);
     expect(row.rows.length).toBe(1);
     expect(Number(row.rows[0]?.['amount'])).toBe(12000);
@@ -356,8 +380,7 @@ describe('绑定计划命令层', () => {
       .set('Idempotency-Key', 'exp-create-1')
       .send(createBody);
     expect(replay.status).toBe(200);
-    expect(replay.body['expense_id']).toBe(expenseId);
-    expect(replay.body['op_id']).toBe(createOpId);
+    expect(replay.body).toEqual(created.body);
 
     revision = await getPlanRevision(harness, ownerToken, planId);
     const updated = await harness
@@ -370,6 +393,15 @@ describe('绑定计划命令层', () => {
         payload: { expense_id: expenseId, amount: 20000, note: '晚餐', split_mode: 'equal' },
       });
     expect(updated.status).toBe(200);
+    const editedExpense = {
+      ...initialExpense,
+      amountCents: 20000,
+      amountCnyCents: 20000,
+      shares: { [ownerMemberId]: 20000 },
+      note: '晚餐',
+      createdAt: created.body['expense']['createdAt'],
+    };
+    expect(updated.body).toMatchObject({ expense_id: expenseId, expense: editedExpense });
     const updatedRow = await harness.db.query<Record<string, unknown>>('SELECT * FROM expenses WHERE id = ?', [
       expenseId,
     ]);
@@ -393,7 +425,16 @@ describe('绑定计划命令层', () => {
       [expenseId],
     );
     expect(deletedRow.rows[0]?.deleted_at).not.toBeNull();
+    expect(deleted.body).toMatchObject({ expense_id: expenseId, deleted: true, deleted_at: deletedRow.rows[0]?.deleted_at });
     revision = await getPlanRevision(harness, ownerToken, planId);
+
+    const updateWhileDeleted = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ command: 'expense.update', base_revision_id: String(revision), payload: { expense_id: expenseId, note: null } });
+    expect(updateWhileDeleted.status).toBe(409);
+    expect(updateWhileDeleted.body['error']).toMatchObject({ code: 'CONFLICT', details: { reason: 'expense_deleted' } });
 
     const restored = await harness
       .request()
@@ -405,6 +446,7 @@ describe('绑定计划命令层', () => {
         payload: { expense_id: expenseId },
       });
     expect(restored.status).toBe(200);
+    expect(restored.body).toMatchObject({ expense_id: expenseId, deleted: false, deleted_at: null });
     const restoredRow = await harness.db.query<{ deleted_at: string | null }>(
       'SELECT deleted_at FROM expenses WHERE id = ?',
       [expenseId],
@@ -418,9 +460,23 @@ describe('绑定计划命令层', () => {
       .send({ command: 'expense.delete', payload: { expense_id: expenseId } });
     expect(missingBaseline.status).toBe(400);
     expect(missingBaseline.body['error']['code']).toBe('BASELINE_REQUIRED');
+
+    const ops = await new SyncLibraryRepository(harness.db).listOpsForPlan(libraryId, planId);
+    const writes = ops.slice(baselineOps).map((row) => (JSON.parse(row.payload_json) as SyncOp).writes);
+    const lifecycle = `expense/${expenseId}/lifecycle`;
+    const revisionRegister = `expense/${expenseId}/revision`;
+    expect(writes).toEqual([
+      [
+        { register: lifecycle, value: { deleted: false, deletedAt: null } },
+        { register: revisionRegister, value: initialExpense },
+      ],
+      [{ register: revisionRegister, value: editedExpense }],
+      [{ register: lifecycle, value: { deleted: true, deletedAt: deletedRow.rows[0]?.deleted_at } }],
+      [{ register: lifecycle, value: { deleted: false, deletedAt: null } }],
+    ]);
   });
 
-  it('多币种费用命令按人民币金额生成份额，拒绝客户端指定 amount_cny', async () => {
+  it('多币种费用命令按人民币金额生成份额，拒绝不一致的 amount_cny', async () => {
     const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '多币种费用命令计划');
     await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
     let revision = await getPlanRevision(harness, ownerToken, planId);
@@ -430,11 +486,13 @@ describe('绑定计划命令层', () => {
       payment_method: '现金',
       payer_id: ownerMemberId,
       amount: 10000,
-      currency: 'USD',
+      currency: ' usd ',
       fx_rate: 7.2,
       unit_basis: 'per_group',
+      quantity: 1.25,
       split_mode: 'equal',
       participants: [ownerMemberId],
+      note: ' 午餐 ',
     };
 
     const forged = await harness
@@ -455,6 +513,7 @@ describe('绑定计划命令层', () => {
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({ command: 'expense.create', base_revision_id: String(revision), payload });
     expect(created.status).toBe(200);
+    expect(created.body['expense']).toMatchObject({ currency: 'USD', fxRate: '7.2', quantity: '1.25', note: '午餐' });
     const expenseId = String(created.body['expense_id']);
     let row = await harness.db.query<Record<string, unknown>>(
       'SELECT amount, amount_cny, shares_json, currency FROM expenses WHERE id = ?',
@@ -473,9 +532,10 @@ describe('绑定计划命令层', () => {
       .send({
         command: 'expense.update',
         base_revision_id: String(revision),
-        payload: { expense_id: expenseId, fx_rate: 7 },
+        payload: { expense_id: expenseId, fx_rate: 7, note: null },
       });
     expect(updated.status).toBe(200);
+    expect(updated.body['expense']).toMatchObject({ currency: 'USD', fxRate: '7', quantity: '1.25', note: null });
     row = await harness.db.query<Record<string, unknown>>(
       'SELECT amount_cny, shares_json FROM expenses WHERE id = ?',
       [expenseId],

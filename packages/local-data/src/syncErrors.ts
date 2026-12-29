@@ -1,11 +1,38 @@
 /**
- * 本地同步协调器错误类型、错误码常量与同步线级错误响应解析。
+ * 本地同步端口、协调器的错误类型与同步线级错误响应解析。
  *
  * 与 `@tripatlas/core` 的 `classifySyncFailure` / `SyncFailureCode` 对齐：
- * 这里只定义协调器内部抛出的**结构性**错误码，不重复定义任何用户文案；
+ * 这里只定义本地同步内部抛出的**结构性**错误码，不重复定义任何用户文案；
  * 面向用户的描述统一走 `describeSyncError` / `resolveSyncFailureCopy`。
  */
 import type { SyncTransportResponse } from '@tripatlas/core';
+
+export type SyncPortErrorCode =
+  | 'NOT_CONNECTED'
+  | 'NOT_SIGNED_IN'
+  | 'PREVIEW_STALE'
+  | 'BIND_SESSION_NOT_FOUND'
+  | 'PROTOCOL_INCOMPATIBLE'
+  | 'DEGRADED_FORK'
+  | 'INVALID_STATE'
+  | 'CONFIRM_REQUIRED'
+  | 'ACTOR_MEMBER_UNRESOLVED'
+  | 'BLOB_BYTES_MISSING'
+  | 'BLOB_INTEGRITY_MISMATCH'
+  | 'ACCOUNT_SWITCH_BLOCKED'
+  | 'ACCOUNT_BOUND_IN_OTHER_SPACE'
+  | 'CONFLICT_NOT_RESOLVABLE';
+
+export class SyncPortError extends Error {
+  constructor(
+    readonly code: SyncPortErrorCode,
+    message: string,
+    readonly details: Record<string, unknown> = {},
+  ) {
+    super(message);
+    this.name = 'SyncPortError';
+  }
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

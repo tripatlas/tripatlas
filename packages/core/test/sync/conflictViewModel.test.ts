@@ -3,12 +3,22 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSyncConflictView,
   buildSyncConflictViews,
+  collectExpenseConflicts,
   describeSyncRegisterPath,
   formatSyncConflictValue,
   summarizeSyncConflictValue,
 } from '../../src/sync/conflictViewModel';
 
 const origin = (replicaId: string, replicaSeq: number) => ({ replicaId, replicaSeq });
+
+it('按解码后的账单 ID 去重，区分其他实体和未知冲突', () => {
+  const rows = ['expense/a~1b/revision', 'expense/a~1b/lifecycle', 'expense/b/lifecycle',
+    'plan/title', 'attachment/b/lifecycle'].map((register) => ({ register }));
+  expect(collectExpenseConflicts(rows)).toEqual({ expenseIds: new Set(['a/b', 'b']), hasUnknown: false });
+  expect(collectExpenseConflicts([...rows, { register: 'expense/c/future' }])).toEqual({
+    expenseIds: new Set(['a/b', 'b']), hasUnknown: true,
+  });
+});
 
 describe('冲突视图模型', () => {
   it('解析计划寄存器路径并生成中文标签', () => {

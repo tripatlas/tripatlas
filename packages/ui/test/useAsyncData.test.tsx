@@ -15,6 +15,26 @@ it('StrictMode 重新挂载后仍能读取和刷新', async () => {
   expect(result.current.data).toBe('刷新');
 });
 
+it('刷新失败返回错误并保留旧值，迟到的成功不能清除该错误', async () => {
+  const failure = new Error('读取失败');
+  let resolve!: (value: string) => void;
+  const pending = new Promise<string>((done) => { resolve = done; });
+  let next = Promise.resolve('原值');
+  const { result } = renderHook(() => useAsyncData(() => next, []));
+  await waitFor(() => expect(result.current.data).toBe('原值'));
+  await act(async () => {
+    next = pending;
+    const slow = result.current.reload();
+    next = Promise.reject(failure);
+    expect(await result.current.reload()).toEqual({ status: 'error', error: failure });
+    resolve('迟到');
+    expect(await slow).toEqual({ status: 'stale' });
+  });
+  expect(result.current.data).toBe('原值');
+  expect(result.current.error).toBe(failure);
+  expect(result.current.loading).toBe(false);
+});
+
 it('停用读取后丢弃先前请求的迟到结果', async () => {
   let resolve!: (value: string) => void;
   const pending = new Promise<string>((done) => { resolve = done; });

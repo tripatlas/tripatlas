@@ -222,6 +222,17 @@ describe('账单范围与筛选', () => {
 });
 
 describe('ExpenseTab · role-filtered settlement snapshot', () => {
+  it('即使快照完整也不把未知同步路径当作已结清', async () => {
+    const harness = makeHarness({ rows: [] });
+    harness.getSettlementSnapshot.mockResolvedValue({ balances: [], transfers: [], balanced: true, complete: true });
+    harness.listSyncConflicts.mockResolvedValue([{ ...conflictRows[0]!, register: 'future/one/state' }]);
+    harness.mount();
+    const notice = await screen.findByTestId('expense-sync-conflict-notice');
+    expect(notice.textContent).toContain('无法确认是否影响账单');
+    expect(notice.textContent).not.toContain('0 笔账单');
+    expectNoConclusion();
+  });
+
   it('counts unique conflicted expense IDs and links to conflict resolution', async () => {
     const harness = makeHarness({ rows: [] });
     harness.getSettlementSnapshot.mockResolvedValue({ balances: [], transfers: [], balanced: true, complete: false });
@@ -498,6 +509,9 @@ describe('ExpenseTab · role-filtered settlement snapshot', () => {
     expectNoConclusion();
     await act(async () => retry.resolve(balancedTeam));
     expect(document.body.textContent).toContain('小周 → 小林 ¥60');
+    expect(harness.listExpensesAll).toHaveBeenCalledTimes(2);
+    expect(harness.listSyncConflicts).toHaveBeenCalledTimes(2);
+    expect(harness.listMembers).toHaveBeenCalledTimes(1);
     expect(harness.getActiveItinerary).toHaveBeenCalledTimes(1);
   });
 });

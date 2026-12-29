@@ -12,6 +12,7 @@ import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import { BackDialog as Dialog } from '../components/BackOverlays.js';
+import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -204,7 +205,8 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
     expires_date: defaultShareExpiryDate(),
     mode: 'latest',
   });
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copyResult, setCopyResult] = useState<{ url: string; ok: boolean } | null>(null);
+  const copyRequest = useRef(0);
   /** 刚创建的链接 id（列表刷新后给该行标「新创建」）。 */
   const [createdLinkId, setCreatedLinkId] = useState<string | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
@@ -472,8 +474,10 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
 
   /** 复制链接。 */
   const handleCopy = async (url: string): Promise<void> => {
+    const request = ++copyRequest.current;
+    setCopyResult(null);
     const ok = await copyText(url);
-    setCopied(ok ? url : null);
+    if (request === copyRequest.current) setCopyResult({ url, ok });
   };
 
   return (
@@ -727,10 +731,15 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
       {canShare ? (
       <Paper variant="outlined" className="ta-team-card" data-testid="share-links-section">
         <b>分享链接</b>
+        {active && copyResult?.ok ? (
+          <FloatingNotices>
+            <FloatingNotice open tone="success" onClose={() => setCopyResult(null)}>分享链接已复制</FloatingNotice>
+          </FloatingNotices>
+        ) : null}
         <div className="ta-small ta-muted ta-team-card__hint">
           {canManageAllShares
-            ? '你可以查看、复制和撤销本计划全部分享链接。'
-            : '这里只显示你创建的分享链接，可随时复制或撤销。'}
+            ? '你可以查看和撤销本计划的全部分享链接。'
+            : '这里只显示你创建的分享链接。'}
         </div>
         <div className="ta-team-share-list">
           {shareLinks.length === 0 ? (
@@ -740,6 +749,8 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
             const url = link.token ? resolveShareUrl(`/s/${link.token}`) : '';
             const remaining = link.expires_at ? formatRemaining(link.expires_at) : '';
             const expired = remaining === '已过期';
+            const full = link.max_views != null && link.max_views > 0 && link.view_count >= link.max_views;
+            const canCopy = Boolean(url) && !expired && !full;
             const expiryText =
               remaining === '' ? '永久' : expired ? '已过期' : `剩余 ${remaining}`;
             const creatorName = canManageAllShares && link.created_by
@@ -761,7 +772,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
               >
                 <div className="ta-sharelinkrow__status">
                   <div>
-                    {expired ? '已过期（不可访问）' : `生效中 · ${expiryText}`}
+                    {expired ? '已过期（不可访问）' : full ? '已达访问上限（不可访问）' : `生效中 · ${expiryText}`}
                     {link.id === createdLinkId ? (
                       <span
                         className="ta-small"
@@ -779,45 +790,28 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
                     {configText}
                   </div>
                 </div>
-                {url ? (
-                  <>
-                    <code className="ta-sharelinkrow__url" title={url}>
-                      {url}
-                    </code>
-                    <div className="ta-sharelinkrow__actions">
-                      <Button size="small" onClick={() => void handleCopy(url)}>
-                        复制
-                      </Button>
-                      <Button
-                        size="small"
-                        color="error"
-                        onClick={() => void handleRevoke(link.id)}
-                      >
-                        撤销
-                      </Button>
-                      {copied === url ? <span className="ta-small">已复制 ✓</span> : null}
-                    </div>
-                  </>
+                {canCopy ? (
+                  <code className="ta-sharelinkrow__url" title={url} style={{ userSelect: 'all' }}>{url}</code>
                 ) : (
-                  <div className="ta-sharelinkrow__actions">
-                    <span className="ta-small ta-muted ta-sharelinkrow__url ta-sharelinkrow__note">
-                      令牌未存密文，无法恢复；撤销后重新创建即可获得可复制链接。
-                    </span>
-                    <Button
-                      size="small"
-                      color="error"
-                      onClick={() => void handleRevoke(link.id)}
-                    >
-                      撤销
-                    </Button>
-                  </div>
+                  <span className="ta-small ta-muted ta-sharelinkrow__url ta-sharelinkrow__note">
+                    {expired || full ? '如需继续分享，请创建并发送新链接。' : '无法取回原链接。撤销后旧链接失效，新链接需重新发送。'}
+                  </span>
                 )}
+                <div className="ta-sharelinkrow__actions">
+                  {canCopy ? (
+                    <Button size="small" onClick={() => void handleCopy(url)}>复制</Button>
+                  ) : null}
+                  <Button size="small" color="error" onClick={() => void handleRevoke(link.id)}>撤销</Button>
+                </div>
+                {canCopy && copyResult?.url === url && !copyResult.ok ? (
+                  <div role="alert" className="ta-sharelinkrow__status ta-small">复制失败，请重试或手动复制。</div>
+                ) : null}
               </div>
             );
           })}
         </div>
         <div className="ta-notice ta-notice--info ta-team-note">
-          ⓘ 分享内容仅含行程与预算估算（按创建选项），不包含账单明细、结算与成员账目信息。你自己的链接令牌一直可见、可随时复制；撤销后立即失效并从列表移除。
+          ⓘ 分享内容按创建选项展示，不包含账单明细、结算与成员账目信息。链接撤销后立即失效并从列表移除。
         </div>
       </Paper>
       ) : null}

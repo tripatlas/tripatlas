@@ -167,6 +167,23 @@ describe('B2 · 结算按余额排序', () => {
     expect(result.net).toEqual({ A: 500, B: -200, C: -300 });
   });
 
+  it('按余额顺序配对可结清，但不保证笔数最少', () => {
+    const result = settle([
+      { member_id: 'C', amount: 600 },
+      { member_id: 'D', amount: 500 },
+      { member_id: 'E', amount: 400 },
+    ], { A: 900, B: 600 });
+    expect(result.balanced).toBe(true);
+    expect(result.transfers).toEqual([
+      { from: 'C', to: 'A', amount: 600 },
+      { from: 'D', to: 'A', amount: 300 },
+      { from: 'D', to: 'B', amount: 200 },
+      { from: 'E', to: 'B', amount: 400 },
+    ]);
+    // 另一可行解只需三笔：C 全付 B，D 和 E 全付 A。
+    expect(result.net).toEqual({ A: 500 + 400, B: 600, C: -600, D: -500, E: -400 });
+  });
+
   it('转账后所有人净额归零，且多组样例 Σ net === 0', () => {
     const result = settle(
       [
