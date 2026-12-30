@@ -311,6 +311,26 @@ describe('同步冲突解决页', () => {
     expect(chosen.hasAttribute('aria-describedby')).toBe(false);
   });
 
+  it('网络恢复后可就地重选同一候选，成功才刷新冲突列表', async () => {
+    const { services, listSyncConflicts, resolveSyncConflict } = makeServices();
+    listSyncConflicts.mockResolvedValueOnce([CONFLICT]).mockResolvedValue([]);
+    resolveSyncConflict.mockRejectedValueOnce(new Error('网络连接中断，请重试。'));
+    renderPage(services);
+    const chosen = await screen.findByTestId('sync-conflict-candidate-op_b');
+    fireEvent.click(chosen);
+    const alert = await screen.findByRole('alert');
+    expect(chosen.getAttribute('aria-describedby')).toBe(alert.id);
+    expect(listSyncConflicts).toHaveBeenCalledTimes(1);
+    fireEvent.click(chosen);
+    await screen.findByTestId('sync-conflicts-empty');
+    expect(resolveSyncConflict).toHaveBeenCalledTimes(2);
+    for (const call of resolveSyncConflict.mock.calls) {
+      expect(call).toEqual([PLAN_ID, 'conf-1', { candidateId: 'op_b' }, expect.any(String)]);
+    }
+    expect(alert.isConnected).toBe(false);
+    expect(screen.queryByText('网络连接中断，请重试。')).toBeNull();
+  });
+
   it('候选不足两个时不显示保留按钮并展示共享不可解决提示', async () => {
     const { services, listSyncConflicts, resolveSyncConflict } = makeServices();
     listSyncConflicts.mockResolvedValue([{ ...CONFLICT, conflictId: 'conf-single', candidates: [CONFLICT.candidates[0]!] }]);

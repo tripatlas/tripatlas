@@ -86,6 +86,7 @@ export function createFixtureServices(
   dayCount?: 1 | 30,
   scale?: { plans: number; billPairs: number },
 ): OnlineServices {
+  let conflictAttempts = 0;
   const listPlans = async (): Promise<OnlinePlanSummary[]> => {
     if (mode === 'plans-empty') return [];
     if (mode === 'plans-error') throw new Error('无法连接服务，请检查网络后重试');
@@ -513,7 +514,7 @@ export function createFixtureServices(
         candidates: conflicts[0].candidates.map(candidate => ({ ...candidate, opId: `${candidate.opId}-${i + 1}` })),
       })),
       resolveSyncConflict: mode === 'conflicts-long' ? async () => {
-        throw new Error('网络连接中断，请重试。');
+        throw new Error(++conflictAttempts === 1 ? '网络连接中断，请重试。' : '重试仍未连接，请检查网络。');
       } : unsupported,
     },
     members: {

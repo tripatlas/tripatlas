@@ -1517,6 +1517,41 @@ async function runLayoutChecks(page, pageDef, targetName) {
 
 // 截图后才改变页面状态；直接发送触点，不让 locator 自动改选无遮挡的落点。
 async function checkInteractions(page, scene, target) {
+  if (scene === 'archive-preview') {
+    for (const width of target === 'mobile-360' ? [360, 320] : [null]) {
+      if (width) await page.setViewportSize({ width, height: 800 });
+      const meta = page.getByTestId('archive-preview-meta');
+      const fits = await meta.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return bounds.height > 0 && bounds.top >= 0 && bounds.bottom <= innerHeight &&
+          el.scrollWidth <= el.clientWidth + 1 && [...range.getClientRects()].every(r =>
+            r.left >= 0 && r.right <= innerWidth + 1 && r.top >= bounds.top - 1 && r.bottom <= bounds.bottom + 1);
+      });
+      if (!fits) throw new Error('存档时间、来源或只读说明被截断');
+      await page.getByTestId('archive-preview-restore').click();
+      const dialog = page.getByTestId('archive-preview-restore-dialog');
+      const time = await meta.locator('time').innerText();
+      const text = await dialog.innerText();
+      if (!time || !text.includes(time) || !text.includes('初始导入') || !text.includes('自动存档')) {
+        throw new Error('恢复确认未展示目标时间、来源和自动存档后果');
+      }
+      await page.getByTestId('archive-preview-restore-cancel').click();
+      await dialog.waitFor({ state: 'hidden' });
+    }
+  }
+  if (scene === 'conflicts-long') {
+    const last = page.getByTestId('sync-conflict-conf-visual-6');
+    const choice = last.getByTestId('sync-conflict-candidate-op_b-6');
+    const alert = last.getByRole('alert');
+    await choice.click();
+    await alert.filter({ hasText: '重试仍未连接' }).waitFor({ timeout: 2500 });
+    if (await choice.getAttribute('aria-describedby') !== await alert.getAttribute('id') ||
+        !await alert.evaluate(el => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight)) {
+      throw new Error('再次保留同一候选后，错误提示未在原候选处可见');
+    }
+  }
   if (scene === 'offline-missing') {
     const dialog = page.getByRole('dialog');
     const file = dialog.getByRole('listitem');
@@ -1547,6 +1582,19 @@ async function checkInteractions(page, scene, target) {
         steps.every(el => el.offsetTop === steps[0].offsetTop && el.scrollWidth <= el.clientWidth + 1);
     });
     if (!aligned) throw new Error('导入步骤应等行排列、标识当前步骤且不溢出');
+    if (scene === 'import-pasted' || target === 'desktop') {
+      if (scene === 'import') {
+        await page.getByTestId('import-input').fill(`{\n${'  "day": 1,\n'.repeat(80)}}`);
+      }
+      const showError = page.getByRole('button', { name: '查看错误' });
+      await showError.click({ timeout: 3000 });
+      const error = page.locator('#import-validation-error');
+      if (!await error.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return document.activeElement === el && box.top >= 0 &&
+          box.bottom <= document.querySelector('.ta-import-actionbar').getBoundingClientRect().top;
+      })) throw new Error('导入错误未获焦点或被操作栏遮挡');
+    }
     if (scene === 'import-pasted' && target === 'mobile') {
       const session = await page.context().newCDPSession(page);
       try {

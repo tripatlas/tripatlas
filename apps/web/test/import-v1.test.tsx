@@ -198,7 +198,18 @@ describe('行程 JSON 导入页', () => {
     expect(await screen.findByTestId('draft-compare-no-current')).toBeTruthy();
   });
 
-  it('非法 JSON 与旧格式载荷：明确报错且两个提交按钮都禁用', { timeout: 30000 }, async () => {
+  it('非法 JSON、旧格式和校验失败时可定位错误，不能导入或存草稿', { timeout: 30000 }, async () => {
+    function checkErrorAction() {
+      expect(screen.queryByRole('button', { name: '确认导入' })).toBeNull();
+      expect(screen.queryByRole('button', { name: '先存草稿' })).toBeNull();
+      const action = screen.getByRole('button', { name: '查看错误' });
+      action.focus();
+      fireEvent.click(action);
+      expect(document.activeElement?.id).toBe('import-validation-error');
+      expect(fakeServer.state.drafts).toHaveLength(0);
+      expect(fakeServer.state.versions).toHaveLength(0);
+    }
+
     const userId = loginAt('owner@example.com');
     seedPlan(userId);
     const textarea = await openImportPage();
@@ -208,8 +219,7 @@ describe('行程 JSON 导入页', () => {
     const result = await screen.findByTestId('import-result');
     expect(result.textContent).toContain('不是合法的 JSON');
     expect(screen.queryByTestId('import-preview')).toBeNull();
-    expect((screen.getByRole('button', { name: '确认导入' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: '先存草稿' }) as HTMLButtonElement).disabled).toBe(true);
+    checkErrorAction();
 
     // 旧版 TripData 视图（没有 v: 1）不是合法作者态
     fireEvent.change(textarea, {
@@ -224,7 +234,7 @@ describe('行程 JSON 导入页', () => {
       },
     });
     await waitFor(() => expect(screen.getByTestId('import-result').textContent).toContain('不是有效的行程数据'));
-    expect((screen.getByRole('button', { name: '确认导入' }) as HTMLButtonElement).disabled).toBe(true);
+    checkErrorAction();
 
     // 校验失败（末日没有返程交通）→ 展示具体校验信息，不能提交
     const broken: Trip = {
@@ -233,9 +243,7 @@ describe('行程 JSON 导入页', () => {
     };
     fireEvent.change(textarea, { target: { value: JSON.stringify(broken) } });
     await waitFor(() => expect(screen.getByTestId('import-result').textContent).toContain('校验未通过'));
-    expect((screen.getByRole('button', { name: '确认导入' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(fakeServer.state.drafts).toHaveLength(0);
-    expect(fakeServer.state.versions).toHaveLength(0);
+    checkErrorAction();
   });
 });
 

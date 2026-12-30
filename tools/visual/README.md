@@ -12,7 +12,7 @@
 - 每个场景截图前默认断言页面根不得横向溢出；只有声明了 `checks` 且 `targets` 匹配当前视口的场景才追加对应检查。可用检查：`visible-within-viewport`（打开的对话框、底部抽屉或提示面板完整位于视口内）、`chrome-geometry`（壳层顶栏/底栏/内容区几何与安全区）、`sticky-head-visible`（滚动后 `.sidehead` 仍吸顶）、`compact-toolbar`（工具条与筛选 chip 视觉高度 28–36px）、`fixed-import-layout`（手机导入页固定视口、单一滚动区、输入框不自滚）。动态场景通过 `tools/visual/run.mjs` 的步骤（等待就绪元素、`click`、`scrollTo`、`fill`）与 `fixtureData.ts` 的 fixture 变体生成，数据与时钟保持确定性。
 
 - `web-startup` 单独加载实际 Web 入口 HTML，校验启动提示的显示延迟与布局。
-- `receipt-long` 检查手机票据弹窗中的连续长文件名、已有票据和操作组；`conflicts-long` 检查最后一个候选提交失败后的提示归属和可见性。触控检查通过命中测试核实按钮上下边缘，导入页检查三步进度与当前步骤标记。
+- `receipt-long` 检查手机票据弹窗中的连续长文件名、已有票据和操作组；`conflicts-long` 检查最后一个候选提交失败及原位重试后的提示归属和可见性。触控检查通过命中测试核实按钮上下边缘，导入页检查三步进度、当前步骤标记及主动查看错误后的焦点和底栏遮挡。`archive-preview` 检查只读说明、时间和来源是否截断，打开恢复确认核对目标再取消，并在窄屏追加 320px 检查。
 - `settings-ai-test` 用示例地址、模型和非密钥占位符验证 AI 连接成功结果在视口内；连接测试由 fixture 返回固定结果，不发送外部请求。
 
 ## 使用
