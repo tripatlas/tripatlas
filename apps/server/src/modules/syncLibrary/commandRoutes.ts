@@ -12,6 +12,7 @@ import {
   CONTRACT_VERSION,
   RENDERER_VERSION,
   applyTripOps,
+  computeDraftPlanSync,
   fingerprintTripData,
   isDraftExpired,
   isTripV1,
@@ -47,6 +48,7 @@ import {
   type ItineraryVersionContentValue,
   type MemberProfileValue,
   type MergeState,
+  type PlanDates,
   type PlanProjection,
 } from '@tripatlas/sync';
 
@@ -1952,6 +1954,29 @@ async function buildAutoArchiveWrites(
   return { writes, autoArchiveId };
 }
 
+/** 以最终合并结果计算返回日。显式天数仅是在线计划的可选列，不是同步寄存器。 */
+function draftPlanChanges(projection: PlanProjection, explicitDays: unknown, daysAfter: number) {
+  const register = planRegisterPath('dates');
+  const dates = getProjectedRegister(projection, register);
+  if (dates.status === 'conflict') {
+    throw AppError.conflict({ reason: 'plan_dates_conflict', register }, '计划日期存在冲突，请先解决冲突再提交草稿');
+  }
+  if (projection.activeVersionStatus !== 'active' && projection.activeVersionStatus !== 'none') {
+    throw AppError.conflict({ reason: 'active_version_unresolved' }, '当前生效行程不可用，请检查版本及冲突后重试');
+  }
+  const range = dates.status === 'resolved' ? dates.value as PlanDates : undefined;
+  const current = projection.activeVersionId ? aliveProjectedContent(projection, projection.activeVersionId) : undefined;
+  const { patch } = computeDraftPlanSync(
+    { start_date: range?.from, end_date: range?.to, days: typeof explicitDays === 'number' ? explicitDays : null },
+    current?.dayCount ?? 0,
+    daysAfter,
+  );
+  return {
+    writes: patch.end_date === undefined ? [] : [{ register, value: { from: range?.from, to: patch.end_date } }],
+    days: patch.days,
+  };
+}
+
 async function buildDraftApplyInCommand(
   ctx: BoundCommandContext,
   draftId: string,
@@ -2023,6 +2048,7 @@ async function buildDraftApplyInCommand(
   }
   const trip = prepared.trip;
   const view = prepared.view;
+  const planChanges = draftPlanChanges(ctx.projection, row['plan_days'], trip.days.length);
   const derivedFromVersionId = resolveNumberedBaseId(
     ctx.projection,
     baseVersionId ?? (currentContent?.derivedFromVersionId ?? activeId),
@@ -2066,7 +2092,9 @@ async function buildDraftApplyInCommand(
   const autoArchive = await buildAutoArchiveWrites(ctx, 'draft_apply', '应用草稿前');
   const gcWrites = await snapshotGcWrites(ctx, versionId, [versionId]);
   return {
+    explicitPlanDays: planChanges.days,
     writes: [
+      ...planChanges.writes,
       { register: itineraryVersionRegisterPath(versionId, 'content'), value: content },
       { register: itineraryVersionRegisterPath(versionId, 'lifecycle'), value: { deleted: false, deletedAt: null } },
       { register: planRegisterPath('activeVersionId'), value: versionId },
@@ -2223,7 +2251,7 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
   return (async () => {
     const result = await ctx.tx.query<Record<string, unknown>>(
       `SELECT id, plan_id, version_no, base_version_id, payload, issues, source_channel, status, expires_at, adopted_version_id,
-              created_by, updated_at
+              created_by, updated_at, (SELECT days FROM plans WHERE id = drafts.plan_id) AS plan_days
        FROM drafts WHERE id = ? AND plan_id = ?`,
       [draftId, ctx.planId],
     );
@@ -2311,6 +2339,7 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
     }
     const trip = prepared.trip;
     const view = prepared.view;
+    const planChanges = draftPlanChanges(ctx.projection, row['plan_days'], trip.days.length);
     const fingerprint = fingerprintTripData(view);
     const title = trip.title.trim().length > 0 ? trip.title.trim() : '未命名行程';
     const baseVersionNo = Number(row['version_no'] ?? 0);
@@ -2356,7 +2385,9 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
       throw AppError.conflict({ reason: 'draft_state_changed', draft_id: draftId }, '草稿状态已变化，请刷新后重试');
     }
     return {
+      explicitPlanDays: planChanges.days,
       writes: [
+        ...planChanges.writes,
         { register: itineraryVersionRegisterPath(versionId, 'content'), value: content },
         {
           register: itineraryVersionRegisterPath(versionId, 'lifecycle'),

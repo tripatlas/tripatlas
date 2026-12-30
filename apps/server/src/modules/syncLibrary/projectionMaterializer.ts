@@ -30,6 +30,8 @@ type SqlExecutor = Pick<Database, 'query' | 'exec'>;
 
 /** 物化选项。 */
 export interface MaterializeServerPlanOptions {
+  /** 已有在线计划的显式天数；未设置时不改变原列。 */
+  explicitPlanDays?: number;
   /** 新建行缺少时间戳时使用的 ISO 时间。 */
   now: string;
   /** 成员账号链接：memberId → userId（来自 plan_member_accounts）。 */
@@ -222,7 +224,7 @@ async function materializePlanRow(
   await executor.exec(
     `UPDATE plans SET
        owner_user_id = ?, name = ?, origin = ?, destinations_json = ?, headcount = ?, start_date = ?,
-       end_date = ?, budget_low_cents = ?, budget_high_cents = ?, roles_json = ?, preferences_json = ?,
+       end_date = ?, days = COALESCE(?, days), budget_low_cents = ?, budget_high_cents = ?, roles_json = ?, preferences_json = ?,
        accommodation_standard = ?, notes = ?, origin_coords_json = ?, active_version_id = ?, status = ?, search_text = ?,
        public_roster_json = ?, revision = ?, deleted_at = ?, updated_at = ?
      WHERE id = ?`,
@@ -234,6 +236,7 @@ async function materializePlanRow(
       headcount,
       startDate,
       endDate,
+      options.explicitPlanDays ?? null,
       budgetLow,
       budgetHigh,
       rolesJson,

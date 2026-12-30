@@ -76,6 +76,8 @@ export interface BoundCommandContext {
 
 /** 回调返回的命令结果。 */
 export interface BoundCommandOutput {
+  /** 草稿改变行程长度时同步已有的在线计划显式天数。 */
+  explicitPlanDays?: number;
   /** 写入的寄存器（至少一个；按寄存器路径唯一）；值由操作信封校验。 */
   writes?: ReadonlyArray<{ register: string; value: unknown }>;
   /** 冲突解决声明（此时 writes 必须恰好写 resolution.register）。 */
@@ -259,6 +261,7 @@ export async function executeBoundCommand(
     const projection = projectPlan(state, spec.planId);
     if (!spec.baseline?.skip) {
       assertBoundCommandBaseline({
+        requiredTokens: spec.opType === 'draft.adopt' ? ['plan/activeVersionId', 'plan/dates'] : undefined,
         planId: spec.planId,
         state,
         projection,
@@ -374,6 +377,7 @@ export async function executeBoundCommand(
     }
     await materializeServerPlanProjection(tx, nextProjection, {
       now,
+      explicitPlanDays: output.explicitPlanDays,
       accountLinks: nextLinks,
       fallbackOwnerUserId: binding.owner_user_id,
       libraryId: library.id,

@@ -1692,7 +1692,7 @@ async function adoptBoundDraft(
     { draft_id: draftId, expected_active_version_id: expectedActive },
     String(baseline.revision),
     newId('mut'),
-    fieldBaseTokens(baseline, ['plan/activeVersionId']),
+    fieldBaseTokens(baseline, ['plan/activeVersionId', 'plan/dates']),
   );
   const version = await getVersionDetail(planId, versionIdFromResult(result));
   return { draft: await draftsApi.get(draftId), version };
@@ -1736,7 +1736,7 @@ async function applyBoundDraft(
     },
     String(baseline.revision),
     newId('mut'),
-    fieldBaseTokens(baseline, ['plan/activeVersionId']),
+    fieldBaseTokens(baseline, ['plan/activeVersionId', 'plan/dates']),
   );
   const [version, draft] = await Promise.all([
     getVersionDetail(planId, versionIdFromResult(result)),

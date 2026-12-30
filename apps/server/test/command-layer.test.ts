@@ -46,6 +46,47 @@ describe('绑定计划命令层', () => {
     await harness?.cleanup();
   });
 
+  it('旧版草稿请求不能绕过并发改期，最新基线也不能静默解决日期冲突', async () => {
+    const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '草稿并发改期');
+    const { libraryId } = await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+    const auth = `Bearer ${ownerToken}`;
+    const url = `/api/plans/${planId}/sync-commands`;
+    const draft = await harness.request().post(`/api/plans/${planId}/drafts`).set('Authorization', auth)
+      .send({ trip: buildPayload('草稿首版'), source_channel: 'manual' }).expect(201);
+    const initial = await harness.request().get(`${url}/baseline`).set('Authorization', auth).expect(200);
+    const submit = (revision: number, tokens: Record<string, string>) => harness.request().post(url)
+      .set('Authorization', auth).send({
+        command: 'draft.adopt', base_revision_id: String(revision), base_tokens: tokens,
+        payload: { draft_id: draft.body.id, expected_active_version_id: null },
+      });
+    await harness.db.transaction(async (tx) => {
+      const repo = new SyncLibraryRepository(tx);
+      const row = await repo.findState(libraryId);
+      if (!row) throw new Error('missing state');
+      const state = JSON.parse(row.state_json) as MergeState;
+      const remote = authorOp({
+        protocolVersion: SYNC_PROTOCOL_VERSION, mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        libraryId, planId, replicaId: 'remote:dates', replicaSeq: 1, actorMemberId: ownerMemberId,
+        writes: [{ register: planRegisterPath('dates'), value: { from: '2031-05-01', to: '2031-05-04' } }],
+        knowledge: { frontier: {}, sparse: [] }, maxLamport: state.maxLamport,
+      });
+      expect(applyOp(state, remote).status).toBe('applied');
+      expect(projectPlan(state, planId).registers['plan/dates']?.status).toBe('conflict');
+      await repo.upsertState({ libraryId, epoch: row.epoch, librarySeq: row.library_seq, stateJson: JSON.stringify(state), now: nowIso() });
+    });
+    const stale = await submit(initial.body.revision, { 'plan/activeVersionId': initial.body.tokens['plan/activeVersionId'] });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.details.reason).toBe('baseline_stale');
+    const latest = await harness.request().get(`${url}/baseline`).set('Authorization', auth).expect(200);
+    const blocked = await submit(latest.body.revision, latest.body.tokens);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.details.reason).toBe('plan_dates_conflict');
+    const after = await harness.request().get(`${url}/baseline`).set('Authorization', auth).expect(200);
+    expect(after.body).toEqual(latest.body);
+    const pending = await harness.request().get(`/api/drafts/${draft.body.id}`).set('Authorization', auth).expect(200);
+    expect(pending.body.status).toBe('pending');
+  });
+
   it('缺少或过期基线被拒绝，命令单事务写入并投影旧表，幂等回执不重复落操作', async () => {
     const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '基线校验计划');
     const seeded = await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
@@ -136,9 +177,10 @@ describe('绑定计划命令层', () => {
     expect(conflict.body['error']['details']['reason']).toBe('idempotency_key_conflict');
 
     const audit = await harness.db.query<{ action: string; after_snapshot: string; target_id: string }>(
-      "SELECT action, after_snapshot, target_id FROM audit_log WHERE action = 'plan.command.apply' ORDER BY id DESC",
+      "SELECT action, after_snapshot, target_id FROM audit_log WHERE action = 'plan.command.apply' AND target_id = ?",
+      [planId],
     );
-    expect(audit.rows.length).toBeGreaterThan(0);
+    expect(audit.rows).toHaveLength(1);
     expect(audit.rows[0]?.target_id).toBe(planId);
     const after = String(audit.rows[0]?.after_snapshot ?? '');
     expect(after).toContain(opId);

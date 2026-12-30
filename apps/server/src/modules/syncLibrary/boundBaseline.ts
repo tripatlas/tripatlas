@@ -64,6 +64,8 @@ export function derivePlanBaseline(projection: PlanProjection): PlanBaselineView
 
 /** 单寄存器基线令牌校验结果。 */
 export interface BaselineCheckInput {
+  /** 只在覆盖所有关联字段时才允许跳过全局版本校验。 */
+  requiredTokens?: readonly string[];
   planId: string;
   state: MergeState;
   projection: PlanProjection;
@@ -111,7 +113,9 @@ export function assertBoundCommandBaseline(input: BaselineCheckInput): void {
   // 携带字段组令牌时按字段组校验：其他寄存器（如另一台设备改的账单/成员）变化
   // 只会推进全计划 revision，不应连带拒绝本次与这些字段无关的写入。
   // 未携带字段组令牌的旧调用方仍要求全计划 revision/etag 一致。
-  const hasFieldTokens = Boolean(input.baseTokens && Object.keys(input.baseTokens).length > 0);
+  const tokens = input.baseTokens;
+  const hasFieldTokens = tokens && Object.keys(tokens).length > 0 &&
+    (input.requiredTokens ?? []).every((path) => Object.hasOwn(tokens, path));
   if (!hasFieldTokens && token !== currentEtag && token !== String(currentRevision)) {
     throw new AppError(
       409,

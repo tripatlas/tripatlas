@@ -48,7 +48,7 @@ const baseline = {
   library_seq: 3,
   revision: 7,
   projection_etag: 'sha256:etag',
-  tokens: { 'plan/activeVersionId': 'tok-active' },
+  tokens: { 'plan/activeVersionId': 'tok-active', 'plan/dates': 'tok-dates' },
   registers: {},
 };
 
@@ -151,7 +151,7 @@ describe('Web 草稿采纳命令写路径', () => {
     };
     expect(command.command).toBe('draft.adopt');
     expect(command.base_revision_id).toBe('7');
-    expect(command.base_tokens).toEqual({ 'plan/activeVersionId': 'tok-active' });
+    expect(command.base_tokens).toEqual({ 'plan/activeVersionId': 'tok-active', 'plan/dates': 'tok-dates' });
     expect(typeof command.idempotency_key).toBe('string');
     expect(command.payload).toEqual({
       draft_id: 'draft-1',
@@ -370,7 +370,7 @@ describe('Web 草稿应用与存档恢复命令写路径', () => {
       base_tokens: Record<string, string>;
     };
     expect(command.command).toBe('draft.adopt');
-    expect(command.base_tokens).toEqual({ 'plan/activeVersionId': 'tok-active' });
+    expect(command.base_tokens).toEqual({ 'plan/activeVersionId': 'tok-active', 'plan/dates': 'tok-dates' });
     expect(command.payload).toEqual({
       draft_id: 'draft-1',
       mode: 'apply',
