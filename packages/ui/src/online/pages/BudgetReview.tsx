@@ -32,13 +32,14 @@ function paid(row: ReviewAmounts): string {
   return row.totals.map(({ currency, cents }) => original(cents, currency)).join(' · ');
 }
 
+/** 阶段与项目共用比较口径：方向与绝对金额一起强调，持平不重复零值，不可比时说明原因。 */
 function Amounts({ row }: { row: ReviewAmounts }): JSX.Element {
   return <span className="ta-review__amounts">
     <span>{row.budget === null ? '未设预算' : `预算 ${money(row.budget)}`}</span>
     {row.bills.length > 0 && <span>已关联 <b>{paid(row)}</b></span>}
-    {row.difference !== null ? <span>
-      {row.difference > 0 ? '超出预算' : row.difference < 0 ? '低于预算' : '与预算持平'} · <strong>相差 {row.difference > 0 ? '+' : ''}{money(row.difference)}</strong>
-    </span>
+    {row.difference !== null ? <strong>
+      {row.difference === 0 ? '与预算持平' : `${row.difference > 0 ? '超出预算' : '低于预算'} ${money(Math.abs(row.difference))}`}
+    </strong>
       : row.reason && <span>{row.reason}</span>}
   </span>;
 }

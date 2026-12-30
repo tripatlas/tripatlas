@@ -7,19 +7,20 @@ import { BudgetReview } from '../src/online/pages/BudgetReview.js';
 import { buildEmptyTrip } from '../src/online/lib/emptyTrip.js';
 import { createStubServices } from './support/serviceStubs.js';
 
+const comparison = /超出预算|低于预算|与预算持平|相差/;
 const bill: Expense = {
   id: 'ride', occurred_on: '2026-01-02', phase_auto: true, category: '当地交通', payment_method: '现金',
   payer_id: 'm', amount: 72000, currency: 'CNY', unit_basis: 'per_group', split_mode: 'equal',
   participants: ['m'], shares: { m: 72000 }, budget_item_id: 'car', note: '机场接驳',
 };
 
-function mount(rows: Expense[], bound = false) {
+function mount(rows: Expense[], { bound = false, hasBudget = true } = {}) {
   const services = createStubServices(async () => { throw new Error('unexpected request'); });
   const list = vi.fn(async () => rows);
   services.expenses.listExpensesAll = list;
   const data = buildEmptyTrip();
   data.days = [{ day_no: 1, title: '出发', date: '2026-01-02', place_keys: [], slots: { morning: '', afternoon: '', evening: '' } }];
-  data.budget_items = [{ id: 'car', item: '包车', category: '当地交通', day_no: 1, low: 500, high: 700 }];
+  data.budget_items = hasBudget ? [{ id: 'car', item: '包车', category: '当地交通', day_no: 1, low: 500, high: 700 }] : [];
   const host = document.createElement('div');
   host.innerHTML = '<section id="costpanel"><div class="ovcard"></div></section>';
   document.body.append(host);
@@ -40,12 +41,45 @@ describe('行程预算复盘', () => {
     const phase = await screen.findByText('海口');
     fireEvent.click(phase);
     expect(screen.getByText(/包车/)).toBeTruthy();
-    expect(screen.getAllByText('相差 +¥120')).toHaveLength(2);
+    expect(screen.getAllByText('超出预算 ¥120')).toHaveLength(2);
     expect(screen.getByText(/未关联支出/).textContent).toContain('¥38');
     fireEvent.click(screen.getByRole('button', { name: /机场接驳/ }));
     const detail = await screen.findByTestId('expense-detail');
     expect(within(detail).getByText('机场接驳')).toBeTruthy();
     expect(within(detail).queryByText('夜宵')).toBeNull();
+  });
+
+  it.each([
+    [58600, '低于预算 ¥14'],
+    [60000, '与预算持平'],
+  ] as const)('已关联 %i 分时，阶段和项目均显示「%s」', async (amount, result) => {
+    mount([{ ...bill, amount, shares: { m: amount } }]).open();
+    fireEvent.click(await screen.findByText('海口'));
+    expect(screen.getAllByText(result)).toHaveLength(2);
+    expect(document.body.textContent).not.toContain('相差');
+  });
+
+  it('未设预算时账单仍列入未关联支出，不显示差额', async () => {
+    mount([bill], { hasBudget: false }).open();
+    await screen.findByText('未设预算');
+    expect(screen.getByText(/未关联支出/).textContent).toContain('¥720');
+    expect(document.body.textContent).not.toMatch(comparison);
+  });
+
+  it('没有账单时不把整个预算当成节省金额', async () => {
+    mount([]).open();
+    fireEvent.click(await screen.findByText('海口'));
+    expect(screen.getAllByText('尚无关联账单')).toHaveLength(2);
+    expect(document.body.textContent).not.toMatch(comparison);
+  });
+
+  it('多币种按原币列出，阶段和项目分别说明不可比原因', async () => {
+    mount([bill, { ...bill, id: 'usd', currency: 'USD', amount: 1400, shares: { m: 1400 } }]).open();
+    fireEvent.click(await screen.findByText('海口'));
+    expect(screen.getAllByText(/¥720 .* USD 14/)).toHaveLength(2);
+    expect(screen.getByText('范围或币种不同')).toBeTruthy();
+    expect(screen.getByText('币种不同')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(comparison);
   });
 
   it('加载失败可重试，份额裁剪时不出现原单或推算金额', async () => {
@@ -54,14 +88,15 @@ describe('行程预算复盘', () => {
     open();
     fireEvent.click(await screen.findByRole('button', { name: '重新加载' }));
     await screen.findByText(/无法读取完整账单/);
-    expect(document.body.textContent).not.toMatch(/机场接驳|¥720|相差/);
+    expect(document.body.textContent).not.toMatch(/机场接驳|¥720/);
+    expect(document.body.textContent).not.toMatch(comparison);
   });
 
   it('存在尚未计入的冲突账单时不计算差额', async () => {
-    const { services, open } = mount([bill], true);
+    const { services, open } = mount([bill], { bound: true });
     services.plans.listSyncConflicts = async () => [{ conflictId: 'c', planId: 'plan', register: 'expense/e/revision', candidates: [] }];
     open();
     await screen.findByText(/账单冲突尚未解决/);
-    expect(screen.queryByText(/相差/)).toBeNull();
+    expect(document.body.textContent).not.toMatch(comparison);
   });
 });
