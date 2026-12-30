@@ -8,21 +8,24 @@ import type {
   ItineraryVersionDetail,
   ItineraryVersionSummary,
   Member,
+  MemberRole,
   OnlineItineraryBundle,
   OnlinePlanDetail,
   OnlinePlanSummary,
   OnlineSyncConflict,
   Plan,
   Session,
-  TripData,
 } from '@tripatlas/core/contracts';
 import { diffTrips } from '@tripatlas/core/edit';
+import { computeExpenseAmountCny, computeExpenseShares } from '@tripatlas/core/expenses';
 import { settleExpenses } from '@tripatlas/core/split';
 import { compileStoredTrip } from '@tripatlas/core/trip';
+import type { TripData } from '@tripatlas/core/types';
 import type { Trip, TripPlaceType } from '@tripatlas/core';
 import type { OnlinePublicPlanDTO, OnlineServices } from '@tripatlas/ui/online';
 
 import rawReference from '../../../apps/web/test/support/data/fixtures/reference-sample.json';
+import { expenseScenario } from '../../fixtures/expenseScenario.mjs';
 
 export const FIXTURE_SESSION: Session = {
   token: 'visual-fixture-token',
@@ -48,7 +51,7 @@ export const FIXTURE_PARTICIPANT_SESSION: Session = {
   },
 };
 
-export const FIXTURE_PLAN: OnlinePlanSummary = {
+const FIXTURE_PLAN: Omit<OnlinePlanSummary, 'expense_total_cents'> = {
   id: 'p1',
   title: '云岭九日行程',
   origin: '青川',
@@ -60,7 +63,6 @@ export const FIXTURE_PLAN: OnlinePlanSummary = {
   budget_max: 5200,
   my_role: 'owner',
   latest_version_no: 1,
-  expense_total_cents: 43200,
   budget_estimate_yuan: 4380,
 };
 
@@ -79,12 +81,16 @@ export function createFixtureSession(mode: VisualFixtureMode = 'default'): Sessi
   return mode === 'profile-participant' || mode === 'conflicts-denied' ? FIXTURE_PARTICIPANT_SESSION : FIXTURE_SESSION;
 }
 
-export function createFixtureServices(mode: VisualFixtureMode = 'default', dayCount?: 1 | 30): OnlineServices {
+export function createFixtureServices(
+  mode: VisualFixtureMode = 'default',
+  dayCount?: 1 | 30,
+): OnlineServices {
   const listPlans = async (): Promise<OnlinePlanSummary[]> => {
     if (mode === 'plans-empty') return [];
     if (mode === 'plans-error') throw new Error('无法连接服务，请检查网络后重试');
     if (mode === 'plans-loading') return await new Promise<OnlinePlanSummary[]>(() => undefined);
-    return [FIXTURE_PLAN];
+    const expense_total_cents = expenses.reduce((total, expense) => total + (expense.amount_cny ?? expense.amount), 0);
+    return [{ ...FIXTURE_PLAN, expense_total_cents }];
   };
   const tripData = structuredClone(rawReference) as unknown as TripData;
 
@@ -297,7 +303,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default', dayCo
         days: tripData.meta.days,
         nights: tripData.meta.nights,
       },
-      members: [{ display_name: '小林' }, { display_name: '阿青' }, { display_name: '小周' }],
+      members: expenseScenario.members.map(({ display_name }) => ({ display_name })),
     },
     itinerary: {
       contract_version: tripData.contract_version,
@@ -329,81 +335,36 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default', dayCo
     },
   };
 
-  const members = [
-    {
-      id: 'm1',
-      user_id: 'u1',
-      plan_id: 'p1',
-      display_name: '小林',
-      role: 'owner',
-      contact: '',
-      joined_at: '2031-04-01T00:00:00.000Z',
-      status: 'active',
-    },
-    {
-      id: 'm2',
-      user_id: 'u2',
-      plan_id: 'p1',
-      display_name: '阿青',
-      role: 'admin',
-      contact: '',
-      joined_at: '2031-04-02T00:00:00.000Z',
-      status: 'active',
-    },
-    {
-      id: 'm3',
-      user_id: 'u3',
-      plan_id: 'p1',
-      display_name: '小周',
-      role: 'participant',
-      contact: '',
-      joined_at: '2031-04-03T00:00:00.000Z',
-      status: 'active',
-    },
-  ] as unknown as Member[];
-
-  let expenses = [
-    {
-      id: 'e1',
-      ...(mode === 'receipt-long' ? { receipts: ['r1'] } : {}),
-      occurred_on: '2031-05-01',
-      created_at: '2031-05-01T05:30:00.000Z',
-      phase_auto: true,
-      category: '餐饮',
-      payment_method: '微信',
-      payer_id: 'm1',
-      amount: 26800,
-      amount_cny: 26800,
-      currency: 'CNY',
-      unit_basis: 'total',
-      unit_price: 26800,
-      quantity: 1,
-      split_mode: 'equal',
-      participants: ['m1', 'm2', 'm3'],
-      shares: { m1: 8934, m2: 8933, m3: 8933 },
-      note: '青川老街午餐',
-    },
-    {
-      id: 'e2',
-      ...(mode === 'budget-review' && { budget_item_id: baseTripData.budget_items[0]!.id }),
-      occurred_on: '2031-05-02',
-      created_at: '2031-05-02T02:15:00.000Z',
-      phase_auto: true,
-      category: '交通',
-      payment_method: '支付宝',
-      payer_id: 'm2',
-      amount: 16400,
-      amount_cny: 16400,
-      currency: 'CNY',
-      unit_basis: 'total',
-      unit_price: 16400,
-      quantity: 1,
-      split_mode: 'equal',
-      participants: ['m1', 'm2', 'm3'],
-      shares: { m1: 5467, m2: 5467, m3: 5466 },
-      note: '云岭景区接驳',
-    },
-  ] as unknown as Expense[];
+  const members: Member[] = expenseScenario.members.map((member, index) => ({
+    ...member,
+    id: `m${index + 1}`,
+    user_id: `u${index + 1}`,
+    plan_id: 'p1',
+    contact: 'none',
+    joined_at: `2031-04-0${index + 1}T00:00:00.000Z`,
+    status: 'active',
+  }));
+  const memberIds = members.map(({ id }) => id);
+  const memberIdByRole = new Map<MemberRole, string>(members.map(({ role, id }) => [role, id]));
+  const billMetadata = {
+    lunch: { id: 'e1', created_at: '2031-05-01T05:30:00.000Z' },
+    shuttle: { id: 'e2', created_at: '2031-05-02T02:15:00.000Z' },
+  };
+  let expenses: Expense[] = expenseScenario.bills.map(({ key, payerRole, input }) => {
+    const payer_id = memberIdByRole.get(payerRole);
+    if (!payer_id) throw new Error(`视觉账单找不到付款人成员：${payerRole}`);
+    const amount_cny = computeExpenseAmountCny(input.amount, null);
+    return {
+      ...input,
+      ...billMetadata[key],
+      ...(key === 'lunch' && mode === 'receipt-long' ? { receipts: ['r1'] } : {}),
+      ...(key === 'shuttle' && mode === 'budget-review' ? { budget_item_id: baseTripData.budget_items[0]!.id } : {}),
+      payer_id,
+      amount_cny,
+      participants: [...memberIds],
+      shares: computeExpenseShares({ ...input, amount_cny }, memberIds, memberIds, memberIds),
+    };
+  });
   const getSettlement = () => {
     const settlement = settleExpenses(expenses);
     const balances = members.map(({ id }) => ({
@@ -453,7 +414,6 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default', dayCo
       is_active: false,
       archive_kind: 'named',
       archive_name: '出发前的版本',
-      archive_trigger: null,
     };
     const archiveAutoSummary: ItineraryVersionSummary = {
       id: 'archive-visual-auto',
@@ -478,7 +438,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default', dayCo
       deleteItineraryVersion: unsupported,
       listArchives: async () => [archiveAutoSummary, archiveSummary],
       createArchive: async () => versionDetail,
-      promoteArchive: async () => archiveSummary,
+      promoteArchive: async () => ({ ...versionDetail, ...archiveSummary }),
       restoreArchive: async () => ({ version: versionDetail, auto_archive_id: 'archive-visual-auto' }),
       deleteArchive: async () => undefined,
     };
@@ -563,7 +523,7 @@ export function createFixtureServices(mode: VisualFixtureMode = 'default', dayCo
       getSettlementSnapshot: async () => getSettlement(),
       createExpense: unsupported,
       updateExpense: unsupported,
-      deleteExpense: async (_planId, expenseId) => {
+      deleteExpense: async (_planId: string, expenseId: string) => {
         expenses = expenses.filter((expense) => expense.id !== expenseId);
       },
       restoreExpense: unsupported,

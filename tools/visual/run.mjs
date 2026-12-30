@@ -15,6 +15,7 @@
  *   node tools/visual/run.mjs --page=plans,import
  * 本地可用 VISUAL_CHANNEL=msedge 使用系统 Edge 快速预览（不要用 Edge 生成 CI 基线）。
  */
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -25,6 +26,7 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';
 
+import { expenseScenario } from '../fixtures/expenseScenario.mjs';
 import { resolveVisualRunTimeoutMs } from './config.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -128,6 +130,7 @@ const PAGES = [
     path: '/plans',
     ready: '[data-testid="plan-card-p1"]',
     targets: STANDARD_TARGETS,
+    checks: [{ type: 'plan-expense-total' }],
   },
   {
     name: 'itinerary',
@@ -205,6 +208,7 @@ const PAGES = [
       workspaceChromeCheck(),
       { type: 'visible-within-viewport', selector: '[data-testid="add-expense"]' },
       { type: 'visible-within-viewport', selector: '[data-testid^="expense-card-"], [data-testid^="expense-row-"]' },
+      { type: 'expense-ledger' },
       mobileHeaderCheck({
         header: '.ta-plan-topbar',
         back: '.ta-plan-back--mobile',
@@ -1061,10 +1065,98 @@ async function runChromeGeometryCheck(page, check) {
   }
 }
 
+// 只格式化手算期望，不调用被测的金额格式化函数。
+function expectedYuan(cents, fixed = false) {
+  const yuan = (cents / 100).toFixed(2);
+  return `¥${fixed ? yuan : yuan.replace(/\.00$/, '')}`;
+}
+
+async function assertVisibleText(scope, text) {
+  await scope.getByText(text, { exact: true }).waitFor({ state: 'visible', timeout: 3000 });
+}
+
+async function checkExpenseLedger(page, mobile) {
+  const { members, expected } = expenseScenario;
+  const nameByRole = Object.fromEntries(members.map(({ role, display_name }) => [role, display_name]));
+  const assertDetail = async (bill, expenseId) => {
+    const row = page.getByTestId(`expense-${mobile ? 'card' : 'row'}-${expenseId}`);
+    const billExpected = expected.bills[bill];
+    const total = expectedYuan(billExpected.amountCents, true);
+    await assertVisibleText(row, total);
+    await assertVisibleText(row, `我承担 ${expectedYuan(billExpected.shares.owner, true)}`);
+    await (mobile ? row : row.getByRole('button').filter({ hasText: total })).click();
+    const detail = page.getByTestId('expense-detail');
+    await assertVisibleText(detail.locator('.ta-bill-detail__total'), total);
+    for (const { role, display_name } of members) {
+      const share = detail.locator('.ta-bill-pair').filter({
+        has: page.getByText(new RegExp(`^${display_name}(?:（我）)?(?: · 含尾差 1 分)?$`)),
+      });
+      await assertVisibleText(share, expectedYuan(billExpected.shares[role], true));
+    }
+    await page.getByRole('button', { name: '返回账单', exact: true }).click();
+    await detail.waitFor({ state: 'hidden', timeout: 3000 });
+  };
+
+  if (mobile) {
+    const compact = page.locator('.ta-ledger__compact');
+    await assertVisibleText(compact, `全程共同支出 ${expectedYuan(expected.totalCents, true)}`);
+    await assertVisibleText(compact, expectedYuan(expected.totalCents, true));
+    await compact.getByRole('button', { name: '查看结算' }).click();
+  }
+  const summary = page.locator('.ta-expense-page__summary');
+  await assertVisibleText(summary.getByText('团队总支出（全部记录金额）', { exact: true }).locator('+ div'), expectedYuan(expected.totalCents));
+  await assertVisibleText(summary.getByText('全部记录人均（÷3）', { exact: true }).locator('+ div'), expectedYuan(expected.averageCents));
+
+  const panel = page.getByTestId('settlement-panel');
+  for (const { role, display_name } of members) {
+    const row = panel.locator('.ta-settle-grid > div').filter({
+      has: page.getByText(display_name, { exact: true }),
+    });
+    const cells = row.locator(':scope > div');
+    const net = expected.net[role];
+    for (const [index, text] of [
+      display_name,
+      expectedYuan(expected.due[role]),
+      expectedYuan(expected.paid[role]),
+      `${net > 0 ? '应收' : '应付'} ${expectedYuan(Math.abs(net))}`,
+    ].entries()) {
+      await assertVisibleText(cells.nth(index), text);
+    }
+  }
+  const transfers = panel.getByRole('listitem');
+  const expectedTransfers = expected.transfers.map(({ from, to, amount }) =>
+    `${nameByRole[from]} → ${nameByRole[to]} ${expectedYuan(amount)}`);
+  for (const transfer of expectedTransfers) await assertVisibleText(panel, transfer);
+  assert.deepEqual(await transfers.allInnerTexts(), expectedTransfers, '结算建议须逐笔匹配手算结果');
+  if (mobile) {
+    await page.getByRole('button', { name: '收起结算' }).click();
+    await panel.waitFor({ state: 'hidden', timeout: 3000 });
+  }
+
+  await assertDetail('lunch', 'e1');
+  await assertDetail('shuttle', 'e2');
+}
+
 async function runLayoutChecks(page, pageDef, targetName) {
   const checks = [...DEFAULT_CHECKS, ...(pageDef.checks ?? [])];
   for (const check of checks) {
     if (check.targets && !check.targets.includes(targetName)) continue;
+    if (check.type === 'plan-expense-total') {
+      await assertVisibleText(page.getByTestId('plan-card-p1'), `团队支出 ${expectedYuan(expenseScenario.expected.totalCents)}`);
+      continue;
+    }
+    if (check.type === 'expense-ledger') {
+      // 展开结算、打开详情会改变滚动和焦点；在独立页面断言，不打扰原截图。
+      const ledger = await page.context().newPage();
+      try {
+        await ledger.goto(page.url());
+        await ledger.waitForSelector(pageDef.readyAfter, { timeout: 15000 });
+        await checkExpenseLedger(ledger, MOBILE_TARGETS.includes(targetName));
+      } finally {
+        await ledger.close();
+      }
+      continue;
+    }
     if (check.type === 'no-horizontal-overflow') {
       const metrics = await page.evaluate(() => {
         const doc = document.documentElement;
