@@ -159,6 +159,37 @@ async function confirmImport(): Promise<void> {
 }
 
 describe('共享在线页面 · 行程 JSON 导入', () => {
+  it('长 JSON 校验失败不打断输入，主动查看才定位错误，修正后恢复导入和保存', async () => {
+    const services = makeServices();
+    renderImport(services);
+    await screen.findByText(/当前计划尚无行程/);
+    const textarea = screen.getByRole('textbox', { name: '行程 JSON' });
+    const valid = JSON.stringify({ trip: TRIP }, null, 2);
+    act(() => textarea.focus());
+    fireEvent.change(textarea, { target: { value: valid.replace(/\n}$/, ',\n}') } });
+    const alert = within(screen.getByTestId('import-result')).getByRole('alert');
+    const scroll = vi.fn();
+    alert.scrollIntoView = scroll;
+    expect(document.activeElement).toBe(textarea);
+    expect(textarea.getAttribute('aria-invalid')).toBe('true');
+    expect(textarea.getAttribute('aria-describedby')?.split(' ')).toContain(alert.id);
+    fireEvent.click(screen.getByRole('button', { name: '查看错误' }));
+    expect(document.activeElement).toBe(alert);
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(services.drafts.createDraft).not.toHaveBeenCalled();
+    expect(services.drafts.adoptDraft).not.toHaveBeenCalled();
+
+    act(() => textarea.focus());
+    fireEvent.change(textarea, { target: { value: valid } });
+    expect(document.activeElement).toBe(textarea);
+    expect(textarea.getAttribute('aria-invalid')).toBe('false');
+    expect(screen.queryByRole('button', { name: '查看错误' })).toBeNull();
+    expect(screen.getByTestId('import-preview-title').textContent).toBe('大理三日');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '先存草稿' }).disabled).toBe(false);
+    await confirmImport();
+    expect(await screen.findByText('行程页落点')).toBeTruthy();
+  });
+
   it('只通过注入服务读取计划、以行程作者态创建并采纳草稿后跳转行程页', async () => {
     const services = makeServices();
     renderImport(services);

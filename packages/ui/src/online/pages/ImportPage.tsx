@@ -72,6 +72,7 @@ export function ImportPage(): JSX.Element {
   // 旋转后宽度可能越过桌面断点，触屏仍应只滚动页面而不是在文本框中嵌套滚动。
   const expandInput = useMediaQuery('(max-width: 768px), (any-pointer: coarse)');
   const [text, setText] = useState('');
+  const validationError = useRef<HTMLDivElement>(null);
   const [fileName, setFileName] = useState('');
   const fileReadSequence = useRef(0);
   const [reading, setReading] = useState(false);
@@ -165,6 +166,8 @@ export function ImportPage(): JSX.Element {
       };
     }
   }, [text, planContext]);
+
+  const invalid = parsed?.ok === false;
 
   const handlePickFile = useCallback(async (): Promise<void> => {
     const sequence = ++fileReadSequence.current;
@@ -381,7 +384,12 @@ export function ImportPage(): JSX.Element {
               setText(event.target.value);
             }}
             placeholder="粘贴完整行程 JSON（包含标题、地点与每日安排）"
-            inputProps={{ 'data-testid': 'import-input', 'aria-label': '行程 JSON', 'aria-describedby': 'import-active-hint' }}
+            error={invalid}
+            inputProps={{
+              'data-testid': 'import-input',
+              'aria-label': '行程 JSON',
+              'aria-describedby': invalid ? 'import-active-hint import-validation-error' : 'import-active-hint',
+            }}
           />
         </Paper>
 
@@ -427,7 +435,7 @@ export function ImportPage(): JSX.Element {
                 ) : null}
               </>
             ) : (
-              <Alert severity="error" role="alert">
+              <Alert ref={validationError} id="import-validation-error" tabIndex={-1} severity="error" role="alert">
                 {parsed.message}
               </Alert>
             )}
@@ -494,7 +502,19 @@ export function ImportPage(): JSX.Element {
       </div>
 
       <div className="ta-import-actionbar">
-        {!saved && (activeStatus !== 'ready' || activeVersionId === null) ? (
+        {invalid ? (
+          <Button
+            variant="outlined"
+            color="error"
+            aria-controls="import-validation-error"
+            onClick={() => {
+              validationError.current?.focus({ preventScroll: true });
+              validationError.current?.scrollIntoView?.({ block: 'center' });
+            }}
+          >
+            查看错误
+          </Button>
+        ) : !saved && (activeStatus !== 'ready' || activeVersionId === null) ? (
           <Button
             variant="contained"
             disabled={!canWrite || busy || reading || !parsed?.ok || activeStatus !== 'ready'}
@@ -504,20 +524,22 @@ export function ImportPage(): JSX.Element {
             {busy ? '正在导入…' : '确认导入'}
           </Button>
         ) : null}
-        <Button
-          variant={activeVersionId ? 'contained' : 'outlined'}
-          disabled={!canWrite || busy || reading || !parsed?.ok || activeStatus !== 'ready'}
-          onClick={() => void submit('draft')}
-          data-testid="import-save-draft"
-        >
-          {busy
-            ? '正在保存…'
-            : saved
-              ? '查看草稿'
-              : activeVersionId
-                ? '生成草稿并去确认'
-                : '先存草稿'}
-        </Button>
+        {!invalid ? (
+          <Button
+            variant={activeVersionId ? 'contained' : 'outlined'}
+            disabled={!canWrite || busy || reading || !parsed?.ok || activeStatus !== 'ready'}
+            onClick={() => void submit('draft')}
+            data-testid="import-save-draft"
+          >
+            {busy
+              ? '正在保存…'
+              : saved
+                ? '查看草稿'
+                : activeVersionId
+                  ? '生成草稿并去确认'
+                  : '先存草稿'}
+          </Button>
+        ) : null}
       </div>
     </div>
   );
