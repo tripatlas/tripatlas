@@ -1912,46 +1912,47 @@ async function run() {
 
     for (const target of targets) {
       ensureRunning();
-      const context = await browser.newContext({
-        viewport: target.viewport,
-        deviceScaleFactor: 1,
-        locale: 'zh-CN',
-        timezoneId: 'Asia/Shanghai',
-        colorScheme: 'light',
-        reducedMotion: 'reduce',
-        serviceWorkers: 'block',
-      });
-      await context.addInitScript(({ fixedTime }) => {
-        const fixed = new Date(fixedTime).valueOf();
-        class FixedDate extends Date {
-          constructor(...args) {
-            if (args.length === 0) super(fixed);
-            else super(...args);
-          }
-          static now() {
-            return fixed;
-          }
-        }
-        Object.defineProperty(window, 'Date', { value: FixedDate });
-        let seed = 20310501;
-        Math.random = () => {
-          seed = (seed * 1664525 + 1013904223) >>> 0;
-          return seed / 0x100000000;
-        };
-      }, { fixedTime: FIXED_TIME });
-
-      await context.route('**/*', (route) => {
-        const requestUrl = route.request().url();
-        if (requestUrl.startsWith(url) || requestUrl.startsWith('data:') || requestUrl.startsWith('blob:')) {
-          void route.continue();
-        } else {
-          void route.abort();
-        }
-      });
-
+      // Playwright 时钟作用于整个 context，关闭单页不会解除暂停。按场景隔离计时器和存储。
       for (const pageDef of pages) {
         ensureRunning();
         if (Array.isArray(pageDef.targets) && !pageDef.targets.includes(target.name)) continue;
+        const context = await browser.newContext({
+          viewport: target.viewport,
+          deviceScaleFactor: 1,
+          locale: 'zh-CN',
+          timezoneId: 'Asia/Shanghai',
+          colorScheme: 'light',
+          reducedMotion: 'reduce',
+          serviceWorkers: 'block',
+        });
+        await context.addInitScript(({ fixedTime }) => {
+          const fixed = new Date(fixedTime).valueOf();
+          class FixedDate extends Date {
+            constructor(...args) {
+              if (args.length === 0) super(fixed);
+              else super(...args);
+            }
+            static now() {
+              return fixed;
+            }
+          }
+          Object.defineProperty(window, 'Date', { value: FixedDate });
+          let seed = 20310501;
+          Math.random = () => {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            return seed / 0x100000000;
+          };
+        }, { fixedTime: FIXED_TIME });
+
+        await context.route('**/*', (route) => {
+          const requestUrl = route.request().url();
+          if (requestUrl.startsWith(url) || requestUrl.startsWith('data:') || requestUrl.startsWith('blob:')) {
+            void route.continue();
+          } else {
+            void route.abort();
+          }
+        });
+
         const page = await context.newPage();
         const pageErrors = [];
         page.on('pageerror', (error) => pageErrors.push(error.message));
@@ -2055,10 +2056,9 @@ async function run() {
             detail: error instanceof Error ? error.message : String(error),
           });
         } finally {
-          await page.close().catch(() => undefined);
+          await context.close().catch(() => undefined);
         }
       }
-      await context.close().catch(() => undefined);
     }
   } finally {
     clearTimeout(timer);
