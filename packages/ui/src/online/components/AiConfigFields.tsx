@@ -5,7 +5,8 @@
  * 这样任何 OpenAI 兼容网关都能通过「自定义」接入。模型列表由服务端代为请求，
  * 页面不直接携带 Key 访问供应商。
  */
-import { useEffect, useState, type InputHTMLAttributes } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes } from 'react';
+import { aiReasoningDefaultLabel } from '@tripatlas/core';
 import Button from '@mui/material/Button';
 import ListSubheader from '@mui/material/ListSubheader';
 import MenuItem from '@mui/material/MenuItem';
@@ -223,6 +224,18 @@ export function AiConfigFields({
   const [models, setModels] = useState<AiModelOption[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const modelsRequest = useRef(0);
+  const switchingModelEndpoint = useRef(false);
+  const resetModels = (keepList = false): void => {
+    modelsRequest.current++;
+    if (!keepList) setModels([]);
+    setModelsLoading(false);
+    setModelsError(null);
+  };
+  useLayoutEffect(() => {
+    resetModels(switchingModelEndpoint.current);
+    switchingModelEndpoint.current = false;
+  }, [value.protocol, value.base_url, value.api_key, hasSavedKey, keyHint]);
   const [reasoningResetNotice, setReasoningResetNotice] = useState<string | null>(null);
   const presetValue = chosenPreset ?? matchPreset(value);
   const currentPreset = AI_PRESETS.find((preset) => preset.id === presetValue) ?? AI_PRESETS[AI_PRESETS.length - 1]!;
@@ -267,8 +280,7 @@ export function AiConfigFields({
 
   const pickPreset = (id: string): void => {
     setChosenPreset(id);
-    setModels([]);
-    setModelsError(null);
+    resetModels();
     const preset = AI_PRESETS.find((item) => item.id === id);
     if (!preset || preset.id === 'custom') return;
     patchValue({ protocol: preset.protocol, base_url: preset.base_url });
@@ -284,6 +296,7 @@ export function AiConfigFields({
       setModelsError('请先填写 API Key。');
       return;
     }
+    const request = ++modelsRequest.current;
     setModelsLoading(true);
     setModelsError(null);
     try {
@@ -292,19 +305,27 @@ export function AiConfigFields({
         base_url: value.base_url.trim(),
         ...(value.api_key.trim() ? { api_key: value.api_key.trim() } : {}),
       });
-      setModels(list);
+      if (request !== modelsRequest.current) return;
+      setModels(list.map((item) => ({
+        ...item,
+        protocol: item.protocol ?? value.protocol,
+        base_url: item.base_url ?? value.base_url.trim(),
+      })));
       if (list.length === 0) setModelsError('服务商没有返回可用模型，可手动填写模型名称。');
     } catch (cause) {
+      if (request !== modelsRequest.current) return;
       setModels([]);
       setModelsError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setModelsLoading(false);
+      if (request === modelsRequest.current) setModelsLoading(false);
     }
   };
 
   const pickModel = (id: string): void => {
     const picked = models.find((item) => item.id === id);
     if (!picked) return;
+    // 同一网关的模型列表可跨协议入口切换，保留可供切回的其他模型。
+    switchingModelEndpoint.current = picked.protocol !== value.protocol || picked.base_url !== value.base_url;
     patchValue({
       model: picked.id,
       ...(picked.protocol ? { protocol: picked.protocol } : {}),
@@ -317,7 +338,11 @@ export function AiConfigFields({
     presets: AI_PRESETS.filter((preset) => preset.category === category.id),
   })).filter((group) => group.presets.length > 0);
 
-  const reasoningLabel =
+  const currentModel = models.find((item) => item.id === value.model.trim() &&
+    item.protocol === value.protocol && item.base_url === value.base_url.trim());
+  const defaultLabel = aiReasoningDefaultLabel(reasoningInput, currentModel?.default_reasoning_effort);
+  const responseEffort = value.protocol === 'anthropic_messages' && reasoningEffort !== 'provider_default' && reasoningEffort !== 'none';
+  const reasoningLabel = reasoningEffort === 'provider_default' ? defaultLabel :
     reasoningCapability.options.find((option) => option.value === reasoningEffort)?.label ?? aiReasoningEffortLabel(reasoningEffort);
   const maxTokensSummary =
     value.max_tokens_mode === 'auto'
@@ -368,8 +393,6 @@ export function AiConfigFields({
           value={value.protocol}
           onChange={(event) => {
             setChosenPreset(null);
-            setModels([]);
-            setModelsError(null);
             patchValue({ protocol: event.target.value as AiProtocol });
           }}
           disabled={disabled}
@@ -390,8 +413,6 @@ export function AiConfigFields({
         value={value.base_url}
         onChange={(event) => {
           setChosenPreset(null);
-          setModels([]);
-          setModelsError(null);
           patchValue({ base_url: event.target.value });
         }}
         disabled={disabled}
@@ -453,11 +474,7 @@ export function AiConfigFields({
           type="password"
           label="API Key"
           value={value.api_key}
-          onChange={(event) => {
-            setModels([]);
-            setModelsError(null);
-            onChange({ api_key: event.target.value });
-          }}
+          onChange={(event) => onChange({ api_key: event.target.value })}
           disabled={disabled}
           placeholder={hasSavedKey ? `已保存（${keyHint ?? '••••'}），留空沿用` : '填写 API Key'}
           helperText={hasSavedKey ? '留空表示保留已保存的 Key，填写则替换' : '保存后只显示末四位，请妥善保管完整密钥'}
@@ -483,7 +500,7 @@ export function AiConfigFields({
           <span className="ta-config-advanced__summary">
             {catalogLoading ? '正在读取思考强度选项…' : advancedCustomized
               ? `思考强度：${reasoningLabel} · 输出 ${maxTokensSummary} · 超时 ${timeoutSummary}`
-              : reasoningCapability.supported ? '思考强度：默认' : '跟随模型默认'}
+              : `思考强度：${reasoningLabel}`}
           </span>
           <span className="ta-config-advanced__toggle">
             <span className="ta-config-advanced__toggle-label ta-config-advanced__toggle-label--closed">
@@ -519,13 +536,19 @@ export function AiConfigFields({
           disabled={disabled || catalogLoading || !reasoningCapability.supported}
           helperText={catalogLoading ? '正在读取模型目录…' : preserveEffort
             ? '暂时无法核对已保存的思考强度，已保留原值。请重新加载模型目录。'
-            : reasoningCapability.hint}
-          SelectProps={{ inputProps: { 'data-testid': `${testIdPrefix}-reasoning-effort` } }}
+            : responseEffort ? '调整响应投入，不会主动开启扩展思考。' : reasoningCapability.hint}
+          SelectProps={{
+            inputProps: { 'data-testid': `${testIdPrefix}-reasoning-effort` },
+            sx: { '& .MuiSelect-select.MuiSelect-select': { whiteSpace: 'normal', overflowWrap: 'anywhere', height: 'auto' } },
+            MenuProps: {
+              MenuListProps: { sx: { '& .MuiMenuItem-root': { whiteSpace: 'normal', overflowWrap: 'anywhere' } } },
+            },
+          }}
         >
           {preserveEffort && <MenuItem disabled value={reasoningEffort}>{reasoningLabel}</MenuItem>}
           {reasoningCapability.options.map((option) => (
             <MenuItem key={option.value} value={option.value}>
-              {option.label}
+              {option.value === 'provider_default' ? defaultLabel : option.label}
             </MenuItem>
           ))}
         </TextField>

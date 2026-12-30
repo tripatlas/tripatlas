@@ -93,6 +93,27 @@ function profileStub(initial: AiConfigProfileView) {
 }
 
 describe('AI 配置 · 使用模型目录解析思考强度', () => {
+  it.each(['platform', 'personal'] as const)('%s 同地址同模型的配置不共享站点默认值，保存仍跟随供应商', async (scope) => {
+    const second = { ...PROFILE, id: 'second', name: '备用配置', enabled: false };
+    const update = vi.fn(async () => second);
+    const adapter = makeAdapter({
+      list: async () => [PROFILE, second],
+      listModels: async ({ config_id }) => [{
+        id: PROFILE.model!, default_reasoning_effort: config_id === PROFILE.id ? 'high' : 'low',
+      }],
+      update,
+    });
+    render(<AiConfigProfiles adapter={adapter} scope={scope} testIdPrefix="ai" />);
+    fireEvent.click(await screen.findByTestId('ai-fetch-models'));
+    await screen.findByText('思考强度：默认（高）');
+    fireEvent.click(screen.getByTestId('ai-profile-second'));
+    expect(screen.getByText('思考强度：默认（由服务商决定）')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('ai-fetch-models'));
+    await screen.findByText('思考强度：默认（低）');
+    fireEvent.click(screen.getByTestId('ai-save'));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('second', expect.objectContaining({ reasoning_effort: 'provider_default' })));
+  });
+
   it.each([
     ['openai/gpt-5.2', 'xhigh'],
     ['custom-unlisted-model', 'minimal'],

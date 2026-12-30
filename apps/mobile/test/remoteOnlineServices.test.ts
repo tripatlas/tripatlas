@@ -59,6 +59,27 @@ function createTransport(
 }
 
 describe('移动远程在线扩展适配器', () => {
+  it('个人和平台模型列表保留默认档位，兼容对象包裹与数组响应', async () => {
+    const { transport } = createTransport((request) => {
+      if (request.method === 'POST' && request.path === '/api/me/ai-models') {
+        return { status: 200, json: { models: [{ id: 'personal', default_reasoning_effort: 'low' }] } };
+      }
+      if (request.method === 'POST' && request.path === '/api/admin/ai-models') {
+        return { status: 200, json: [{ id: 'platform', default_reasoning_effort: 'none' }, { id: 'legacy' }] };
+      }
+      return { status: 404, json: {} };
+    });
+    const remote = createRemoteOnlineServices({ transport, getSnapshot: () => snapshot(true) });
+    const input = { protocol: 'openai_chat', base_url: 'https://ai.example.com/v1' } as const;
+
+    await expect(remote.ai.listMyAiModels(input)).resolves.toEqual([
+      { id: 'personal', default_reasoning_effort: 'low' },
+    ]);
+    await expect(remote.admin.listAiModels(input)).resolves.toEqual([
+      { id: 'platform', default_reasoning_effort: 'none' }, { id: 'legacy' },
+    ]);
+  });
+
   it('未进入统一账号在线态时抛出 503 且不发送请求', async () => {
     const { transport, calls } = createTransport(() => ({ status: 200, json: {} }));
     const remote = createRemoteOnlineServices({ transport, getSnapshot: () => snapshot(false) });

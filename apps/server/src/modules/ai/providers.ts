@@ -16,7 +16,7 @@ import {
   type ExtractedAiProviderText,
 } from '@tripatlas/core';
 import { AI_PROTOCOLS, type AiProtocol } from '@tripatlas/core/ai';
-import type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode } from '@tripatlas/core/contracts/ai';
+import type { AiMaxTokensMode, AiModelOption, AiReasoningEffort, AiTimeoutMode } from '@tripatlas/core/contracts/ai';
 
 import { AppError } from '../../lib/errors.js';
 import {
@@ -71,16 +71,6 @@ export interface AiProviderClientOptions {
   testTimeoutMs?: number;
 }
 
-/** 供应商可选模型。 */
-export interface AiModelOption {
-  id: string;
-  label?: string;
-  /** 同一网关按模型提供不同协议时的建议协议。 */
-  protocol?: AiProtocol;
-  /** 同一网关按模型提供不同协议时的建议入口地址。 */
-  base_url?: string;
-}
-
 /** 模型列表查询入参（不需要已选模型）。 */
 export type AiModelListConfig = Pick<AiRuntimeConfig, 'protocol' | 'baseUrl' | 'apiKey'>;
 
@@ -118,6 +108,24 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+const MODEL_REASONING_EFFORTS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+/** 只采信明确的默认值声明，按字段优先级采用首个可识别的档位。 */
+function modelReasoningMetadata(item: Record<string, unknown>): Pick<AiModelOption, 'default_reasoning_effort'> {
+  const reasoningEffort = asRecord(asRecord(item['reasoning'])?.['effort']);
+  for (const candidate of [
+    item['default_reasoning_effort'],
+    item['default_reasoning_level'],
+    asRecord(item['think_efforts'])?.['default_effort'],
+    reasoningEffort?.['default'],
+  ]) {
+    if (typeof candidate !== 'string') continue;
+    const effort = candidate.trim().toLowerCase();
+    if (MODEL_REASONING_EFFORTS.has(effort)) return { default_reasoning_effort: effort };
+  }
+  return {};
 }
 
 /** 模型列表端点与鉴权头。 */
@@ -193,6 +201,7 @@ function parseCatalogModels(json: unknown, catalog: AiCatalogModelCatalogRule): 
       ...(name ? { label: name } : {}),
       protocol: surface.protocol,
       ...(surface.baseUrl ? { base_url: surface.baseUrl } : {}),
+      ...modelReasoningMetadata(item),
     });
   }
   return options;
@@ -222,7 +231,7 @@ function parseModels(
       const id = item['name'].replace(/^models\//, '').trim();
       if (!id) continue;
       const label = typeof item['displayName'] === 'string' && item['displayName'].trim() ? item['displayName'].trim() : undefined;
-      options.push({ id, ...(label ? { label } : {}) });
+      options.push({ id, ...(label ? { label } : {}), ...modelReasoningMetadata(item) });
     }
     return options;
   }
@@ -235,7 +244,7 @@ function parseModels(
     if (!id) continue;
     const rawLabel = protocol === 'anthropic_messages' ? item['display_name'] : item['name'];
     const label = typeof rawLabel === 'string' && rawLabel.trim() ? rawLabel.trim() : undefined;
-    options.push({ id, ...(label ? { label } : {}) });
+    options.push({ id, ...(label ? { label } : {}), ...modelReasoningMetadata(item) });
   }
   return options;
 }

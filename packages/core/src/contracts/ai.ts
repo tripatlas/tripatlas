@@ -187,6 +187,8 @@ export interface AiModelOption {
   protocol?: AiProtocol;
   /** 同一网关按协议拆分的推荐 Base URL（如 OpenCode 各协议入口）。 */
   base_url?: string;
+  /** 供应商在模型列表中明确声明的默认思考强度；未声明或无法识别时省略。 */
+  default_reasoning_effort?: string;
 }
 
 /** 连接测试结果。 */

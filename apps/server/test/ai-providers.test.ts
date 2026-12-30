@@ -232,6 +232,7 @@ describe('AI 模型列表', () => {
           id: 'deepseek-v4.1-flash',
           name: 'DeepSeek V4.1 Flash',
           type: 'chat',
+          think_efforts: { default_effort: 'xhigh' },
           recommended_api: 'chat-completions',
           api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/openai/v1' } },
         },
@@ -300,6 +301,7 @@ describe('AI 模型列表', () => {
         label: 'DeepSeek V4.1 Flash',
         protocol: 'openai_chat',
         base_url: 'https://opencode.ai/inference/openai/v1',
+        default_reasoning_effort: 'xhigh',
       },
       {
         id: 'gemini-3.5-flash',
@@ -365,7 +367,7 @@ describe('AI 模型列表', () => {
         status: 200,
         json: {
           data: [
-            { id: 'gpt-b', name: 'Model B' },
+            { id: 'gpt-b', name: 'Model B', default_reasoning_effort: ' HIGH ', default_reasoning_level: 'low' },
             { id: 'gpt-a', name: 'Model A' },
           ],
         },
@@ -375,7 +377,7 @@ describe('AI 模型列表', () => {
         status: 200,
         json: {
           data: [
-            { id: 'claude-b', display_name: 'Claude B' },
+            { id: 'claude-b', display_name: 'Claude B', reasoning: { effort: { default: 'medium' } } },
             { id: 'claude-a', display_name: 'Claude A' },
           ],
         },
@@ -385,7 +387,13 @@ describe('AI 模型列表', () => {
         status: 200,
         json: {
           models: [
-            { name: 'models/gemini-b', displayName: 'Gemini B', supportedGenerationMethods: ['generateContent'] },
+            {
+              name: 'models/gemini-b',
+              displayName: 'Gemini B',
+              supportedGenerationMethods: ['generateContent'],
+              default_reasoning_effort: 'auto',
+              default_reasoning_level: 'minimal',
+            },
             { name: 'models/embedding-a', displayName: 'Embedding A', supportedGenerationMethods: ['embedContent'] },
             { name: 'models/gemini-a', displayName: 'Gemini A' },
           ],
@@ -402,7 +410,10 @@ describe('AI 模型列表', () => {
     });
 
     const openai = await client.listModels({ protocol: 'openai_chat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-o' });
-    expect(openai.map((item) => item.id)).toEqual(['gpt-a', 'gpt-b']);
+    expect(openai).toEqual([
+      { id: 'gpt-a', label: 'Model A' },
+      { id: 'gpt-b', label: 'Model B', default_reasoning_effort: 'high' },
+    ]);
     expect(requests[0]!.url.toString()).toBe('https://api.example.com/v1/models');
     expect(requests[0]!.headers['Authorization']).toBe('Bearer sk-o');
     expect(requests[0]!.method).toBe('GET');
@@ -412,7 +423,10 @@ describe('AI 模型列表', () => {
       baseUrl: 'https://api.anthropic.com/v1',
       apiKey: 'sk-a',
     });
-    expect(anthropic.map((item) => item.id)).toEqual(['claude-a', 'claude-b']);
+    expect(anthropic).toEqual([
+      { id: 'claude-a', label: 'Claude A' },
+      { id: 'claude-b', label: 'Claude B', default_reasoning_effort: 'medium' },
+    ]);
     expect(requests[1]!.url.toString()).toBe('https://api.anthropic.com/v1/models?limit=1000');
     expect(requests[1]!.headers['x-api-key']).toBe('sk-a');
     expect(requests[1]!.headers['anthropic-version']).toBe('2023-06-01');
@@ -423,10 +437,46 @@ describe('AI 模型列表', () => {
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
       apiKey: 'AIza-secret',
     });
-    expect(gemini.map((item) => item.id)).toEqual(['gemini-a', 'gemini-b']);
+    expect(gemini).toEqual([
+      { id: 'gemini-a', label: 'Gemini A' },
+      { id: 'gemini-b', label: 'Gemini B', default_reasoning_effort: 'minimal' },
+    ]);
     expect(requests[2]!.url.toString()).toBe('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000');
     expect(requests[2]!.headers['x-goog-api-key']).toBe('AIza-secret');
     expect(requests[2]!.url.toString()).not.toContain('AIza-secret');
+  });
+
+  it('不把支持的档位、未声明为默认的值或不合法的默认值透传为默认档位', async () => {
+    const client = createAiProviderClient({
+      resolveTarget: async (baseUrl) => fakeTarget(baseUrl),
+      requester: async () => ({
+        status: 200,
+        json: {
+          data: [
+            { id: 'array-only', supported_reasoning_efforts: ['high'], think_efforts: ['low'] },
+            { id: 'implicit-only', reasoning_effort: 'medium', reasoning: { effort: 'high' } },
+            {
+              id: 'invalid-defaults',
+              default_reasoning_effort: 'custom_level',
+              default_reasoning_level: 3,
+              think_efforts: { default_effort: ['low'] },
+              reasoning: { effort: { default: 'provider_default' } },
+            },
+            { id: 'explicit-disable', default_reasoning_effort: 'none' },
+          ],
+        },
+        bytes: 100,
+      }),
+    });
+
+    await expect(client.listModels({
+      protocol: 'openai_chat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test',
+    })).resolves.toEqual([
+      { id: 'array-only' },
+      { id: 'explicit-disable', default_reasoning_effort: 'none' },
+      { id: 'implicit-only' },
+      { id: 'invalid-defaults' },
+    ]);
   });
 
   it('模型列表上游鉴权失败映射为 AI_AUTH_FAILED 且不泄漏正文', async () => {

@@ -13,6 +13,7 @@ import type {
   AiGenerationConfigInput,
   AiGenerationParams,
   AiMaxTokensMode,
+  AiModelsView,
   AiReasoningEffort,
   AiTimeoutMode,
 } from '@tripatlas/core/contracts/ai';
@@ -187,18 +188,7 @@ export interface AiModelsInput {
   config_id?: string;
 }
 
-/** 供应商模型选项（同一网关可按模型返回建议协议与入口地址）。 */
-export interface AiModelOption {
-  id: string;
-  label?: string;
-  protocol?: AiProtocol;
-  base_url?: string;
-}
-
-/** 模型列表响应。 */
-export interface AiModelsView {
-  models: AiModelOption[];
-}
+export type { AiModelOption, AiModelsView } from '@tripatlas/core/contracts/ai';
 
 /** 连通测试结果。 */
 export interface AiConnectionTestView {

@@ -15,7 +15,7 @@ import {
   parseProtocol,
 } from '@tripatlas/core';
 import type { AiProtocol } from '@tripatlas/core/ai';
-import type { AiGenerationConfigInput, AiGenerationParams } from '@tripatlas/core/contracts/ai';
+import type { AiGenerationConfigInput, AiGenerationParams, AiModelsView } from '@tripatlas/core/contracts/ai';
 
 import type { Database } from '../../db/driver/types.js';
 import { writeAudit } from '../../lib/audit.js';
@@ -25,7 +25,7 @@ import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import type { AiCatalogService } from './catalogService.js';
-import type { AiModelOption, AiProviderClient, AiRuntimeConfig } from './providers.js';
+import type { AiProviderClient, AiRuntimeConfig } from './providers.js';
 import {
   AiRepository,
   type AiConfigProfileFields,
@@ -130,11 +130,6 @@ export interface AiModelListInput {
   base_url: string;
   api_key?: string;
   config_id?: string;
-}
-
-/** 查询可选模型的结果。 */
-export interface AiModelListView {
-  models: AiModelOption[];
 }
 
 /** 连通测试结果（接口始终 200 返回，便于界面展示具体原因）。 */
@@ -542,7 +537,7 @@ export async function listUserModels(
   deps: AiSettingsDeps,
   userId: string,
   input: AiModelListInput,
-): Promise<AiModelListView> {
+): Promise<AiModelsView> {
   const normalized = normalizeModelListInput(input);
   const existing = input.config_id
     ? await deps.ai.getUserConfigById(userId, input.config_id)
@@ -866,7 +861,7 @@ export async function testPlatformConfig(
 export async function listPlatformModels(
   deps: AiSettingsDeps,
   input: AiModelListInput,
-): Promise<AiModelListView> {
+): Promise<AiModelsView> {
   const normalized = normalizeModelListInput(input);
   const existing = input.config_id
     ? await deps.ai.getPlatformConfigById(input.config_id)

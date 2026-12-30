@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
   AiConfigFields,
   DEFAULT_AI_FORM_GENERATION,
+  type AiConfigFieldsProps,
   type AiFormValue,
 } from '../src/online/components/AiConfigFields.js';
 
@@ -13,9 +14,11 @@ afterEach(cleanup);
 function Harness({
   initial,
   onValue,
+  onListModels,
 }: {
   initial: AiFormValue;
   onValue?: (value: AiFormValue) => void;
+  onListModels?: AiConfigFieldsProps['onListModels'];
 }): JSX.Element {
   const [value, setValue] = useState(initial);
   onValue?.(value);
@@ -23,7 +26,8 @@ function Harness({
     <AiConfigFields
       value={value}
       onChange={(patch) => setValue((prev) => ({ ...prev, ...patch }))}
-      hasSavedKey={false}
+      hasSavedKey={Boolean(onListModels)}
+      onListModels={onListModels}
       keyHint={null}
       testIdPrefix="t"
     />
@@ -70,6 +74,63 @@ const GO_DEEPSEEK_URL = 'https://opencode.ai/inference/go/openai/v1';
 const ZEN_DEEPSEEK_URL = 'https://opencode.ai/inference/openai/v1';
 const CUSTOM_URL = 'https://custom.example.com/v1';
 
+function expectDefault(label: string): void {
+  expect(screen.getByText(`思考强度：${label}`).closest('summary')).toBeTruthy();
+  expect(selectedLabel('t-reasoning-effort')).toBe(label);
+  expect(screen.getByTestId<HTMLInputElement>('t-reasoning-effort').value).toBe('provider_default');
+}
+
+describe('AI 配置字段 · 思考强度默认值', () => {
+  it('摘要和选项随模型与地址更新，手动选档仍可查看默认值', () => {
+    render(<Harness initial={baseForm({ base_url: 'https://api.openai.com/v1' })} />);
+    expectDefault('默认');
+    fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'gpt-5' } });
+    expectDefault('默认（中）');
+    fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'gpt-5.2' } });
+    fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: CUSTOM_URL } });
+    expectDefault('默认（原厂参考：关闭）');
+    const select = screen.getByTestId('t-reasoning-effort');
+    fireEvent.click(select.closest('details')!.querySelector('summary')!);
+    fireEvent.change(select, { target: { value: 'high' } });
+    expect(screen.getByText(/思考强度：高（high） · 输出 自动/)).toBeTruthy();
+    fireEvent.mouseDown(select.parentElement!.querySelector('[role="combobox"]')!);
+    fireEvent.click(screen.getByRole('option', { name: '默认（原厂参考：关闭）' }));
+    expectDefault('默认（原厂参考：关闭）');
+  });
+
+  it('站点声明仅匹配当前模型和入口，旧地址的迟到响应不覆盖新列表，更换凭据即清空', async () => {
+    const initial = baseForm({ base_url: CUSTOM_URL, model: 'private' });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    render(<Harness initial={initial} onListModels={async ({ base_url }) => {
+      if (base_url === CUSTOM_URL) {
+        await pending;
+        return [{ id: 'private', default_reasoning_effort: 'low' }];
+      }
+      return [
+        { id: 'private', default_reasoning_effort: 'high' },
+        { id: 'other', base_url: CUSTOM_URL, default_reasoning_effort: 'medium' },
+      ];
+    }} />);
+    const fetch = screen.getByTestId('t-fetch-models');
+    fireEvent.click(fetch);
+    fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: 'https://new.example.com/v1' } });
+    fireEvent.click(fetch);
+    await screen.findByTestId('t-models-status');
+    await act(async () => { finish(); });
+    expectDefault('默认（高）');
+    for (const model of ['Private', 'prefix/private', 'other']) {
+      fireEvent.change(screen.getByTestId('t-model'), { target: { value: model } });
+      expectDefault('默认（由服务商决定）');
+    }
+    fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'private' } });
+    expectDefault('默认（高）');
+    fireEvent.change(screen.getByTestId('t-api-key'), { target: { value: 'replacement' } });
+    expectDefault('默认（由服务商决定）');
+    expect(screen.queryByTestId('t-models-status')).toBeNull();
+  });
+});
+
 describe('AI 配置字段 · 思考强度随模型目录动态变化', () => {
   it.each(['gpt-5.2', 'openai/gpt-5.2'])('自定义地址的 %s 参考 OpenAI 原厂档位', (model) => {
     render(<Harness initial={baseForm({ base_url: CUSTOM_URL, model })} />);
@@ -82,7 +143,7 @@ describe('AI 配置字段 · 思考强度随模型目录动态变化', () => {
     const select = screen.getByTestId('t-reasoning-effort') as HTMLInputElement;
     expect(select.disabled).toBe(false);
     expect(select.value).toBe('provider_default');
-    expect(selectedLabel('t-reasoning-effort')).toBe('跟随模型供应商（默认）');
+    expectDefault('默认（由服务商决定）');
     expect(screen.getByText(/手动/)).toBeTruthy();
     expect(optionValues('t-reasoning-effort')).toEqual([
       'provider_default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max',
@@ -150,7 +211,16 @@ describe('AI 配置字段 · 思考强度随模型目录动态变化', () => {
     fireEvent.change(select, { target: { value: 'high' } });
     expect(latest.reasoning_effort).toBe('high');
     expect(selectedLabel('t-reasoning-effort')).toBe('高（high）');
+    const effortHint = '调整响应投入，不会主动开启扩展思考。';
+    if (protocol === 'anthropic_messages') {
+      expect(screen.getByText(effortHint)).toBeTruthy();
+      fireEvent.change(select, { target: { value: 'none' } });
+      expect(selectedLabel('t-reasoning-effort')).toBe('关闭思考（none）');
+      expect(latest.reasoning_effort).toBe('none');
+    }
+    expect(screen.queryByText(effortHint)).toBeNull();
     fireEvent.change(select, { target: { value: 'provider_default' } });
+    expect(screen.queryByText(effortHint)).toBeNull();
     expect(latest.reasoning_effort).toBe('provider_default');
     expect(screen.queryByTestId('t-reasoning-reset')).toBeNull();
 
@@ -207,7 +277,7 @@ describe('AI 配置字段 · 思考强度随模型目录动态变化', () => {
     fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: 'https://api.openai.com/v1' } });
     expect(select.disabled).toBe(true);
     expect(select.value).toBe('provider_default');
-    expect(selectedLabel('t-reasoning-effort')).toBe('跟随模型供应商（默认）');
+    expectDefault('默认（由服务商决定）');
     expect(screen.getByTestId('t-reasoning-reset').textContent).toContain('高（high）');
 
     fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: GO_DEEPSEEK_URL } });

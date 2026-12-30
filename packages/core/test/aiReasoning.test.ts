@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  aiReasoningDefaultLabel,
   aiReasoningEffortLabel,
   buildAiGenerateRequest,
   createAiCatalog,
@@ -10,6 +11,38 @@ import {
   resolveAiGenerationLimits,
   resolveAiReasoningCapability,
 } from '../src/index.js';
+
+describe('省略思考参数时的展示', () => {
+  const openai = { protocol: 'openai_chat', baseUrl: 'https://api.openai.com/v1/', model: 'gpt-5.2' };
+  it('按确切型号展示官方默认值，不推测未知变体或相似域名', () => {
+    expect(aiReasoningDefaultLabel(openai)).toBe('默认（关闭）');
+    expect(aiReasoningDefaultLabel({ ...openai, model: 'gpt-5.5' })).toBe('默认（中）');
+    for (const model of ['gpt-5.2-pro', 'gpt-5.2-custom', 'anthropic/gpt-5.2', 'unknown']) {
+      expect(aiReasoningDefaultLabel({ ...openai, model })).toBe('默认（由服务商决定）');
+    }
+    expect(aiReasoningDefaultLabel({ ...openai, baseUrl: 'https://api.openai.com.example/v1' })).toBe('默认（原厂参考：关闭）');
+  });
+
+  it.each(['', 'openai/', 'auto/', 'default/', 'a6api/'])('站点声明优先于原厂参考：%s', (prefix) => {
+    const input = { ...openai, baseUrl: 'https://relay.example/v1', model: `${prefix}gpt-5.2` };
+    expect(aiReasoningDefaultLabel(input, 'high')).toBe('默认（高）');
+    expect(aiReasoningDefaultLabel(input, 'default')).toBe('默认（原厂参考：关闭）');
+  });
+
+  it.each([
+    ['anthropic_messages', 'https://api.anthropic.com/v1', 'claude-opus-4-6', '关闭，投入高'],
+    ['anthropic_messages', 'https://api.anthropic.com/v1', 'claude-sonnet-5-6', '自适应，投入中'],
+    ['gemini_generate', 'https://generativelanguage.googleapis.com/v1beta', 'models/gemini-3.1-flash-lite', '极低'],
+    ['gemini_generate', 'https://generativelanguage.googleapis.com/v1beta', 'gemini-3-flash-preview', '高'],
+  ] as const)('展示 %s 的默认行为而不发送推断参数：%s/%s', (protocol, baseUrl, model, label) => {
+    const config = { protocol, baseUrl, model, apiKey: 'test' };
+    expect(aiReasoningDefaultLabel(config)).toBe(`默认（${label}）`);
+    const body = JSON.parse(buildAiGenerateRequest(config, 'x', { maxTokens: 4096, reasoningEffort: 'provider_default' }).body);
+    expect(body.thinking).toBeUndefined();
+    expect(body.output_config).toBeUndefined();
+    expect(body.generationConfig?.thinkingConfig).toBeUndefined();
+  });
+});
 
 const GO_DEEPSEEK = {
   protocol: 'openai_chat' as const,

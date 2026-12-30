@@ -25,14 +25,14 @@ const EFFORT_LABELS: Readonly<Record<string, string>> = {
 };
 
 const STATE_HINTS = {
-  available: '档位来自模型目录；只下发当前模型支持的选项。',
+  available: '档位来自模型目录，实际支持情况以服务商为准。',
   unsupported_protocol: '当前协议不使用统一的思考强度参数，只能跟随模型供应商默认。',
   incomplete: '填写服务地址与模型后，将按模型目录提供思考强度选项。',
   invalid_url: '当前服务地址无法识别，只能跟随模型供应商默认。',
   unknown_provider: '未识别模型能力，可按服务商文档手动选择档位。不确定时请保留默认。',
   unknown_model: '模型目录未收录当前模型，无法确认可用的思考强度档位，跟随模型供应商默认。',
   non_reasoning: '模型目录标注当前模型不声明思考能力，无需设置思考强度。',
-  fixed_reasoning: '模型目录标注当前模型固定启用思考，没有可调档位，跟随模型供应商默认。',
+  fixed_reasoning: '模型目录未提供可调档位，跟随模型供应商默认。',
   budget_only: '模型目录标注当前模型通过思考预算调节推理，不提供统一强度档位，跟随模型供应商默认。',
 } as const;
 

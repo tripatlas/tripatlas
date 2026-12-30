@@ -690,6 +690,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
       />
 
       <AiConfigFields
+        key={JSON.stringify([scope, selected?.id])}
         value={form}
         onChange={updateForm}
         hasSavedKey={Boolean(selected?.has_key)}

@@ -235,6 +235,7 @@ export {
   type AiLayeredPrompt,
   type AiPromptInput,
 } from './services/aiProtocol.js';
+export { aiReasoningDefaultLabel } from './services/aiReasoningDefaults.js';
 export {
   aiReasoningEffortLabel,
   normalizeAiReasoningEffort,

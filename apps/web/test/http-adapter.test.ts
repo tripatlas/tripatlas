@@ -82,6 +82,26 @@ describe('在线 HTTP 适配器', () => {
     await expect(webOnlineServices.members.previewInvitation('tok_invalid')).rejects.toMatchObject({ status: 502 });
   });
 
+  it('个人和平台模型列表保留服务端声明的默认档位，兼容没有该字段的模型', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method === 'POST' && new URL(url).pathname === '/api/me/ai-models') {
+        return Response.json({ models: [{ id: 'a', default_reasoning_effort: 'low' }, { id: 'b' }] });
+      }
+      if (init.method === 'POST' && new URL(url).pathname === '/api/admin/ai-models') {
+        return Response.json({ models: [{ id: 'c', default_reasoning_effort: 'none' }] });
+      }
+      return Response.json({}, { status: 404 });
+    }));
+
+    const input = { protocol: 'openai_chat', base_url: 'https://ai.example.com/v1' } as const;
+    await expect(webOnlineServices.ai.listMyAiModels(input)).resolves.toEqual([
+      { id: 'a', default_reasoning_effort: 'low' }, { id: 'b' },
+    ]);
+    await expect(webOnlineServices.admin.listAiModels(input)).resolves.toEqual([
+      { id: 'c', default_reasoning_effort: 'none' },
+    ]);
+  });
+
   it('鉴权头统一携带，分享口令只随公开分享接口发送', async () => {
     configureApiBaseUrl('https://api.example.test/prefix');
     setAuthToken('token-1');
