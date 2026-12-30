@@ -1619,6 +1619,14 @@ async function checkInteractions(page, scene, target) {
       await page.getByTestId('archive-preview-restore-cancel').click();
       await dialog.waitFor({ state: 'hidden' });
     }
+    await page.getByTestId('archive-preview-restore').click();
+    await page.getByTestId('archive-preview-restore-confirm').click();
+    await page.getByTestId('archive-preview-page').waitFor({ state: 'hidden', timeout: 5000 });
+    await page.getByText('当前行程与该存档一致，无需恢复', { exact: true }).waitFor({ timeout: 5000 });
+    if (await page.getByTestId('itinerary-apply-undo').count() ||
+        await page.getByText(/恢复前的当前行程已自动存档/).count()) {
+      throw new Error('相同内容恢复不应提供撤销或声称已自动存档');
+    }
   }
   if (scene === 'conflicts-long') {
     const last = page.getByTestId('sync-conflict-conf-visual-6');

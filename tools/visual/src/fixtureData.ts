@@ -459,7 +459,10 @@ export function createFixtureServices(
       listArchives: async () => [archiveAutoSummary, archiveSummary],
       createArchive: async () => versionDetail,
       promoteArchive: async () => ({ ...versionDetail, ...archiveSummary }),
-      restoreArchive: async () => ({ version: versionDetail, auto_archive_id: 'archive-visual-auto' }),
+      restoreArchive: async (_planId, id) => ({
+        version: versionDetail,
+        auto_archive_id: id === 'archive-visual-1' ? null : 'archive-visual-auto',
+      }),
       deleteArchive: async () => undefined,
     };
     const previewResult = {

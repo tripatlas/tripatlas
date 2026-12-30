@@ -54,6 +54,7 @@ import { ErrorState, OnlineErrorBoundary } from '../components/ErrorBoundary.js'
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { useSessionUserId } from '../session.js';
+import { finishVersionUndo } from '../lib/versionNotice.js';
 import { classifyPlanAccessError } from '../lib/planAccess.js';
 import { copyText } from '../lib/clipboard.js';
 import { resolveShareUrl } from '../host.js';
@@ -388,7 +389,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [archivesOpen, setArchivesOpen] = useState(false);
   const [archivesShowAuto, setArchivesShowAuto] = useState(false);
-  const [undoingApply, setUndoingApply] = useState(false);
+  const [undoingVersion, setUndoingVersion] = useState(false);
   const [conflictLeaveOpen, setConflictLeaveOpen] = useState(false);
   const [resolvingConflict, setResolvingConflict] = useState(false);
   const resolvingConflictRef = useRef(false);
@@ -672,32 +673,22 @@ export function PlanWorkspaceLayout(): JSX.Element {
     }
   }, [dismissNotice, performCopyShare, planId, sync, userId]);
 
-  const handleUndoApply = async (noticeId: string, autoArchiveId: string): Promise<void> => {
-    if (!planId || undoingApply) return;
-    setUndoingApply(true);
+  const handleUndoVersion = async (notice: WorkspaceNotice): Promise<void> => {
+    if (!planId || !notice.undoAutoArchiveId || undoingVersion) return;
+    setUndoingVersion(true);
     try {
-      await services.itinerary.restoreArchive(planId, autoArchiveId);
-      dismissNotice(noticeId);
-      pushNotice({
-        id: 'undo-apply-success',
-        tone: 'success',
-        text: '已撤销应用，当前行程已恢复到应用前内容',
-        autoHideMs: 3000,
-      });
-      await shell.reload();
-      reloadPlan();
+      await services.itinerary.restoreArchive(planId, notice.undoAutoArchiveId);
     } catch (cause) {
-      dismissNotice(noticeId);
-      pushNotice({
-        id: `undo-apply-error-${Date.now()}`,
-        tone: 'danger',
-        text: cause instanceof Error ? `撤销失败：${cause.message}` : '撤销失败，请重试',
-        autoHideMs: 0,
-        undoAutoArchiveId: autoArchiveId,
+      finishVersionUndo(userId, planId, notice, {
+        error: cause instanceof Error ? `撤销失败：${cause.message}` : '撤销失败，请重试',
       });
+      return;
     } finally {
-      setUndoingApply(false);
+      setUndoingVersion(false);
     }
+    finishVersionUndo(userId, planId, notice, 'workspace');
+    void shell.reload();
+    reloadPlan();
   };
 
   const handleDelete = async (): Promise<void> => {
@@ -983,15 +974,16 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const renderNotices = (): JSX.Element => (
     <FloatingNotices>
       {notices.map((notice) => {
+        if (notice.versionChange && (archivesOpen || overlayKind !== null)) return null;
         const action: ReactNode = (() => {
-          if (notice.undoAutoArchiveId) {
+          if (notice.undoAutoArchiveId && canWriteItinerary) {
             return (
               <>
                 <Button
                   size="small"
                   variant="outlined"
-                  onClick={() => void handleUndoApply(notice.id, notice.undoAutoArchiveId!)}
-                  disabled={undoingApply}
+                  onClick={() => void handleUndoVersion(notice)}
+                  disabled={undoingVersion}
                   data-testid="itinerary-apply-undo"
                 >
                   撤销

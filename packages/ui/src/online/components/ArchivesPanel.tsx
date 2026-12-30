@@ -18,6 +18,8 @@ import type { Permissions } from '../hooks/usePermissions.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { buildReturnState } from '../lib/navigation.js';
+import { dismissPlanNotice, pushPlanNotice, usePlanUiStore } from '../lib/planUiStore.js';
+import { finishVersionUndo, restoreNotice, RESTORE_UNDONE } from '../lib/versionNotice.js';
 import { prefetchVersionDetail } from '../lib/prefetchWorkspace.js';
 import { Icon } from './Icon.js';
 import type { ItineraryVersionSummary } from '../types/domain.js';
@@ -94,7 +96,7 @@ export function ArchiveRestoreDescription({ archive }: { archive: ItineraryVersi
       <p style={{ margin: 0 }}>将用{title === '存档' ? '此存档' : `存档「${title}」`}替换当前行程。</p>
       <div className="ta-muted ta-small"><ArchiveMetadata archive={archive} /></div>
       <p className="ta-muted ta-small" style={{ marginBottom: 0 }}>
-        当前行程会先自动存档，恢复后可在「存档 → 自动存档」中找回，也可立即撤销。
+        内容不同时，当前行程会先自动存档，恢复后可在「存档 → 自动存档」中找回，也可立即撤销。
       </p>
     </div>
   );
@@ -135,8 +137,23 @@ export function ArchivesPanel({
   const [saving, setSaving] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<ItineraryVersionSummary | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ItineraryVersionSummary | null>(null);
-  const undoRef = useRef<{ autoArchiveId: string; label: string } | null>(null);
+  const store = usePlanUiStore();
+  const notices = store.notices[`${store.identity}::${planId}`];
+  const pending = notices?.find((item) => item.versionChange === 'restore');
+  const unchanged = notices?.find((item) => item.versionChange === 'unchanged');
   const previewRequest = useRef<symbol | null>(null);
+
+  useLayoutEffect(() => {
+    // 打开面板即离开上一次结果，关闭后不重新计时展示旧提示。
+    if (open && unchanged) dismissPlanNotice(store.identity, planId, unchanged.id);
+  }, [open, planId, store.identity, unchanged]);
+
+  useLayoutEffect(() => {
+    if (open) {
+      setNotice('');
+      setActionError('');
+    }
+  }, [open, planId]);
 
   useLayoutEffect(() => () => {
     previewRequest.current = null;
@@ -245,14 +262,13 @@ export function ArchivesPanel({
     setActionError('');
     try {
       const result = await services.itinerary.restoreArchive(planId, target.id);
-      undoRef.current = result.auto_archive_id
-        ? { autoArchiveId: result.auto_archive_id, label: archiveLabel(target) }
-        : null;
-      setNotice(
-        result.auto_archive_id
-          ? `已恢复为存档「${archiveLabel(target)}」· 恢复前的当前行程已自动存档`
-          : `当前行程与该存档一致，无需恢复`,
-      );
+      const feedback = restoreNotice(archiveLabel(target), result.auto_archive_id);
+      if (feedback.undoAutoArchiveId) {
+        pushPlanNotice(store.identity, planId, feedback);
+        setNotice('');
+      } else {
+        setNotice(feedback.text);
+      }
       onChanged();
       reload();
     } catch (cause) {
@@ -263,16 +279,13 @@ export function ArchivesPanel({
   };
 
   const handleUndoRestore = async (): Promise<void> => {
-    const pending = undoRef.current;
-    if (!pending) return;
-    setBusyId(pending.autoArchiveId);
+    if (!pending?.undoAutoArchiveId || busyId) return;
+    setBusyId(pending.undoAutoArchiveId);
     setActionError('');
     try {
-      const result = await services.itinerary.restoreArchive(planId, pending.autoArchiveId);
-      undoRef.current = result.auto_archive_id
-        ? { autoArchiveId: result.auto_archive_id, label: '恢复前' }
-        : null;
-      setNotice('已撤销恢复，回到操作前的当前行程');
+      await services.itinerary.restoreArchive(planId, pending.undoAutoArchiveId);
+      finishVersionUndo(store.identity, planId, pending, 'panel');
+      setNotice(RESTORE_UNDONE);
       onChanged();
       reload();
     } catch (cause) {
@@ -334,7 +347,7 @@ export function ArchivesPanel({
             <Button
               size="small"
               variant="text"
-              disabled={busyId === archive.id}
+              disabled={busyId !== null}
               onClick={() => setRestoreTarget(archive)}
               data-testid={`archive-restore-${archive.id}`}
             >
@@ -407,16 +420,21 @@ export function ArchivesPanel({
         </DialogTitle>
         <DialogContent dividers className="ta-archives-content">
           <p className="ta-archives-hint ta-muted ta-small">
-            存档是当前行程的只读快照，不会改变正在编辑的行程。恢复存档前，当前内容会先自动存档。
+            存档是当前行程的只读快照，不会改变正在编辑的行程。恢复不同内容前，当前行程会先自动存档。
           </p>
           {notice ? (
             <div className="ta-notice ta-archives-notice" role="status" data-testid="archives-notice">
               <span className="ta-archives-notice__text">{notice}</span>
-              {undoRef.current ? (
+            </div>
+          ) : null}
+          {open && pending ? (
+            <div className="ta-notice ta-archives-notice" role="status" data-testid={notice ? undefined : 'archives-notice'}>
+              <span className="ta-archives-notice__text">{pending.text}</span>
+              {canWrite ? (
                 <Button
                   size="small"
                   variant="text"
-                  disabled={busyId === undoRef.current.autoArchiveId}
+                  disabled={busyId !== null}
                   onClick={() => void handleUndoRestore()}
                   data-testid="archives-undo-restore"
                 >

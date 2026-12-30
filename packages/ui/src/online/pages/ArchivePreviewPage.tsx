@@ -25,6 +25,7 @@ import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { completeTo, navigateBackSafe, sanitizeReturnTo } from '../lib/navigation.js';
 import { classifyPlanAccessError } from '../lib/planAccess.js';
 import { pushPlanNotice } from '../lib/planUiStore.js';
+import { restoreNotice } from '../lib/versionNotice.js';
 import { useSessionUserId } from '../session.js';
 import { Icon } from '../components/Icon.js';
 import { archiveLabel, ArchiveMetadata, ArchiveRestoreDescription } from '../components/ArchivesPanel.js';
@@ -120,15 +121,7 @@ export function ArchivePreviewPage({
     setRestoreError('');
     try {
       const result = await services.itinerary.restoreArchive(planId, versionId);
-      pushPlanNotice(userId, planId, {
-        id: `archive-restore-${versionId}`,
-        tone: 'success',
-        text: `已恢复为存档「${archiveLabel(data.detail)}」· 恢复前的当前行程已自动存档`,
-        autoHideMs: 0,
-        undoAutoArchiveId: result.auto_archive_id,
-        testId: 'itinerary-apply-notice',
-        closeTestId: 'itinerary-apply-notice-close',
-      });
+      pushPlanNotice(userId, planId, restoreNotice(archiveLabel(data.detail), result.auto_archive_id));
       completeTo(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`);
     } catch (cause) {
       setRestoreError(cause instanceof Error ? cause.message : '恢复存档失败，请重试');

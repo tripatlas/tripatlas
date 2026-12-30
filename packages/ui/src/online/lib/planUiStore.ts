@@ -56,7 +56,8 @@ export interface WorkspaceNotice {
   selectableUrl?: string;
   /** 重试动作标识。 */
   retry?: 'share' | 'sync';
-  /** 撤销应用存档的自动存档 id。 */
+  /** 同一计划只保留最近一次有效版本变更的快捷撤销。 */
+  versionChange?: 'apply' | 'restore' | 'unchanged' | 'undone';
   undoAutoArchiveId?: string | null;
   /** 显示「立即同步 / 查看冲突」动作（分享门禁）。 */
   syncGate?: boolean;
@@ -331,8 +332,12 @@ export function pushPlanNotice(identity: string, planId: string, notice: Workspa
   ensureUiIdentity(identity);
   const key = planKey(internal.identity, planId);
   const existing = internal.notices[key] ?? [];
-  const withoutSame = existing.filter((item) => item.id !== notice.id);
-  internal.notices = { ...internal.notices, [key]: [...withoutSame, notice] };
+  // 覆盖层会暂停工作区提示的计时。新版本结果发布时一并淘汰过期的「无需更新」，
+  // 但无变化的结果不能替换上次有效变更的撤销入口。
+  const retained = existing.filter((item) =>
+    item.id !== notice.id && !(notice.versionChange && item.versionChange === 'unchanged'),
+  );
+  internal.notices = { ...internal.notices, [key]: [...retained, notice] };
   emit();
 }
 

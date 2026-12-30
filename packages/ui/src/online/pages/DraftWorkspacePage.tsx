@@ -43,6 +43,7 @@ import { RouteLeaveGuard } from '../components/RouteLeaveGuard.js';
 import { useBackRoute } from '../hooks/useBackRoute.js';
 import { useBeforeUnloadGuard } from '../hooks/useBeforeUnloadGuard.js';
 import { useSessionUserId } from '../session.js';
+import { applyNotice } from '../lib/versionNotice.js';
 import {
   completeTo,
   consumePendingReturnIntent,
@@ -66,7 +67,6 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 interface Notice {
   text: string;
-  undoAutoArchiveId?: string | null;
 }
 
 function draftStatusLabel(draft: DraftView): string {
@@ -185,7 +185,6 @@ export function DraftWorkspacePage({
   const [discardError, setDiscardError] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
   const [noWriteDismissed, setNoWriteDismissed] = useState(false);
-  const [restoring, setRestoring] = useState(false);
   const [jumpFocus, setJumpFocus] = useState<{
     dayNo?: number;
     placeKey?: string;
@@ -701,45 +700,9 @@ export function DraftWorkspacePage({
     setSaveError('');
     setApplyOpen(false);
     // 应用后完成跳转到当前行程（不留旧草稿条目），提示写入工作区通知 store（重挂不丢）。
-    pushPlanNotice(userId, planId, {
-      id: `draft-apply-${draftId}`,
-      tone: 'success',
-      text: '已应用到当前行程 · 已自动存档应用前内容',
-      autoHideMs: 0,
-      undoAutoArchiveId: result.auto_archive_id,
-      testId: 'itinerary-apply-notice',
-      closeTestId: 'itinerary-apply-notice-close',
-    });
+    pushPlanNotice(userId, planId, applyNotice(result.auto_archive_id, result.identical_to_current));
     completeTo(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`);
-  }, [draftId, location, navigate, planId, userId]);
-
-  const handleUndoApply = async (): Promise<void> => {
-    const autoArchiveId = notice?.undoAutoArchiveId;
-    if (!autoArchiveId || restoring) return;
-    setRestoring(true);
-    try {
-      const restored = await services.itinerary.restoreArchive(planId, autoArchiveId);
-      tripRef.current = restored.version.trip;
-      setTrip(restored.version.trip);
-      setCurrentDetail(restored.version);
-      setNotice({
-        text: '已撤销应用，当前行程已恢复到应用前内容',
-        undoAutoArchiveId: restored.auto_archive_id,
-      });
-      const refreshed = await services.drafts.getDraft(draftId).catch(() => null);
-      if (refreshed) {
-        draftRef.current = refreshed;
-        setDraft(refreshed);
-      }
-    } catch (cause) {
-      setNotice({
-      text: cause instanceof Error ? `撤销失败：${cause.message}` : '撤销失败，请重试',
-        undoAutoArchiveId: autoArchiveId,
-      });
-    } finally {
-      setRestoring(false);
-    }
-  };
+  }, [location, navigate, planId, userId]);
 
   const handleDiscard = async (): Promise<void> => {
     if (!draft || !actionable || !permissions.can('itinerary:write')) return;
@@ -1691,33 +1654,9 @@ export function DraftWorkspacePage({
         <FloatingNotice
           open={notice !== null}
           tone={notice?.text.includes('失败') ? 'danger' : 'success'}
-          autoHideMs={notice?.undoAutoArchiveId ? 0 : undefined}
           onClose={() => setNotice(null)}
           testId="draft-workspace-notice"
           closeTestId="draft-workspace-notice-close"
-          action={
-            notice?.undoAutoArchiveId ? (
-              <>
-                <Button
-                  size="small"
-                  variant="text"
-                  disabled={restoring}
-                  onClick={() => void handleUndoApply()}
-                  data-testid="draft-apply-undo"
-                >
-                  {restoring ? '撤销中…' : '撤销'}
-                </Button>
-                <Button
-                  size="small"
-                  variant="text"
-                  onClick={() => setArchivesOpen(true)}
-                  data-testid="draft-apply-view-archives"
-                >
-                  查看存档
-                </Button>
-              </>
-            ) : undefined
-          }
         >
           {notice?.text}
         </FloatingNotice>
