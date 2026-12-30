@@ -152,7 +152,7 @@ function resolveTargetElement(host: HTMLElement, target: DiffTarget): HTMLElemen
       if (target.part === 'slot' && target.slot) {
         return card.querySelector<HTMLElement>(`[data-live-group="${target.slot}"]`) ?? card;
       }
-      if (target.part === 'note') return card.querySelector<HTMLElement>('[data-day-note]') ?? card;
+      if (target.part === 'note') return card.querySelector<HTMLElement>('[data-day-note]');
       return card;
     }
     case 'segment': {
@@ -173,6 +173,10 @@ function resolveTargetElement(host: HTMLElement, target: DiffTarget): HTMLElemen
 
 /** 定位到折叠内容时展开对应 `<details>`。 */
 function openTargetDetails(element: HTMLElement, target: DiffTarget): void {
+  if (target.kind === 'day' && target.part === 'note') {
+    const details = element.closest<HTMLDetailsElement>('details');
+    if (details) details.open = true;
+  }
   if (target.kind === 'segment' && target.openDetails) {
     const details =
       element.querySelector<HTMLDetailsElement>('details[data-segment-details]') ??
@@ -363,11 +367,14 @@ export function DraftItineraryView({
     const container = pending.container;
     if (!host || !container.isConnected) return;
     if (pending.anchor) {
+      const target = pending.anchor.kind === 'target' ? pending.anchor.target : null;
       const element =
         pending.anchor.kind === 'target'
           ? resolveTargetElement(host, pending.anchor.target)
           : findByAttr(host, 'data-d', String(pending.anchor.day));
       if (element) {
+        // 折叠中的备注没有可用于对齐的布局位置。
+        if (target?.kind === 'day' && target.part === 'note') openTargetDetails(element, target);
         const nextTop = element.getBoundingClientRect().top - scrollContainerTop(container);
         container.scrollTop += nextTop - pending.anchorTop;
         return;

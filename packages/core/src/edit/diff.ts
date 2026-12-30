@@ -229,12 +229,16 @@ function diffDay(
   const beforeNote = asString(before['note']);
   const afterNote = asString(after['note']);
   if (differs(beforeNote, afterNote)) {
+    const target: DiffTarget = { kind: 'day', day_no: dayNo, part: 'note' };
     lines.push({
       kind: 'value',
       label: '备注',
       before: beforeNote,
       after: afterNote,
-      targets: both({ kind: 'day', day_no: dayNo, part: 'note' }),
+      targets: {
+        ...(beforeNote ? { before: target } : {}),
+        ...(afterNote ? { after: target } : {}),
+      },
     });
   }
 

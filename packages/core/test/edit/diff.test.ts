@@ -99,6 +99,25 @@ describe('diffTrips 行程差异引擎', () => {
     expect(diff.days.find((day) => day.day_no === 2)!.changed).toBe(false);
   });
 
+  it.each([
+    { caseName: '新增', before: undefined, after: '携带雨具', sides: ['after'] },
+    { caseName: '修改', before: '携带外套', after: '携带雨具', sides: ['before', 'after'] },
+    { caseName: '清空', before: '携带外套', after: '', sides: ['before'] },
+  ])('$caseName 当天备注只定位有原文的查看侧', ({ before, after, sides }) => {
+    const base = buildTrip();
+    if (before !== undefined) base.days[0]!.note = before;
+    const draft = buildTrip();
+    draft.days[0]!.note = after;
+
+    expect(diffTrips(base, draft).days[0]?.lines).toEqual([{
+      kind: 'value',
+      label: '备注',
+      before: before ?? '',
+      after,
+      targets: Object.fromEntries(sides.map((side) => [side, { kind: 'day', day_no: 1, part: 'note' }])),
+    }]);
+  });
+
   it('预算逐项与合计给出金额区间', () => {
     const after = buildTrip();
     after.budget_items[0]!.high = 650;

@@ -604,6 +604,53 @@ describe('草稿工作台 · 对比', () => {
     expect(pane.scrollTop).toBe(260);
   });
 
+  it.each([
+    { entry: '改动清单', clear: false, shape: '多行' },
+    { entry: '改动清单', clear: true, shape: '长单行' },
+    { entry: '逐处审阅', clear: false, shape: '长单行' },
+    { entry: '逐处审阅', clear: true, shape: '多行' },
+  ])('$entry 定位首日备注（$shape，清空：$clear）时展开有原文的一侧，并可返回原位', async ({ entry, clear, shape }) => {
+    const noteText = shape === '多行'
+      ? '集合后先核对车票。\n返回时留意末班车。'
+      : '集合后先核对车票，再沿着古城墙步行到北门，请留足时间在北门附近休息并补充饮水，下午返程前别忘了到游客中心取回早上寄存的行李。';
+    const base = makeTrip();
+    base.days[0]!.note = clear ? noteText : '携带雨具。';
+    const trip = makeTrip();
+    trip.days[0]!.note = clear ? '' : noteText;
+    vi.mocked(getVersionDetail).mockResolvedValue(makeVersion('iv_5', 5, base));
+    vi.mocked(draftsApi.get).mockResolvedValue(makeDraft({ trip }));
+
+    renderWorkspace();
+    await screen.findByTestId('draft-apply-open');
+    fireEvent.click(screen.getByTestId('draft-mode-compare'));
+    await screen.findByTestId('draft-compare-result');
+
+    const walking = entry === '逐处审阅';
+    if (walking) fireEvent.click(screen.getByRole('button', { name: '逐处审阅' }));
+    const locateName = walking ? '查看这一天' : '在完整行程中定位：备注';
+    const pane = screen.getByTestId('draft-compare-pane');
+    pane.scrollTop = 180;
+    fireEvent.click(screen.getByRole('button', { name: locateName }));
+
+    const preview = await screen.findByTestId(clear ? 'preview-before' : 'preview-after');
+    expect(screen.getByTestId('preview-pane').getAttribute('data-view')).toBe(clear ? 'before' : 'after');
+    const note = preview.querySelector('[data-d="1"] [data-day-note]');
+    expect(note?.textContent).toBe(noteText);
+    expect(note?.closest('details')?.hasAttribute('open')).toBe(true);
+    expect(preview.querySelector('.ta-draft-changed')).toBe(note);
+
+    pane.scrollTop = 260;
+    if (walking) {
+      fireEvent.click(screen.getByRole('button', { name: '返回第 1 处变化' }));
+      expect(screen.getByText('第 1 / 1 处 · 已看 0 处')).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: locateName }));
+    } else {
+      fireEvent.click(screen.getByTestId('draft-tab-changes'));
+      expect(screen.getByRole('button', { name: locateName }).closest('li')?.getAttribute('aria-current')).toBe('location');
+    }
+    expect(pane.scrollTop).toBe(180);
+  });
+
   it('改动清单天分组标题点「看行程」进入逐日对比并定位该天，返回时标记该天分组', async () => {
     renderWorkspace();
     await screen.findByTestId('draft-workspace');
