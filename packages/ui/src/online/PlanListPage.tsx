@@ -84,6 +84,21 @@ export function PlanListPage(): JSX.Element {
     members: Member[];
   } | null>(null);
   const profileRequestRef = useRef(0);
+  const dialogTriggerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (confirmPlan || profilePlanId) return;
+    const trigger = dialogTriggerRef.current;
+    dialogTriggerRef.current = null;
+    if (!trigger) return;
+    // BackDialog 随关闭卸载；等本轮键盘事件与模态焦点清理结束，绘制前仅补回丢失的焦点。
+    const frame = requestAnimationFrame(() => {
+      const doc = trigger.ownerDocument;
+      if (trigger.isConnected && doc.activeElement === doc.body && !trigger.closest('[aria-hidden="true"], [inert]')) {
+        trigger.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [confirmPlan, profilePlanId]);
   const openingWorkspaceRef = useRef<{ to: string } | null>(null);
   useEffect(() => {
     return () => {
@@ -119,24 +134,27 @@ export function PlanListPage(): JSX.Element {
   };
 
   /** 打开「补充资料」弹窗（就地在列表之上，不离开我的计划）。 */
-  const openProfile = (id: string): void => {
+  const openProfile = (id: string, trigger: HTMLElement | null): void => {
     const request = profileRequestRef.current + 1;
     profileRequestRef.current = request;
+    const showProfile = (plan: OnlinePlanDetail | undefined, members: Member[]): void => {
+      if (request !== profileRequestRef.current) return;
+      const active = document.activeElement;
+      // 预取期间用户可能已移到其他控件，优先保留该位置。
+      dialogTriggerRef.current =
+        active instanceof HTMLElement && active !== document.body && !active.closest('[role="menu"]')
+          ? active
+          : trigger;
+      setProfileSeed(plan ? { planId: id, plan, members } : null);
+      setProfilePlanId(id);
+    };
     // 等计划详情 + 成员权限都就绪后再开弹窗，首帧直接是完整表单（不再先闪骨架）。
     void Promise.all([
       services.plans.getPlan(id),
       services.members.listMembers(id),
     ])
-      .then(([plan, members]) => {
-        if (request !== profileRequestRef.current) return;
-        setProfileSeed(plan ? { planId: id, plan, members } : null);
-        setProfilePlanId(id);
-      })
-      .catch(() => {
-        if (request !== profileRequestRef.current) return;
-        setProfileSeed(null);
-        setProfilePlanId(id);
-      });
+      .then(([plan, members]) => showProfile(plan, members))
+      .catch(() => showProfile(undefined, []));
   };
 
   const closeProfile = (): void => {
@@ -296,8 +314,12 @@ export function PlanListPage(): JSX.Element {
             onPrefetch={() => {
               prefetchPlanWorkspaceData(plan.id, services);
             }}
-            onEditProfile={() => openProfile(plan.id)}
-            onDelete={() => setConfirmPlan({ id: plan.id, title: plan.title })}
+            onEditProfile={(trigger) => openProfile(plan.id, trigger)}
+            onDelete={(trigger) => {
+              profileRequestRef.current += 1;
+              dialogTriggerRef.current = trigger;
+              setConfirmPlan({ id: plan.id, title: plan.title });
+            }}
             onOpenWorkspace={(to) => openWorkspace(to, plan.id)}
           />
         ))}
@@ -323,6 +345,7 @@ export function PlanListPage(): JSX.Element {
           planTitle={confirmPlan.title}
           onClose={() => setConfirmPlan(null)}
           onConfirm={() => {
+            dialogTriggerRef.current = null;
             setConfirmPlan(null);
             void handleDelete(confirmPlan.id);
           }}
@@ -378,8 +401,8 @@ function PlanCard({
   plan: OnlinePlanSummary;
   today: string | null;
   onPrefetch: () => void;
-  onEditProfile: () => void;
-  onDelete: () => void;
+  onEditProfile: (trigger: HTMLElement | null) => void;
+  onDelete: (trigger: HTMLElement | null) => void;
   onOpenWorkspace: (to: string) => void;
 }): JSX.Element {
   const cardRef = useRef<HTMLElement | null>(null);
@@ -499,7 +522,7 @@ function PlanCard({
             <MenuItem
               onClick={() => {
                 setAnchor(null);
-                onEditProfile();
+                onEditProfile(anchor);
               }}
               data-testid="plan-edit-profile"
             >
@@ -508,7 +531,7 @@ function PlanCard({
             <MenuItem
               onClick={() => {
                 setAnchor(null);
-                onDelete();
+                onDelete(anchor);
               }}
               sx={{ color: 'var(--warn-ink)' }}
               data-testid="plan-delete"

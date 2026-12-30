@@ -341,6 +341,40 @@ describe('PlanListPage 预取与导航', () => {
     });
   });
 
+  it.each(['Escape', '取消', '确认删除'])('从第二张卡片的更多菜单进入删除确认：%s', async (action) => {
+    const services = makeServices();
+    const plans = [planSummary('a', '成都'), planSummary('b', '大理')];
+    services.plans.listPlans = vi.fn(async () => [...plans]);
+    services.plans.deletePlan = vi.fn(async () => { plans.pop(); });
+    renderList(services);
+    const more = within(await screen.findByTestId('plan-card-b')).getByTestId('plan-more');
+    more.focus();
+    fireEvent.click(more);
+    fireEvent.keyDown(screen.getByTestId('plan-edit-profile'), { key: 'ArrowDown' });
+    const remove = screen.getByTestId('plan-delete');
+    expect(document.activeElement).toBe(remove);
+    fireEvent.keyDown(remove, { key: 'Enter' });
+    const cancel = await screen.findByRole('button', { name: '取消' });
+    cancel.focus();
+    await waitFor(() => expect(remove.isConnected).toBe(false));
+    if (action === '确认删除') {
+      const focus = vi.spyOn(more, 'focus');
+      fireEvent.click(screen.getByTestId('plan-delete-confirm'));
+      await waitFor(() => expect(more.isConnected).toBe(false));
+      expect(focus).not.toHaveBeenCalled();
+      return;
+    }
+    if (action === 'Escape') {
+      fireEvent.keyDown(cancel, { key: 'Escape' });
+      // WebView 可能在同一轮 Escape 事件结束前清除刚恢复的焦点。
+      more.blur();
+      fireEvent.keyUp(document.body, { key: 'Escape' });
+    } else fireEvent.click(cancel);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(more));
+    expect(services.plans.deletePlan).not.toHaveBeenCalled();
+  });
+
   it('更多菜单不再重复打开行程，主按钮保留原生链接与键盘触控路径', async () => {
     const services = makeServices();
     services.plans.listPlans = vi.fn(async () => [planSummary('plan-a', '成都四日')]);
@@ -371,6 +405,22 @@ describe('PlanListPage 预取与导航', () => {
 });
 
 describe('PlanListPage 计划资料弹窗', () => {
+  it('等待资料加载时已移到其他入口，关闭弹窗不抢回焦点', async () => {
+    const services = makeServices();
+    const detail = pending();
+    services.plans.listPlans = vi.fn(async () => [planSummary('a', '成都')]);
+    services.plans.getPlan = vi.fn(() => detail.promise);
+    services.members.listMembers = vi.fn(async () => memberFor('a'));
+    renderList(services);
+    const link = await screen.findByTestId('open-itinerary');
+    openProfile('a');
+    await waitFor(() => expect(screen.queryByTestId('plan-edit-profile')).toBeNull());
+    link.focus();
+    await act(async () => detail.resolve(planDetail('a', '成都')));
+    fireEvent.click(screen.getByRole('button', { name: '关闭计划资料' }));
+    await waitFor(() => expect(document.activeElement).toBe(link));
+  });
+
   async function openTwoProfiles() {
     const services = makeServices();
     const planA = pending();
@@ -415,6 +465,8 @@ describe('PlanListPage 计划资料弹窗', () => {
     const dialog = screen.getByRole('dialog', { name: /^计划资料/ });
     fireEvent.click(within(dialog).getByRole('button', { name: '关闭计划资料' }));
     expect(screen.queryByTestId('profile-dialog')).toBeNull();
+    const more = within(screen.getByTestId('plan-card-plan-b')).getByTestId('plan-more');
+    await waitFor(() => expect(document.activeElement).toBe(more));
 
     await act(async () => planA.resolve(planDetail('plan-a', '成都四日资料')));
     expect(screen.queryByTestId('profile-dialog')).toBeNull();
