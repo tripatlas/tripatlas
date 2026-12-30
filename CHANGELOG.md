@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/tripatlas/tripatlas/compare/v1.3.0...v1.3.1) (2026-12-30)
+
+
+### 问题修复
+
+* **ai:** 支持三种兼容网关的思考强度配置，避免目录加载时重置档位并精简平台说明 ([5bde0c7](https://github.com/tripatlas/tripatlas/commit/5bde0c7e8f6b5fc59bc9895214f4e5f7308d5be2))
+
 ## [1.3.0](https://github.com/tripatlas/tripatlas/compare/v1.2.4...v1.3.0) (2026-12-30)
 
 
