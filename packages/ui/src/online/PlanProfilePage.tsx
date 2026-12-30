@@ -61,6 +61,7 @@ function ProfileFrame({
   narrow,
   onBack,
   backLabel,
+  backDisabled = false,
   subtitle,
   conflictBadge,
   children,
@@ -69,6 +70,7 @@ function ProfileFrame({
   narrow: boolean;
   onBack: () => void;
   backLabel: string;
+  backDisabled?: boolean;
   subtitle?: string;
   conflictBadge?: JSX.Element | null;
   children: ReactNode;
@@ -128,6 +130,7 @@ function ProfileFrame({
           aria-label={backLabel}
           title={backLabel}
           onClick={onBack}
+          disabled={backDisabled}
           data-testid="profile-back"
         >
           <Icon name="arrow-left" size={20} />
@@ -402,6 +405,7 @@ export function PlanProfilePage({
   const [form, setForm] = useState<FormState | null>(() => (initialPlan ? toForm(initialPlan) : null));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [conflict, setConflict] = useState<ProfileConflict | null>(null);
@@ -463,8 +467,14 @@ export function PlanProfilePage({
     };
   }, [plan, planId, services]);
 
+  // 先同步锁住写入口，避免弹层回调等在禁用状态渲染前仍然修改表单。
+  const setOperationBusy = (next: boolean): void => {
+    busyRef.current = next;
+    setBusy(next);
+  };
+
   const patch = (next: Partial<FormState>): void => {
-    if (!canEdit) return;
+    if (!canEdit || busyRef.current) return;
     setForm((prev) => (prev ? { ...prev, ...next } : prev));
     setDirty(true);
     setSaved(false);
@@ -558,7 +568,7 @@ export function PlanProfilePage({
 
   /** 执行保存（校验/冲突/网络失败均留在本页），返回是否成功。 */
   const saveCurrent = async (): Promise<boolean> => {
-    if (!form || busy || !canEdit) return false;
+    if (!form || !canEdit || busyRef.current) return false;
     const title = form.title.trim();
     if (!title) {
       setError('计划名称不能为空');
@@ -579,7 +589,7 @@ export function PlanProfilePage({
       return true;
     }
     const currentForm = form;
-    setBusy(true);
+    setOperationBusy(true);
     setError(null);
     try {
       const tokens = baselineRef.current.tokens;
@@ -609,14 +619,14 @@ export function PlanProfilePage({
       else setError(causeMessage(cause));
       return false;
     } finally {
-      setBusy(false);
+      setOperationBusy(false);
     }
   };
 
   /** 冲突选择：载入远端最新资料，丢弃本地未保存修改。 */
   const resolveUseRemote = async (): Promise<void> => {
-    if (!conflict || busy) return;
-    setBusy(true);
+    if (!conflict || !canEdit || busyRef.current) return;
+    setOperationBusy(true);
     try {
       let baseline = conflict.remoteBaseline;
       if (!baseline && typeof services.plans.getPlanSyncBaseline === 'function') {
@@ -634,13 +644,13 @@ export function PlanProfilePage({
       setSaved(false);
       setDirty(false);
     } finally {
-      setBusy(false);
+      setOperationBusy(false);
     }
   };
 
   /** 冲突选择：只把本地改过的字段覆盖到最新基线上（不碰远端改动的其他字段）。 */
   const resolveKeepLocal = async (): Promise<void> => {
-    if (!conflict || !form || busy) return;
+    if (!conflict || !form || !canEdit || busyRef.current) return;
     const baseForm = baselineFormRef.current;
     if (!baseForm) return;
     const diff = diffForm(form, baseForm);
@@ -650,7 +660,7 @@ export function PlanProfilePage({
       return;
     }
     const currentForm = form;
-    setBusy(true);
+    setOperationBusy(true);
     setError(null);
     try {
       if (conflict.remoteBaseline) {
@@ -671,7 +681,7 @@ export function PlanProfilePage({
       if (isPlanConflictError(cause)) await enterConflict(cause);
       else setError(causeMessage(cause));
     } finally {
-      setBusy(false);
+      setOperationBusy(false);
     }
   };
 
@@ -758,6 +768,7 @@ export function PlanProfilePage({
   };
 
   const withDirtyGuard = async (action: () => void): Promise<void> => {
+    if (busyRef.current) return;
     if (!dirtyRef.current) {
       action();
       return;
@@ -773,7 +784,6 @@ export function PlanProfilePage({
   };
 
   const handlePrimary = async (): Promise<void> => {
-    if (!canEdit || busy) return;
     const ok = await saveCurrent();
     if (!ok) return;
     if (embedded) {
@@ -785,7 +795,6 @@ export function PlanProfilePage({
   };
 
   const handleSaveStay = async (): Promise<void> => {
-    if (!canEdit || busy) return;
     const ok = await saveCurrent();
     if (ok && embedded) onSaved?.();
   };
@@ -822,6 +831,7 @@ export function PlanProfilePage({
   useBeforeUnloadGuard(() => dirtyRef.current && canEdit, !embedded && canEdit && !noAccess);
 
   const handleBlockedLeave = async (): Promise<boolean> => {
+    if (busyRef.current) return false;
     if (!dirtyRef.current) return true;
     const choice = await promptLeaveChoice();
     if (choice === 'cancel') return false;
@@ -944,13 +954,14 @@ export function PlanProfilePage({
     <>
       <RouteLeaveGuard
         enabled={canEdit && !embedded}
-        shouldBlock={() => dirtyRef.current}
+        shouldBlock={() => busyRef.current || dirtyRef.current}
         onBlocked={handleBlockedLeave}
       />
       <ProfileFrame
         narrow={narrow}
         onBack={handleBack}
         backLabel={backLabel}
+        backDisabled={busy}
         {...(readOnly
           ? {}
           : { subtitle: '这些信息决定 AI 提示词的内容，也会作为行程的基准信息 —— 导入不会覆盖它们。' })}
@@ -1054,6 +1065,7 @@ export function PlanProfilePage({
           <div style={{ display: 'grid', gap: 16 }}>
             <TextField
               label="计划名称"
+              disabled={busy}
               value={form.title}
               onChange={(event) => patch({ title: event.target.value })}
               fullWidth
@@ -1063,6 +1075,7 @@ export function PlanProfilePage({
             <div className="ta-pair">
               <TextField
                 label="出发地"
+                disabled={busy}
                 placeholder="例：杭州"
                 value={form.origin}
                 onChange={(event) => patch({ origin: event.target.value })}
@@ -1070,6 +1083,7 @@ export function PlanProfilePage({
               />
               <TextField
                 label="人数"
+                disabled={busy}
                 type="number"
                 value={form.travelers}
                 onChange={(event) => patch({ travelers: event.target.value })}
@@ -1079,6 +1093,7 @@ export function PlanProfilePage({
 
             <TextField
               label="目的地"
+              disabled={busy}
               placeholder="多个用「、」分隔"
               value={form.destinations}
               onChange={(event) => patch({ destinations: event.target.value })}
@@ -1089,12 +1104,14 @@ export function PlanProfilePage({
             <div className="ta-pair">
               <PlatformDatePicker
                 label="出发日期"
+                disabled={busy}
                 value={form.date_from}
                 onChange={(next) => patch({ date_from: next })}
                 testId="profile-date-from"
               />
               <PlatformDatePicker
                 label="返回日期"
+                disabled={busy}
                 value={form.date_to}
                 onChange={(next) => patch({ date_to: next })}
                 min={form.date_from || undefined}
@@ -1105,6 +1122,7 @@ export function PlanProfilePage({
             <div className="ta-pair">
               <TextField
                 label="预算下限（元）"
+                disabled={busy}
                 type="number"
                 value={form.budget_min}
                 onChange={(event) => patch({ budget_min: event.target.value })}
@@ -1112,6 +1130,7 @@ export function PlanProfilePage({
               />
               <TextField
                 label="预算上限（元）"
+                disabled={busy}
                 type="number"
                 value={form.budget_max}
                 onChange={(event) => patch({ budget_max: event.target.value })}
@@ -1129,6 +1148,7 @@ export function PlanProfilePage({
                     key={tag}
                     label={tag}
                     aria-pressed={form.preferences.includes(tag)}
+                    disabled={busy}
                     clickable
                     onClick={() => togglePreference(tag)}
                     color={form.preferences.includes(tag) ? 'primary' : 'default'}
@@ -1141,6 +1161,7 @@ export function PlanProfilePage({
             <TextField
               select
               label="住宿标准"
+              disabled={busy}
               value={form.accommodation_standard}
               onChange={(event) => patch({ accommodation_standard: event.target.value })}
               sx={{ maxWidth: 220 }}
@@ -1155,6 +1176,7 @@ export function PlanProfilePage({
 
             <TextField
               label="备注 / 特别要求"
+              disabled={busy}
               value={form.notes}
               onChange={(event) => patch({ notes: event.target.value })}
               fullWidth

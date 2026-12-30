@@ -4,8 +4,8 @@
  * - 只提交改动字段，并只携带改动寄存器的加载时令牌；
  * - 服务端 409 CONFLICT 时保留本地表单，由用户选择「使用最新资料」或「用我的修改覆盖」。
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   OnlineAuthProvider,
@@ -47,7 +47,17 @@ const basePlan: OnlinePlanDetail = {
   revision: 3,
 };
 
-function makeServices(plan: OnlinePlanDetail) {
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeServices(plan: OnlinePlanDetail, withTokens = true) {
   const fail = vi.fn(async (): Promise<never> => {
     throw new Error('not mocked');
   });
@@ -60,27 +70,31 @@ function makeServices(plan: OnlinePlanDetail) {
   }));
   const services: OnlineServices = {
     ...base,
-    plans: { ...base.plans, getPlan, updatePlan, getPlanSyncBaseline },
+    plans: { ...base.plans, getPlan, updatePlan, ...(withTokens ? { getPlanSyncBaseline } : {}) },
     members: { ...base.members, listMembers: vi.fn(async () => [OWNER_MEMBER]) },
   };
   return { services, getPlan, updatePlan, getPlanSyncBaseline };
 }
 
-async function renderPage(services: OnlineServices): Promise<void> {
+async function renderPage(services: OnlineServices) {
+  const returnTo = '/plans/plan-1/team';
+  const router = createMemoryRouter([
+    { path: '/plans/:planId/profile', element: <PlanProfilePage /> },
+    { path: '/plans/:planId/team', element: <h1>团队分区</h1> },
+  ], {
+    initialEntries: [returnTo, { pathname: '/plans/plan-1/profile', state: { returnTo } }],
+  });
   render(
     <OnlineAuthProvider auth={createLocalAuthPort()}>
       <SessionProvider>
         <OnlineServicesProvider services={services}>
-          <MemoryRouter initialEntries={['/plans/plan-1/profile']}>
-            <Routes>
-              <Route path="/plans/:planId/profile" element={<PlanProfilePage />} />
-            </Routes>
-          </MemoryRouter>
+          <RouterProvider router={router} />
         </OnlineServicesProvider>
       </SessionProvider>
     </OnlineAuthProvider>,
   );
   await screen.findByTestId('profile-title');
+  return router;
 }
 
 describe('PlanProfilePage · 字段级并发保护', () => {
@@ -95,7 +109,8 @@ describe('PlanProfilePage · 字段级并发保护', () => {
       tokens: { 'plan/title': 't2', 'plan/origin': 'o2', 'plan/notes': 'n2' },
     });
     fireEvent.click(screen.getByRole('button', { name: '仅保存' }));
-    await waitFor(() => expect(state.updatePlan).toHaveBeenCalledTimes(1));
+    await screen.findByTestId('profile-saved-notice');
+    expect(state.updatePlan).toHaveBeenCalledTimes(1);
 
     const [planId, payload, options] = state.updatePlan.mock.calls[0] as unknown as [
       string,
@@ -162,5 +177,106 @@ describe('PlanProfilePage · 字段级并发保护', () => {
     expect(options2.baseRevision).toBe('5');
     expect(options2.baseTokens).toEqual({ 'plan/title': 't-remote' });
     await waitFor(() => expect(screen.queryByTestId('profile-conflict')).toBeNull());
+  });
+});
+
+describe.each([
+  { label: '有令牌', withTokens: true },
+  { label: '无令牌', withTokens: false },
+])('PlanProfilePage · 延迟保存（$label）', ({ withTokens }) => {
+  it('仅保存期间禁用全部编辑入口，完成后留在资料页并恢复编辑', async () => {
+    const state = makeServices({ ...basePlan, sync_bound: withTokens }, withTokens);
+    const update = deferred<undefined>();
+    state.updatePlan.mockReturnValueOnce(update.promise);
+    const refresh = deferred<OnlinePlanSyncBaseline>();
+    const latest = deferred<OnlinePlanDetail>();
+    const router = await renderPage(state.services);
+    if (withTokens) state.getPlanSyncBaseline.mockReturnValueOnce(refresh.promise);
+    else state.getPlan.mockReturnValueOnce(latest.promise);
+
+    const title = screen.getByTestId<HTMLInputElement>('profile-title');
+    const fields = [
+      title,
+      ...['origin', 'destinations', 'travelers', 'budget-min', 'budget-max', 'date-from', 'date-to']
+        .map((id) => screen.getByTestId<HTMLInputElement>(`profile-${id}`)),
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: '备注 / 特别要求' }),
+      ...screen.getAllByRole<HTMLButtonElement>('button', { name: /选择日期/ }),
+    ];
+    const accommodation = screen.getByRole('combobox', { name: '住宿标准' });
+    const tag = screen.getByRole('button', { name: '自然' });
+    fireEvent.change(title, { target: { value: '标题 A' } });
+    fireEvent.click(screen.getByRole('button', { name: '仅保存' }));
+
+    expect(fields.every((field) => field.disabled)).toBe(true);
+    expect(accommodation.getAttribute('aria-disabled')).toBe('true');
+    expect(tag.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.change(title, { target: { value: '标题 B' } });
+    fireEvent.click(tag);
+    expect(title.value).toBe('标题 A');
+    expect(tag.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByTestId('profile-saved-notice')).toBeNull();
+
+    await act(async () => { await router.navigate(-1); });
+    expect(router.state.location.pathname).toBe('/plans/plan-1/profile');
+    expect(screen.queryByRole('dialog', { name: '资料尚未保存' })).toBeNull();
+    if (!withTokens) {
+      expect(state.updatePlan).not.toHaveBeenCalled();
+      latest.resolve({ ...basePlan, origin: '上海' });
+    }
+    await waitFor(() => expect(state.updatePlan).toHaveBeenCalledOnce());
+    expect(state.updatePlan.mock.calls[0]).toEqual(withTokens
+      ? ['plan-1', { title: '标题 A' }, { baseRevision: '3', baseTokens: { 'plan/title': 't1' } }]
+      : ['plan-1', { title: '标题 A' }]);
+
+    await act(async () => { update.resolve(undefined); });
+    if (withTokens) {
+      expect(title.disabled).toBe(true);
+      expect(screen.queryByTestId('profile-saved-notice')).toBeNull();
+      refresh.resolve({ revision: 4, tokens: { 'plan/title': 't2' } });
+    }
+    expect(await screen.findByTestId('profile-saved-notice')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/plans/plan-1/profile');
+    expect(fields.every((field) => !field.disabled)).toBe(true);
+    expect(accommodation.getAttribute('aria-disabled')).not.toBe('true');
+    expect(tag.getAttribute('aria-disabled')).not.toBe('true');
+    if (!withTokens) expect(screen.getByTestId<HTMLInputElement>('profile-origin').value).toBe('上海');
+    fireEvent.change(title, { target: { value: '标题 B' } });
+    expect(title.value).toBe('标题 B');
+    expect(screen.queryByTestId('profile-saved-notice')).toBeNull();
+  });
+
+  it('保存并离开失败时保留编辑内容并解锁，重试成功后才返回原分区', async () => {
+    const state = makeServices({ ...basePlan, sync_bound: withTokens }, withTokens);
+    const first = deferred<undefined>();
+    const retry = deferred<undefined>();
+    state.updatePlan.mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise);
+    await renderPage(state.services);
+
+    const title = screen.getByTestId<HTMLInputElement>('profile-title');
+    const back = screen.getByRole<HTMLButtonElement>('button', { name: '返回团队' });
+    fireEvent.change(title, { target: { value: '标题 A' } });
+    fireEvent.click(back);
+    fireEvent.click(await screen.findByRole('button', { name: '保存并离开' }));
+    await waitFor(() => expect(state.updatePlan).toHaveBeenCalledOnce());
+    expect(title.disabled).toBe(true);
+    expect(back.disabled).toBe(true);
+    expect(screen.queryByRole('heading', { name: '团队分区' })).toBeNull();
+
+    first.reject(new Error('网络暂不可用'));
+    expect((await screen.findByTestId('profile-error')).textContent).toBe('网络暂不可用');
+    expect(title.value).toBe('标题 A');
+    expect(title.disabled).toBe(false);
+    expect(screen.queryByTestId('profile-saved-notice')).toBeNull();
+    fireEvent.change(title, { target: { value: '标题 B' } });
+    fireEvent.click(back);
+    fireEvent.click(await screen.findByRole('button', { name: '保存并离开' }));
+    await waitFor(() => expect(state.updatePlan).toHaveBeenCalledTimes(2));
+    expect(state.updatePlan.mock.calls[1]).toEqual(withTokens
+      ? ['plan-1', { title: '标题 B' }, { baseRevision: '3', baseTokens: { 'plan/title': 't1' } }]
+      : ['plan-1', { title: '标题 B' }]);
+    expect(screen.queryByRole('heading', { name: '团队分区' })).toBeNull();
+    retry.resolve(undefined);
+    expect(await screen.findByRole('heading', { name: '团队分区' })).toBeTruthy();
+    expect(screen.queryByTestId('profile-title')).toBeNull();
   });
 });
