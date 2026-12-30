@@ -7,7 +7,7 @@
  * - 已绑定空间由服务端能力清单决定可用扩展，不因平台（Web/移动端）写死差异。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, configure, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useRoutes } from 'react-router-dom';
 import { hasFeature, type CapabilityProfile } from '@tripatlas/core';
 import type {
@@ -91,6 +91,7 @@ function makeServices(plans: OnlinePlanSummary[] = []) {
     throw new Error('not mocked');
   });
   services.plans.listPlans = vi.fn(async () => plans);
+  services.members.previewInvitation = vi.fn(async () => ({ plan_title: '成都四日', role: 'participant' as const }));
   services.share.getPublicPlan = vi.fn(async () => null);
   services.admin.listPlans = vi.fn(async () => emptyPage<AdminPlanListItem>());
   services.admin.listUsers = vi.fn(async () => emptyPage<AdminUserListItem>());
@@ -205,6 +206,43 @@ describe('能力行为矩阵 · 未绑定本地空间（local-unbound）', () =>
 });
 
 describe('能力行为矩阵 · 已绑定基础能力（bound-basic）', () => {
+  it('未登录打开邀请只显示登录页，不读取邀请', async () => {
+    const { services } = renderAt(BOUND_FULL, '/invite/token-1', { session: null });
+    expect(await screen.findByTestId('login-email')).toBeTruthy();
+    expect(services.members.previewInvitation).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('invite-accept')).toBeNull();
+  });
+
+  it('相同邀请切换账号时重新预览，迟到结果不能覆盖当前账号', async () => {
+    const services = makeServices();
+    const auth = makeAuth(SESSION_USER);
+    let finish!: () => void;
+    vi.mocked(services.members.previewInvitation).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ plan_title: '上一账号的邀请', role: 'admin' });
+    }));
+    const page = (session: Session) => (
+      <CapabilityProvider capabilities={BOUND_FULL}>
+        <OnlineAuthProvider auth={auth}>
+          <SessionProvider initialSession={session}>
+            <OnlineServicesProvider services={services}>
+              <MemoryRouter initialEntries={['/invite/token-1']}>
+                <AppRoutes capabilities={BOUND_FULL} />
+              </MemoryRouter>
+            </OnlineServicesProvider>
+          </SessionProvider>
+        </OnlineAuthProvider>
+      </CapabilityProvider>
+    );
+    const view = render(page(SESSION_USER));
+    await waitFor(() => expect(services.members.previewInvitation).toHaveBeenCalledTimes(1));
+    view.rerender(page(SESSION_ADMIN));
+    expect(await screen.findByText('成都四日')).toBeTruthy();
+    await act(async () => finish());
+    expect(screen.queryByText('上一账号的邀请')).toBeNull();
+    expect(screen.getByText('参与')).toBeTruthy();
+    expect(services.members.previewInvitation).toHaveBeenCalledTimes(2);
+  });
+
   it('有账号能力时未登录访问计划列表跳转登录页', async () => {
     renderAt(BOUND_BASIC, '/plans', { session: null });
     expect(await screen.findByTestId('login-email')).toBeTruthy();

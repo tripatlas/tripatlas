@@ -41,6 +41,7 @@ function makeServices(
     },
     members: {
       ...base.members,
+      previewInvitation: vi.fn(async () => ({ plan_title: '成都四日', role: 'participant' as const })),
       acceptInvitation: vi.fn(async () => ({
         id: 'mem-1',
         plan_id: 'plan-9',
@@ -54,6 +55,19 @@ function makeServices(
       ...overrides.admin,
     },
   };
+}
+
+function renderInvitation(services: OnlineServices) {
+  return render(
+    <OnlineServicesProvider services={services}>
+      <MemoryRouter initialEntries={['/invite/tok_123']}>
+        <Link to="/invite/invitation-b">前往邀请 B</Link>
+        <Routes>
+          <Route path="/invite/:token" element={<InviteAcceptPage />} />
+        </Routes>
+      </MemoryRouter>
+    </OnlineServicesProvider>,
+  );
 }
 
 describe('在线共享页面通过注入服务完成用例', () => {
@@ -120,43 +134,102 @@ describe('在线共享页面通过注入服务完成用例', () => {
     expect(createPlan).toHaveBeenCalledTimes(1);
   });
 
-  it('接受邀请成功后展示计划入口；业务错误映射为友好提示', async () => {
+  it('先预览再手动接受邀请，成功后展示计划入口', async () => {
     const ok = makeServices();
-    render(
-      <OnlineServicesProvider services={ok}>
-        <MemoryRouter initialEntries={['/invite/tok_123']}>
-          <Routes>
-            <Route path="/invite/:token" element={<InviteAcceptPage />} />
-          </Routes>
-        </MemoryRouter>
-      </OnlineServicesProvider>,
-    );
+    renderInvitation(ok);
+    expect(screen.getByRole('status').textContent).toContain('加载');
+    expect(screen.queryByTestId('invite-accept')).toBeNull();
+    expect(await screen.findByText('成都四日')).toBeTruthy();
+    expect(screen.getByText('参与')).toBeTruthy();
+    expect(ok.members.previewInvitation).toHaveBeenCalledExactlyOnceWith('tok_123');
     expect(ok.members.acceptInvitation).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('invite-accept'));
     expect(await screen.findByTestId('invite-accepted')).toBeTruthy();
     expect(ok.members.acceptInvitation).toHaveBeenCalledWith('tok_123');
     expect(screen.getByTestId('invite-open-plan').getAttribute('href')).toBe('/plans/plan-9');
 
-    cleanup();
+  });
+
+  it.each([
+    [410, 'LINK_EXPIRED', '邀请链接已过期或已失效'],
+    [404, 'NOT_FOUND', '联系邀请发起人'],
+    [409, 'CONFLICT', '邀请名额已用完'],
+  ] as const)('预览成功后接受被拒绝，清除计划信息和加入入口：%s %s', async (status, code, hint) => {
     const expired = makeServices({
       members: {
         acceptInvitation: vi.fn(async () => {
-          throw new OnlineApiError(410, '邀请已过期', 'LINK_EXPIRED');
+          throw new OnlineApiError(status, '邀请不可用', code);
         }),
       },
     });
-    render(
-      <OnlineServicesProvider services={expired}>
-        <MemoryRouter initialEntries={['/invite/tok_old']}>
-          <Routes>
-            <Route path="/invite/:token" element={<InviteAcceptPage />} />
-          </Routes>
-        </MemoryRouter>
-      </OnlineServicesProvider>,
-    );
-    fireEvent.click(screen.getByTestId('invite-accept'));
+    renderInvitation(expired);
+    fireEvent.click(await screen.findByTestId('invite-accept'));
     const error = await screen.findByTestId('invite-error');
-    expect(error.textContent).toContain('邀请链接已过期或已失效');
+    expect(error.textContent).toContain(hint);
+    expect(screen.queryByText('成都四日')).toBeNull();
+    expect(screen.queryByTestId('invite-accept')).toBeNull();
+  });
+
+  it.each([
+    [new OnlineApiError(404, '内部信息', 'LINK_NOT_FOUND'), '联系邀请发起人'],
+    [new OnlineApiError(410, '内部信息', 'LINK_EXPIRED'), '联系邀请发起人'],
+    [new OnlineApiError(409, '内部信息', 'CONFLICT'), '联系邀请发起人'],
+    [new OnlineApiError(404, '内部信息', 'INVITATION_PREVIEW_UNSUPPORTED'), '升级服务端'],
+    [new OnlineApiError(404, '内部信息'), '升级服务端'],
+  ] as const)('预览被拒绝时不展示内部信息或加入入口：%s', async (cause, hint) => {
+    const services = makeServices();
+    vi.mocked(services.members.previewInvitation).mockRejectedValue(cause);
+    renderInvitation(services);
+    expect((await screen.findByRole('alert')).textContent).toContain(hint);
+    expect(screen.queryByText(/内部信息/)).toBeNull();
+    expect(screen.queryByTestId('invite-preview')).toBeNull();
+    expect(screen.queryByTestId('invite-accept')).toBeNull();
+    expect(services.members.acceptInvitation).not.toHaveBeenCalled();
+  });
+
+  it('空标题不能作为有效预览', async () => {
+    const services = makeServices();
+    vi.mocked(services.members.previewInvitation).mockResolvedValue({ plan_title: ' ', role: 'admin' });
+    renderInvitation(services);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByTestId('invite-accept')).toBeNull();
+  });
+
+  it('离线和暂时失败可重试；接受失败后重新预览，不自动重发加入请求', async () => {
+    const services = makeServices();
+    const title = '无空格长计划名称' + 'Trip'.repeat(40);
+    vi.mocked(services.members.previewInvitation)
+      .mockRejectedValueOnce(new OnlineApiError(0, 'network'))
+      .mockRejectedValueOnce(new Error('failed'))
+      .mockResolvedValueOnce({ plan_title: title, role: 'admin' });
+    vi.mocked(services.members.acceptInvitation).mockRejectedValueOnce(new Error('failed'));
+    renderInvitation(services);
+    expect((await screen.findByRole('alert')).textContent).toContain('网络不可用');
+    fireEvent.click(screen.getByText('重试预览'));
+    expect((await screen.findByRole('alert')).textContent).toContain('无法加载');
+    fireEvent.click(screen.getByText('重试预览'));
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.getByText('管理')).toBeTruthy();
+    expect(services.members.acceptInvitation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('invite-accept'));
+    fireEvent.click(await screen.findByText('重试预览'));
+    expect(await screen.findByText('成都四日')).toBeTruthy();
+    expect(services.members.acceptInvitation).toHaveBeenCalledTimes(1);
+  });
+
+  it('切换链接后迟到的预览不会替换当前计划和角色', async () => {
+    const services = makeServices();
+    let finish!: () => void;
+    vi.mocked(services.members.previewInvitation).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ plan_title: '旧计划', role: 'admin' });
+    }));
+    renderInvitation(services);
+    fireEvent.click(screen.getByText('前往邀请 B'));
+    expect(await screen.findByText('成都四日')).toBeTruthy();
+    await act(async () => finish());
+    expect(screen.queryByText('旧计划')).toBeNull();
+    expect(screen.getByText('参与')).toBeTruthy();
+    expect(services.members.previewInvitation).toHaveBeenLastCalledWith('invitation-b');
   });
 
   it.each(['先成功', '延迟成功', '延迟失败'] as const)('同路由切换邀请：A %s不影响 B 的手动确认', async (outcome) => {
@@ -179,7 +252,10 @@ describe('在线共享页面通过注入服务完成用例', () => {
         </MemoryRouter>
       </OnlineServicesProvider>,
     );
-    fireEvent.click(screen.getByRole('button', { name: '接受邀请' }));
+    const acceptA = await screen.findByRole('button', { name: '接受邀请' });
+    fireEvent.click(acceptA);
+    expect((acceptA as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(acceptA);
     expect(acceptInvitation).toHaveBeenCalledExactlyOnceWith('invitation-a');
     if (outcome === '先成功') {
       resolveA(memberA);
@@ -187,7 +263,7 @@ describe('在线共享页面通过注入服务完成用例', () => {
     }
 
     fireEvent.click(screen.getByRole('link', { name: '前往邀请 B' }));
-    const acceptB = screen.getByRole('button', { name: '接受邀请' }) as HTMLButtonElement;
+    const acceptB = await screen.findByRole('button', { name: '接受邀请' }) as HTMLButtonElement;
     expect(acceptB.disabled).toBe(false);
     expect(screen.queryByTestId('invite-open-plan')).toBeNull();
 

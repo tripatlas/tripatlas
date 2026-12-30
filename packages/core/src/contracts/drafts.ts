@@ -187,3 +187,9 @@ export interface InvitationResult {
   token: string;
   expires_at: string;
 }
+
+/** 有效协作邀请向登录用户展示的计划信息，不含成员、行程或平台权限。 */
+export interface InvitationPreview {
+  plan_title: string;
+  role: 'admin' | 'participant';
+}

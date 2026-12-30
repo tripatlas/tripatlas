@@ -32,22 +32,23 @@ import {
 } from '@tripatlas/core';
 import { AI_GENERATION_LIMITS } from '@tripatlas/core/ai';
 import { diffTrips } from '@tripatlas/core/edit';
-import type {
-  AiConfigInput,
-  AiConfigProfileInput,
-  AiConfigProfileView,
-  AiConfigTestInput,
-  AiConnectionTestView,
-  AiGenerationJob,
-  OnlineItineraryBundle,
-  OnlineDeletedPlanSummary,
-  OnlineMember,
-  OnlinePlanDetail,
-  OnlinePlanForm,
-  OnlinePlanSummary,
-  OnlineServices,
-  OnlineSyncConflict,
-  OnlineSyncConflictResolution,
+import {
+  OnlineApiError,
+  type AiConfigInput,
+  type AiConfigProfileInput,
+  type AiConfigProfileView,
+  type AiConfigTestInput,
+  type AiConnectionTestView,
+  type AiGenerationJob,
+  type OnlineItineraryBundle,
+  type OnlineDeletedPlanSummary,
+  type OnlineMember,
+  type OnlinePlanDetail,
+  type OnlinePlanForm,
+  type OnlinePlanSummary,
+  type OnlineServices,
+  type OnlineSyncConflict,
+  type OnlineSyncConflictResolution,
 } from '@tripatlas/core/contracts';
 
 /** 适配器依赖：核心工作空间、底层仓储（草稿写入）与可选同步端口。 */
@@ -557,6 +558,9 @@ export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUi
     },
     async inviteMember() {
       return fallbackUnavailable('生成邀请链接');
+    },
+    async previewInvitation() {
+      throw new OnlineApiError(503, '当前离线或未绑定账号计划库，无法预览邀请', 'OFFLINE');
     },
     async acceptInvitation(): Promise<OnlineMember> {
       return fallbackUnavailable('接受邀请');

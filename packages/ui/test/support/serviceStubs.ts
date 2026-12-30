@@ -20,6 +20,7 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
     members: {
       listMembers: fn,
       inviteMember: fn,
+      previewInvitation: fn,
       acceptInvitation: fn,
       updateMemberRole: fn,
       removeMember: fn,

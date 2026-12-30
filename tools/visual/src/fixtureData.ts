@@ -523,6 +523,10 @@ export function createFixtureServices(
         return mode === 'conflicts-denied' ? members.filter(member => member.user_id !== 'u3') : members;
       },
       inviteMember: unsupported,
+      previewInvitation: async () => ({
+        plan_title: '云岭九日行程 · 大理、丽江与香格里拉家庭自驾旅行计划',
+        role: 'participant',
+      }),
       acceptInvitation: unsupported,
       updateMemberRole: unsupported,
       removeMember: unsupported,

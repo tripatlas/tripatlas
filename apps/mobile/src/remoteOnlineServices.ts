@@ -5,7 +5,12 @@
  * 平台 AI / MCP / 平台管理等在线扩展仅在统一身份已激活时走服务端。
  * 离线或未绑定/未登录时由复合服务回退本地实现（占位方法给出明确提示）。
  */
-import type { SyncTransport, SyncTransportRequest, SyncTransportResponse } from '@tripatlas/core';
+import {
+  SyncTransportError,
+  type SyncTransport,
+  type SyncTransportRequest,
+  type SyncTransportResponse,
+} from '@tripatlas/core';
 import {
   OnlineApiError,
   type AdminPlanListItem,
@@ -25,6 +30,7 @@ import {
   type AiModelsInput,
   type AuditLog,
   type CreateAiGenerationInput,
+  type InvitationPreview,
   type InvitationResult,
   type McpAccessView,
   type McpConfigInput,
@@ -298,6 +304,13 @@ function errorFromResponse(response: { status: number; json?: unknown }): Online
       : `请求失败（HTTP ${response.status}）`;
   const code = typeof source['code'] === 'string' ? source['code'] : undefined;
   return new OnlineApiError(response.status, message, code, source['details']);
+}
+
+function rethrowInvitationTransportError(error: unknown): never {
+  if (error instanceof SyncTransportError && error.code === 'NETWORK_UNAVAILABLE') {
+    throw new OnlineApiError(0, '网络不可用，请检查连接后重试', 'NETWORK_UNAVAILABLE');
+  }
+  throw error;
 }
 
 /**
@@ -598,8 +611,29 @@ export function createRemoteOnlineServices(
         `/api/plans/${encodeURIComponent(planId)}/members/invitations`,
         { json: { role: role === 'owner' ? 'participant' : role } },
       ),
+    async previewInvitation(token: string): Promise<InvitationPreview> {
+      const raw = await call<unknown>('GET', `/api/invitations/${encodeURIComponent(token)}/preview`)
+        .catch((error: unknown) => {
+          // 未注册的路由返回 404/NOT_FOUND；无效邀请返回 410/LINK_EXPIRED。
+          if (error instanceof OnlineApiError && error.status === 404 && error.code === 'NOT_FOUND') {
+            throw new OnlineApiError(
+              404,
+              '当前服务端不支持邀请预览，请联系管理员升级服务端',
+              'INVITATION_PREVIEW_UNSUPPORTED',
+            );
+          }
+          return rethrowInvitationTransportError(error);
+        });
+      const { plan_title, role } = asRecord(raw);
+      if (typeof plan_title !== 'string' || (role !== 'admin' && role !== 'participant')) {
+        throw new OnlineApiError(502, '邀请预览响应格式无效，请稍后重试');
+      }
+      return { plan_title, role };
+    },
     acceptInvitation: (token: string) =>
-      call<unknown>('POST', `/api/invitations/${encodeURIComponent(token)}/accept`).then(mapMember),
+      call<unknown>('POST', `/api/invitations/${encodeURIComponent(token)}/accept`)
+        .catch(rethrowInvitationTransportError)
+        .then(mapMember),
     updateMemberRole: (planId: string, memberId: string, role: MemberRole) =>
       call<void>(
         'PATCH',
@@ -672,6 +706,10 @@ export function composeOnlineServices(
         isRemoteActive()
           ? remote.collaboration.inviteMember(planId, role)
           : local.members.inviteMember(planId, role),
+      previewInvitation: (token: string) =>
+        isRemoteActive()
+          ? remote.collaboration.previewInvitation(token)
+          : local.members.previewInvitation(token),
       acceptInvitation: (token: string) =>
         isRemoteActive()
           ? remote.collaboration.acceptInvitation(token)

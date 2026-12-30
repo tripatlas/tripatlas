@@ -88,6 +88,7 @@ const PAGES = [
     path: '/invite/visual',
     ready: '[data-testid="invite-accept"]',
     targets: KEY_TARGETS,
+    checks: [{ type: 'visible-within-viewport', selector: '[data-testid="invite-accept"]' }],
   },
   {
     name: 'settings',
@@ -1517,6 +1518,26 @@ async function runLayoutChecks(page, pageDef, targetName) {
 
 // 截图后才改变页面状态；直接发送触点，不让 locator 自动改选无遮挡的落点。
 async function checkInteractions(page, scene, target) {
+  if (scene === 'invite') {
+    const title = page.getByText('云岭九日行程 · 大理、丽江与香格里拉家庭自驾旅行计划', { exact: true });
+    const accept = page.getByTestId('invite-accept');
+    const titleFits = () => title.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1 &&
+        [...range.getClientRects()].every(r => r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight);
+    });
+    const canAccept = () => accept.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.bottom <= innerHeight && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+    for (const width of target === 'mobile-360' ? [null, 320] : [null]) {
+      if (width) await page.setViewportSize({ width, height: 640 });
+      if (!await titleFits() || !await accept.isEnabled() || !await canAccept()) {
+        throw new Error('邀请计划名称被截断或接受按钮不可操作');
+      }
+    }
+  }
   if (scene === 'archive-preview') {
     for (const width of target === 'mobile-360' ? [360, 320] : [null]) {
       if (width) await page.setViewportSize({ width, height: 800 });

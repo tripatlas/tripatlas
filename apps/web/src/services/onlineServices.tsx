@@ -91,6 +91,7 @@ export const webOnlineServices: OnlineServices = {
   members: {
     listMembers: (planId: string) => guarded(() => onlineApi.listMembers(planId)),
     inviteMember: (planId, role) => guarded(() => onlineApi.inviteMember(planId, role)),
+    previewInvitation: (token) => guarded(() => onlineApi.previewInvitation(token)),
     acceptInvitation: (token: string) =>
       guarded(() => onlineApi.acceptInvitation(token)),
     updateMemberRole: (planId, memberId, role) =>

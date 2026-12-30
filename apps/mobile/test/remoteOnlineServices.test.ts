@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  SyncTransportError,
   type SyncTransport,
   type SyncTransportRequest,
   type SyncTransportResponse,
@@ -66,6 +67,45 @@ describe('移动远程在线扩展适配器', () => {
       code: 'REMOTE_UNAVAILABLE',
     });
     expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    { status: 404, wireCode: 'NOT_FOUND', clientCode: 'INVITATION_PREVIEW_UNSUPPORTED', message: '当前服务端不支持邀请预览，请联系管理员升级服务端' },
+    { status: 404, wireCode: 'LINK_NOT_FOUND', clientCode: 'LINK_NOT_FOUND', message: '邀请已失效' },
+    { status: 410, wireCode: 'LINK_EXPIRED', clientCode: 'LINK_EXPIRED', message: '邀请已失效' },
+  ])('邀请预览收到 $status/$wireCode 映射为 $clientCode 且不尝试接受', async ({ status, wireCode, clientCode, message }) => {
+    const path = '/api/invitations/tok_missing/preview';
+    const { transport, calls } = createTransport(() => ({
+      status,
+      json: { error: wireCode === 'NOT_FOUND'
+        ? { code: wireCode, message: `接口不存在：GET ${path}`, details: { path, method: 'GET' } }
+        : { code: wireCode, message: '邀请已失效' } },
+    }));
+    const remote = createRemoteOnlineServices({ transport, getSnapshot: () => snapshot(true) });
+
+    await expect(remote.collaboration.previewInvitation('tok_missing')).rejects.toMatchObject({
+      status, code: clientCode, message, details: undefined,
+    });
+    expect(calls).toEqual([expect.objectContaining({ method: 'GET', path })]);
+  });
+
+  it('拒绝不符合契约的邀请预览，不提供默认角色', async () => {
+    const { transport } = createTransport(() => ({ status: 200, json: { plan_title: '青海湖', role: 'owner' } }));
+    const remote = createRemoteOnlineServices({ transport, getSnapshot: () => snapshot(true) });
+
+    await expect(remote.collaboration.previewInvitation('tok_invalid')).rejects.toMatchObject({ status: 502 });
+  });
+
+  it.each(['previewInvitation', 'acceptInvitation'] as const)('邀请 %s 将原生/Fetch 网络故障映射为可识别的在线端口错误', async (operation) => {
+    const { transport, calls } = createTransport(() => {
+      throw new SyncTransportError('同步请求超时，请稍后重试', { code: 'NETWORK_UNAVAILABLE' });
+    });
+    const remote = createRemoteOnlineServices({ transport, getSnapshot: () => snapshot(true) });
+
+    const error: unknown = await remote.collaboration[operation]('tok_network').catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(OnlineApiError);
+    expect(error).toMatchObject({ status: 0, code: 'NETWORK_UNAVAILABLE' });
+    expect(calls).toHaveLength(1);
   });
 
   it('激活后携带统一会话，并按服务端线协议映射 AI、MCP、管理与分享请求', async () => {

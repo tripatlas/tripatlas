@@ -12,7 +12,8 @@
  * 其余一律空串（前端从不依赖他人 user_id）。
  */
 
-import { getCurrentUser, request } from './client';
+import { ApiError, getCurrentUser, request } from './client';
+import type { InvitationPreview } from '@tripatlas/core/contracts';
 import type { Member } from '@tripatlas/ui/online';
 import type { MemberContact, MemberStatus } from '@tripatlas/core/types';
 
@@ -98,6 +99,26 @@ export const memberApi = {
       method: 'POST',
       body,
     }),
+  /** 只读预览，不尝试接受邀请。 */
+  async previewInvitation(token: string): Promise<InvitationPreview> {
+    const raw = await request<unknown>(`/api/invitations/${encodeURIComponent(token)}/preview`)
+      .catch((error: unknown) => {
+        // 未注册的路由返回 404/NOT_FOUND；无效邀请返回 410/LINK_EXPIRED。
+        if (error instanceof ApiError && error.status === 404 && error.code === 'NOT_FOUND') {
+          throw new ApiError(
+            404,
+            '当前服务端不支持邀请预览，请联系管理员升级服务端',
+            'INVITATION_PREVIEW_UNSUPPORTED',
+          );
+        }
+        throw error;
+      });
+    const { plan_title, role } = asRecord(raw);
+    if (typeof plan_title !== 'string' || (role !== 'admin' && role !== 'participant')) {
+      throw new ApiError(502, '邀请预览响应格式无效，请稍后重试');
+    }
+    return { plan_title, role };
+  },
   /** 接受邀请（需登录；受 `max_uses` 限制）。 */
   acceptInvitation: (token: string) =>
     request<unknown>(`/api/invitations/${encodeURIComponent(token)}/accept`, { method: 'POST' }).then(

@@ -44,6 +44,7 @@ import type {
   DraftStatus,
   DraftSummary,
   DraftView,
+  InvitationPreview,
   InvitationResult,
 } from './drafts.js';
 import type { ExpenseQuery, Receipt, SettlementResponse } from './expenses.js';
@@ -348,6 +349,8 @@ export interface SharedMemberServices {
 /** 在线邀请协作端口（需要账号体系，本地模式不注入）。 */
 export interface OnlineCollaborationServices {
   inviteMember(planId: string, role: MemberRole): Promise<InvitationResult>;
+  /** 只读核对，不占用名额；接受时服务端仍需重新校验。 */
+  previewInvitation(token: string): Promise<InvitationPreview>;
   acceptInvitation(token: string): Promise<OnlineMember>;
   /** 账号成员角色变更（已绑定/共享计划由服务端命令层处理）。 */
   updateMemberRole?(planId: string, memberId: string, role: MemberRole): Promise<void>;

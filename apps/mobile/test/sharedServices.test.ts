@@ -4,8 +4,10 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  createCapabilityProfile,
   createWorkspaceApp,
   type AiTransport,
+  type SyncTransportRequest,
   type Trip,
   type WorkspaceStore,
 } from '@tripatlas/core';
@@ -25,6 +27,7 @@ import { createNodeAttachmentFileStore, createNodeSqliteDriver } from '@tripatla
 import type { SqliteDriver } from '@tripatlas/local-data';
 
 import { createLocalUiServices } from '../src/sharedServices.js';
+import { composeOnlineServices, createRemoteOnlineServices } from '../src/remoteOnlineServices.js';
 import { createMobileSyncCredentialStore } from '../src/adapters/syncCredentialStore.js';
 import type { NativeSecretStore } from '../src/adapters/secureStore.js';
 
@@ -170,6 +173,52 @@ async function setupSynced(accountId?: string, diskFiles = false) {
 }
 
 describe('Android 本地共享 UI 服务适配器', () => {
+  it('本地未绑定或绑定后离线不请求邀请；激活绑定会话后才发送一次鉴权 GET', async () => {
+    const { services } = await setup();
+    const send = vi.fn(async (_request: SyncTransportRequest) => ({
+      status: 200,
+      json: { plan_title: '环青海湖', role: 'admin', omitted_field: '不透传' },
+    }));
+    let binding: 'unbound' | 'active' | 'offline' = 'unbound';
+    const capabilities = createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true });
+    const getSnapshot = () => ({
+      capabilities,
+      manifest: null,
+      session: {
+        token: binding === 'unbound' ? 'local' : 'android-session',
+        user: {
+          id: 'traveler',
+          display_name: '同行者',
+          email: 'traveler@example.test',
+          platform_role: 'user' as const,
+          status: 'active' as const,
+          created_at: '2026-01-01T00:00:00.000Z',
+        },
+      },
+      bound: binding !== 'unbound',
+      remoteActive: binding === 'active',
+      error: null,
+    });
+    const remote = createRemoteOnlineServices({ transport: { send }, getSnapshot });
+    const composed = composeOnlineServices(services, remote, () => getSnapshot().remoteActive);
+
+    await expect(composed.members.previewInvitation('tok/123')).rejects.toMatchObject({ status: 503, code: 'OFFLINE' });
+    expect(send).not.toHaveBeenCalled();
+
+    binding = 'active';
+    await expect(composed.members.previewInvitation('tok/123')).resolves.toEqual({ plan_title: '环青海湖', role: 'admin' });
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      method: 'GET',
+      path: '/api/invitations/tok%2F123/preview',
+      auth: 'session',
+      headers: { Authorization: 'Bearer android-session' },
+    });
+
+    binding = 'offline';
+    await expect(composed.members.previewInvitation('tok/123')).rejects.toMatchObject({ status: 503, code: 'OFFLINE' });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it.each([undefined, 'route-owner'])('从路线创建独立的新计划和生效首版（账号：%s）', async (account) => {
     const { services, driver } = await setupSynced(account);
     const { id: sourceId } = await services.plans.createPlan({

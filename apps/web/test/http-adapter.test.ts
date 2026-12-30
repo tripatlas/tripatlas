@@ -58,6 +58,30 @@ describe('在线 HTTP 适配器', () => {
     expect(apiError.message).toBe('没有计划权限');
   });
 
+  it('旧服邀请路由未注册时给出升级错误，不保留含令牌的路由详情', async () => {
+    const path = '/api/invitations/tok_missing/preview';
+    const fetchMock = vi.fn(async () => Response.json({
+      error: { code: 'NOT_FOUND', message: `接口不存在：GET ${path}`, details: { path, method: 'GET' } },
+    }, { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const error: unknown = await webOnlineServices.members.previewInvitation('tok_missing').catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(OnlineApiError);
+    expect(error).toMatchObject({
+      status: 404,
+      code: 'INVITATION_PREVIEW_UNSUPPORTED',
+      message: '当前服务端不支持邀请预览，请联系管理员升级服务端',
+      details: undefined,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('不把不完整或不合法的邀请预览响应当成有效预览', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ plan_title: '川西小环线', role: 'owner' })));
+
+    await expect(webOnlineServices.members.previewInvitation('tok_invalid')).rejects.toMatchObject({ status: 502 });
+  });
+
   it('鉴权头统一携带，分享口令只随公开分享接口发送', async () => {
     configureApiBaseUrl('https://api.example.test/prefix');
     setAuthToken('token-1');

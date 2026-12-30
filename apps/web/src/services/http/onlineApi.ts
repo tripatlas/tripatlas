@@ -9,7 +9,7 @@
  */
 
 import type { Expense, Member, Phase, TripData } from '@tripatlas/core/types';
-import type { ExpenseSettlementSnapshot } from '@tripatlas/core/contracts';
+import type { ExpenseSettlementSnapshot, InvitationPreview } from '@tripatlas/core/contracts';
 import { requireConfirmedSettlement, type Trip, type TripOp } from '@tripatlas/core';
 
 import { ApiError, downloadBlob, request, uploadOctets } from './client';
@@ -712,6 +712,11 @@ export async function inviteMember(
 ): Promise<InvitationResult> {
   const invitedRole = role === 'owner' ? 'participant' : role;
   return memberApi.invite(planId, { role: invitedRole });
+}
+
+/** 预览成员邀请（需登录；不加入计划）。 */
+export async function previewInvitation(token: string): Promise<InvitationPreview> {
+  return memberApi.previewInvitation(token);
 }
 
 /** 接受成员邀请（需登录；成功返回加入后的成员信息）。 */

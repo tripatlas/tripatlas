@@ -2,21 +2,21 @@
 /**
  * 新增页面与对话框的行为测试：邀请接受、超管只读计划详情、账单票据。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { Expense } from '@tripatlas/core/types';
 
-import { ApiError } from '../src/services/http/client';
+import { setAuthToken } from '../src/services/http/client';
 import { createBrowserHostPort } from '../src/host';
 import { setHostPort } from '../../../packages/ui/src/online/host';
 import { ReceiptDialog as SharedReceiptDialog } from '@tripatlas/ui/online';
-import { acceptInvitation, adminPlanDetail, downloadReceipt, uploadReceipt } from '../src/services/http/onlineApi';
+import { adminPlanDetail, downloadReceipt, uploadReceipt } from '../src/services/http/onlineApi';
 import { AdminPlanDetailPage as SharedAdminPlanDetailPage } from '@tripatlas/ui/online';
 import { InviteAcceptPage as SharedInviteAcceptPage } from '@tripatlas/ui/online';
 
-vi.mock('../src/services/http/onlineApi', () => ({
-  acceptInvitation: vi.fn(),
+vi.mock('../src/services/http/onlineApi', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/services/http/onlineApi')>(),
   adminPlanDetail: vi.fn(),
   downloadReceipt: vi.fn(),
   uploadReceipt: vi.fn(),
@@ -27,53 +27,90 @@ const InviteAcceptPage = withTestServices(SharedInviteAcceptPage);
 const ReceiptDialog = withTestServices(SharedReceiptDialog);
 describe('邀请接受页', () => {
   beforeEach(() => {
-    vi.mocked(acceptInvitation).mockReset();
+    setAuthToken('web-session');
+  });
+  afterEach(() => {
+    setAuthToken(null);
+    vi.unstubAllGlobals();
   });
 
-  it('用户显式点击接受后入组并显示打开计划入口', async () => {
-    vi.mocked(acceptInvitation).mockResolvedValue({
+  const renderInvite = (token: string) => render(
+    <MemoryRouter initialEntries={[`/invite/${encodeURIComponent(token)}`]}>
+      <Routes>
+        <Route path="/invite/:token" element={<InviteAcceptPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  it('先通过鉴权 GET 展示计划和角色，显式点击才 POST 入组并显示打开计划入口', async () => {
+    let respond!: (response: Response) => void;
+    const preview = new Promise<Response>((resolve) => { respond = resolve; });
+    const fetchMock = vi.fn((_url: string, _init: RequestInit) => Promise.resolve(Response.json({
       id: 'mem_1',
-      user_id: 'user_1',
       plan_id: 'plan_abc',
       display_name: '同行成员',
       role: 'participant',
       contact: 'none',
       joined_at: '2026-12-01T00:00:00.000Z',
       status: 'active',
-    });
+      is_me: true,
+    }))).mockImplementationOnce(() => preview);
+    vi.stubGlobal('fetch', fetchMock);
 
-    render(
-      <MemoryRouter initialEntries={['/invite/tok_123']}>
-        <Routes>
-          <Route path="/invite/:token" element={<InviteAcceptPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    renderInvite('tok+#?123');
 
-    expect(acceptInvitation).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('invite-accept')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [previewUrl, previewInit] = fetchMock.mock.calls[0]!;
+    expect(new URL(previewUrl).pathname).toBe('/api/invitations/tok%2B%23%3F123/preview');
+    expect(previewInit).toMatchObject({ method: 'GET', headers: { Authorization: 'Bearer web-session' } });
+    expect(previewInit.body).toBeUndefined();
+
+    respond(Response.json({ plan_title: '滇西环线', role: 'participant' }));
+    expect(await screen.findByText('滇西环线')).toBeTruthy();
+    expect(screen.getByText('参与')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId('invite-accept'));
 
     expect(await screen.findByTestId('invite-accepted')).toBeTruthy();
-    expect(acceptInvitation).toHaveBeenCalledWith('tok_123');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [acceptUrl, acceptInit] = fetchMock.mock.calls[1]!;
+    expect(new URL(acceptUrl).pathname).toBe('/api/invitations/tok%2B%23%3F123/accept');
+    expect(acceptInit.method).toBe('POST');
     const link = screen.getByTestId('invite-open-plan');
     expect(link.getAttribute('href')).toBe('/plans/plan_abc');
   });
 
-  it('过期链接展示可理解的错误提示', async () => {
-    vi.mocked(acceptInvitation).mockRejectedValue(new ApiError(410, '邀请已过期', 'LINK_EXPIRED'));
+  it('预览后到期，接受时仍展示失效而非入组成功', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(Response.json({ plan_title: '川西小环线', role: 'admin' }))
+      .mockResolvedValueOnce(Response.json({ error: { code: 'LINK_EXPIRED', message: '邀请已过期' } }, { status: 410 })));
 
-    render(
-      <MemoryRouter initialEntries={['/invite/tok_old']}>
-        <Routes>
-          <Route path="/invite/:token" element={<InviteAcceptPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    fireEvent.click(screen.getByTestId('invite-accept'));
+    renderInvite('tok_old');
+    fireEvent.click(await screen.findByTestId('invite-accept'));
 
     const error = await screen.findByTestId('invite-error');
     expect(error.textContent).toContain('邀请链接已过期或已失效');
+    expect(screen.queryByTestId('invite-open-plan')).toBeNull();
+  });
+
+  it.each([
+    [404, 'NOT_FOUND', '当前服务端不支持邀请预览，请联系管理员升级服务端'],
+    [404, 'LINK_NOT_FOUND', '邀请链接已过期或已失效'],
+    [410, 'LINK_EXPIRED', '邀请链接已过期或已失效'],
+  ])('预览收到 %s/%s 给出对应提示且不提供接受入口', async (status, code, message) => {
+    const fetchMock = vi.fn(async () => Response.json({
+      error: { code, message: '测试服务端错误' },
+    }, { status }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderInvite('tok_missing');
+
+    const error = await screen.findByTestId('invite-error');
+    expect(error.textContent).toContain(message);
+    expect(screen.queryByTestId('invite-accept')).toBeNull();
+    expect(screen.queryByTestId('invite-accepted')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 
