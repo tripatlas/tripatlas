@@ -358,7 +358,7 @@ export interface LiveRecord {
   setExpenseParticipantIds: (ids: string[]) => void;
   /** 不满足记账前置条件时的原因，null 表示可以提交。 */
   expenseRecordBlockedReason: string | null;
-  /** 真实离开当前表单时调用，切换简洁/详细步骤时保留草稿。 */
+  /** 真实离开当前表单时调用，切换简洁/详细步骤时保留草稿。引用按计划、账号和服务隔离。 */
   resetExpenseDraft: () => void;
   /** 本地 UI 态：出行方式 / 跳过 / 其他说明。 */
   modes: Record<string, string>;
@@ -709,28 +709,30 @@ export function useLiveRecord(
       expenseId: string,
       patch: { category?: ExpenseCategory; budget_item_id?: string | null },
     ): Promise<LiveRecordResult> => {
+      if (sessionRef.current !== session) return invalidExpense('计划或账号已切换，请重新打开记账');
       try {
         await services.expenses.updateExpense(planId, expenseId, patch);
-        reload();
+        if (sessionRef.current === session) void reload();
         return { ok: true, message: '已更新账单' };
       } catch (cause) {
         return { ok: false, message: cause instanceof Error ? cause.message : '更新账单失败' };
       }
     },
-    [planId, reload, services],
+    [planId, reload, services, session],
   );
 
   const deleteBill = useCallback(
     async (expenseId: string): Promise<LiveRecordResult> => {
+      if (sessionRef.current !== session) return invalidExpense('计划或账号已切换，请重新打开记账');
       try {
         await services.expenses.deleteExpense(planId, expenseId);
-        reload();
+        if (sessionRef.current === session) void reload();
         return { ok: true, message: '已删除账单' };
       } catch (cause) {
         return { ok: false, message: cause instanceof Error ? cause.message : '删除账单失败' };
       }
     },
-    [planId, reload, services],
+    [planId, reload, services, session],
   );
 
   return {

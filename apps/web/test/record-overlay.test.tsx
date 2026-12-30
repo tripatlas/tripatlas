@@ -2,8 +2,8 @@
  * 「记一笔」叠加层：筛选重画后仍可用、面板输入不丢、与 inlineEdit 点击不冲突。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, waitFor, within } from '@testing-library/react';
-import { createExpense, listMembers } from '../src/services/http/onlineApi';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
+import { createExpense, deleteExpense, listMembers } from '../src/services/http/onlineApi';
 import { useEffect, useRef, useState } from 'react';
 import { buildLiveNodes } from '@tripatlas/core/live';
 import type { Expense, Member, TripData } from '@tripatlas/core/types';
@@ -55,17 +55,20 @@ vi.mock('../src/services/http/onlineApi', () => ({
     store.expenses.push(expense);
     return expense;
   }),
+  deleteExpense: vi.fn(),
 }));
 
-function Harness({ trip, selfMemberId = 'm1', canReadOthersDetail = true }: {
+function Harness({ trip, planId = 'plan-1', selfMemberId = 'm1', canRecord = true, canReadOthersDetail = true }: {
   trip: TripData;
+  planId?: string;
   selfMemberId?: string;
+  canRecord?: boolean;
   canReadOthersDetail?: boolean;
 }): JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [openKey, setOpenKey] = useState('');
-  const live = useLiveRecord({ planId: 'plan-1', trip, userId: 'u1', canRecord: true, myMemberId: selfMemberId }, webOnlineServices);
+  const live = useLiveRecord({ planId, trip, userId: selfMemberId === 'm2' ? 'u2' : 'u1', canRecord, myMemberId: selfMemberId }, webOnlineServices);
   useEffect(() => {
     setHost(hostRef.current);
   });
@@ -76,7 +79,7 @@ function Harness({ trip, selfMemberId = 'm1', canReadOthersDetail = true }: {
         host={host}
         trip={trip}
         nodes={live.nodes}
-        canRecord
+        canRecord={canRecord}
         canReadOthersDetail={canReadOthersDetail}
         canEditBill={() => true}
         canDeleteBill={() => true}
@@ -115,6 +118,7 @@ beforeEach(() => {
   localStorage.clear();
   store.expenses = [];
   vi.mocked(createExpense).mockClear();
+  vi.mocked(deleteExpense).mockReset();
 });
 
 afterEach(() => {
@@ -263,6 +267,158 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     expect(panel.getAllByTestId('record-bill-category')).toHaveLength(1);
     expect(panel.getAllByTestId('record-bill-delete')).toHaveLength(1);
     expect(store.expenses[1]?.payer_id).toBe('m2');
+  });
+
+  it.each(['查看中', '成功提示中'])('管理员降为参与者时清除%s的他人账单快照，恢复权限不复活，且保留输入', async (state) => {
+    stubNarrowViewport();
+    const trip = buildReferenceTrip();
+    const view = render(<Harness trip={trip} />);
+    fireEvent.click((await view.findAllByTestId('record-day-button'))[0]!);
+    const panel = within(await view.findByTestId('record-day-panel'));
+    const modify = panel.getByRole('button', { name: '修改' });
+    await waitFor(() => expect((modify as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '12' } });
+    fireEvent.click(modify);
+    fireEvent.change(panel.getByRole('combobox', { name: '付款人' }), { target: { value: 'm2' } });
+    fireEvent.click(panel.getByRole('button', { name: '返回快记' }));
+    fireEvent.click(panel.getByRole('button', { name: '保存' }));
+    const inspect = await panel.findByRole('button', { name: '查看这笔' });
+    fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '26.' } });
+    if (state === '查看中') fireEvent.click(inspect);
+
+    view.rerender(<Harness trip={trip} canReadOthersDetail={false} />);
+    expect(panel.queryByRole('button', { name: '查看这笔' })).toBeNull();
+    expect(panel.queryByTestId('record-bill')).toBeNull();
+    view.rerender(<Harness trip={trip} />);
+    expect(panel.queryByRole('button', { name: '查看这笔' })).toBeNull();
+    expect(panel.queryByText('刚记的账单')).toBeNull();
+    expect((panel.getByTestId('record-amount') as HTMLInputElement).value).toBe('26.');
+  });
+
+  it('降级再恢复期间晚到的他人记账结果不会恢复查看入口', async () => {
+    const trip = buildReferenceTrip();
+    const view = render(<Harness trip={trip} />);
+    fireEvent.click((await view.findAllByTestId('record-day-button'))[0]!);
+    const panel = within(await view.findByTestId('record-day-panel'));
+    const modify = panel.getByRole('button', { name: '修改' });
+    await waitFor(() => expect((modify as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '12' } });
+    fireEvent.click(modify);
+    fireEvent.change(panel.getByRole('combobox', { name: '付款人' }), { target: { value: 'm2' } });
+    fireEvent.click(panel.getByRole('button', { name: '返回快记' }));
+    let complete!: (expense: Expense) => void;
+    vi.mocked(createExpense).mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+    fireEvent.click(panel.getByTestId('record-submit'));
+    await waitFor(() => expect(createExpense).toHaveBeenCalledTimes(1));
+    view.rerender(<Harness trip={trip} canReadOthersDetail={false} />);
+    view.rerender(<Harness trip={trip} />);
+    await act(async () => complete(vi.mocked(createExpense).mock.calls[0]![1]));
+    await view.findByText('已记 ¥12.00 · 其他');
+    expect(view.queryByRole('button', { name: '查看这笔' })).toBeNull();
+    expect((panel.getByTestId('record-submit') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('撤销再恢复记账权限不自动打开原面板或复活详情，明确重开仍有未提交内容', async () => {
+    stubNarrowViewport();
+    const trip = buildReferenceTrip();
+    const view = render(<Harness trip={trip} />);
+    fireEvent.click((await view.findAllByTestId('record-day-button'))[0]!);
+    const panel = within(await view.findByTestId('record-day-panel'));
+    const submit = panel.getByTestId('record-submit') as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '12' } });
+    fireEvent.click(submit);
+    const inspect = await panel.findByRole('button', { name: '查看这笔' });
+    fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '34.' } });
+    fireEvent.click(inspect);
+
+    view.rerender(<Harness trip={trip} canRecord={false} />);
+    expect(view.queryByTestId('record-day-panel')).toBeNull();
+    expect(view.queryByTestId('record-day-button')).toBeNull();
+    view.rerender(<Harness trip={trip} />);
+    expect(view.queryByTestId('record-day-panel')).toBeNull();
+    fireEvent.click((await view.findAllByTestId('record-day-button'))[0]!);
+    const reopened = within(await view.findByTestId('record-day-panel'));
+    expect(reopened.queryByText('刚记的账单')).toBeNull();
+    expect((reopened.getByTestId('record-amount') as HTMLInputElement).value).toBe('34.');
+  });
+
+  it.each(['切计划', '切账号'])('%s后旧删除结果不串到相同当天的快记面板', async (kind) => {
+    const trip = buildReferenceTrip();
+    const view = render(<Harness trip={trip} />);
+    fireEvent.click((await view.findAllByTestId('record-day-button'))[0]!);
+    const panel = within(await view.findByTestId('record-day-panel'));
+    await waitFor(() => expect((panel.getByTestId('record-submit') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '12' } });
+    fireEvent.click(panel.getByTestId('record-submit'));
+    const remove = await panel.findByTestId('record-bill-delete');
+    let complete!: () => void;
+    vi.mocked(deleteExpense).mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+    fireEvent.click(remove);
+    expect(deleteExpense).toHaveBeenCalledTimes(1);
+
+    store.expenses = [];
+    view.rerender(<Harness planId={kind === '切计划' ? 'plan-2' : 'plan-1'} selfMemberId={kind === '切账号' ? 'm2' : 'm1'} trip={trip} />);
+    const trigger = (await view.findAllByTestId('record-day-button'))[0]!;
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(trigger);
+    const next = within(await view.findByTestId('record-day-panel'));
+    await act(async () => complete());
+    expect(view.queryByText('已删除账单')).toBeNull();
+    expect((next.getByTestId('record-submit') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it.each(['地点', '日期'])('删除打开的%s使原面板失效，原目标恢复也不会自动打开', async (kind) => {
+    stubNarrowViewport();
+    const trip = buildReferenceTrip();
+    const day = trip.days[0]!;
+    const node = buildLiveNodes(trip).find((item) => item.day_no === day.day_no && item.kind === 'spot')!;
+    const view = render(<Harness trip={trip} />);
+    const getTrigger = async (): Promise<HTMLElement> => kind === '日期'
+      ? (await view.findAllByTestId('record-day-button'))[0]!
+      : (await view.findAllByTestId('record-button')).find((button) => button.getAttribute('data-live-record') === node.key)!;
+    fireEvent.click(await getTrigger());
+    const panelId = kind === '日期' ? 'record-day-panel' : 'record-panel';
+    const panel = within(await view.findByTestId(panelId));
+    await waitFor(() => expect((panel.getByTestId('record-submit') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '26.' } });
+    const nextTrip = {
+      ...trip,
+      days: kind === '日期'
+        ? trip.days.slice(1).map((entry, index) => ({ ...entry, day_no: index + 1 }))
+        : [{ ...day, timeline: day.timeline!.filter((entry) => entry.key !== node.key) }, ...trip.days.slice(1)],
+    };
+    view.rerender(<Harness trip={nextTrip} />);
+    expect(view.queryByTestId('record-submit')).toBeNull();
+    expect(createExpense).not.toHaveBeenCalled();
+
+    view.rerender(<Harness trip={trip} />);
+    expect(view.queryByTestId(panelId)).toBeNull();
+    const trigger = await getTrigger();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(trigger);
+    const restored = within(await view.findByTestId(panelId));
+    expect((restored.getByTestId('record-amount') as HTMLInputElement).value).toBe('26.');
+  });
+
+  it('当天所有节点清空时保留快记原文和待确认操作，原样重试仍可保存', async () => {
+    const trip = buildReferenceTrip();
+    const view = render(<Harness trip={trip} />);
+    fireEvent.click((await view.findAllByTestId('record-day-button'))[0]!);
+    const panel = within(await view.findByTestId('record-day-panel'));
+    const submit = panel.getByTestId('record-submit') as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '26.' } });
+    vi.mocked(createExpense).mockRejectedValueOnce(new Error('连接已断开'));
+    fireEvent.click(submit);
+    await panel.findByRole('alert');
+
+    view.rerender(<Harness trip={{ ...trip, days: [{ ...trip.days[0]!, timeline: [] }, ...trip.days.slice(1)] }} />);
+    const current = within(await view.findByTestId('record-day-panel'));
+    expect((current.getByTestId('record-amount') as HTMLInputElement).value).toBe('26.');
+    fireEvent.click(current.getByRole('button', { name: '重试' }));
+    await view.findByText('已记 ¥26.00 · 其他');
+    expect(vi.mocked(createExpense).mock.calls[1]?.[1].id).toBe(vi.mocked(createExpense).mock.calls[0]?.[1].id);
   });
 
   it('手机同一抽屉往返付款与分摊，保留金额原文和归属，重复点击只保存一笔', async () => {

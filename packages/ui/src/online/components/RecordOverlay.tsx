@@ -16,7 +16,7 @@
  * 与 `data-ta-overlay`（渲染器运行时的点击分派会跳过）。
  */
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Button from '@mui/material/Button';
 import DialogActions from '@mui/material/DialogActions';
@@ -84,6 +84,7 @@ export interface RecordOverlayProps {
   setExpensePayerId: (id: string) => void;
   expenseParticipantIds: readonly string[];
   setExpenseParticipantIds: (ids: string[]) => void;
+  /** 来自当前计划/账号的快记会话；同一会话内引用稳定。 */
   resetExpenseDraft: () => void;
   /** 当前节点 key（高亮「当前在哪一步」）。 */
   currentKey?: string | null;
@@ -207,7 +208,7 @@ export function RecordOverlay({
   billsOfDay,
   onUpdateBill,
   onDeleteBill,
-  openKey,
+  openKey: requestedKey,
   onOpenChange,
   onRecord,
   onRecordDay,
@@ -223,9 +224,9 @@ export function RecordOverlay({
   const [panelHost, setPanelHost] = useState<HTMLElement | null>(null);
   /** 表单状态（按节点 key 切换时重置）。 */
   const [form, setForm] = useState<LiveRecordInput>(EMPTY_FORM);
-  /** 当前表单对应的 openKey：切换节点时在渲染期同步重置，避免先画出上一个节点的内容再跳变。 */
-  const [formForKey, setFormForKey] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [formTarget, setFormTarget] = useState<{ key: string; id: string; parked?: boolean } | null>(null);
+  const [draftSession, setDraftSession] = useState(() => resetExpenseDraft);
+  const [invalidKey, setInvalidKey] = useState('');
   const [message, setMessage] = useState<LiveRecordResult | null>(null);
   const [pending, setPending] = useState<{ currentKey: string; retryable: boolean; message: string } | null>(null);
   const [confirmNewDraft, setConfirmNewDraft] = useState<string | null>(null);
@@ -235,17 +236,98 @@ export function RecordOverlay({
   const canReadBill = (bill: Pick<Expense, 'payer_id'>): boolean => canReadOthersDetail || (
     expenseSelfMemberId !== '' && expenseSelfMemberId === bill.payer_id
   );
-  const viewingBill = viewing && canReadBill(viewing) ? viewing : null;
   const [details, setDetails] = useState(false);
   const [recordDate, setRecordDate] = useState(todayIso);
-  const submitLock = useRef(false);
   const amountRef = useRef<HTMLInputElement>(null);
   const returnRef = useRef<HTMLButtonElement>(null);
   const modifyRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef<'amount' | 'modify' | null>(null);
-  const activeKey = useRef(openKey);
-  activeKey.current = openKey;
-  useEffect(() => resetExpenseDraft(), [openKey, resetExpenseDraft]);
+  const [dayPanelHost, setDayPanelHost] = useState<HTMLElement | null>(null);
+
+  // 删除日期后天号可能被复用。用行程数据识别原目标，不把渲染器的筛选当成删除。
+  const dayKey = requestedKey.startsWith('day:');
+  const requestedNode = dayKey ? null : nodes.find((node) => node.key === requestedKey) ?? null;
+  const requestedDayNo = dayKey ? Number(requestedKey.slice('day:'.length)) : requestedNode?.day_no;
+  const day = trip.days.find((item) => item.day_no === requestedDayNo);
+  const targetId = day ? JSON.stringify([day.day_no, day.date, requestedNode?.kind, requestedNode?.ref]) : '';
+  const switchedSession = draftSession !== resetExpenseDraft;
+  const invalid = requestedKey !== '' && (
+    switchedSession || !canRecord || requestedKey === invalidKey || !targetId ||
+    (formTarget?.key === requestedKey && !formTarget.parked && formTarget.id !== targetId)
+  );
+  const openKey = invalid ? '' : requestedKey;
+  const openNode = openKey ? requestedNode : null;
+  const dayOpen = openKey !== '' && dayKey ? day?.day_no ?? null : null;
+
+  // 同步清理不可读的账单快照，不动用户仍可编辑的草稿。
+  if (viewing && !canReadBill(viewing)) setViewing(null);
+  if (message?.saved && !canReadBill(message.saved)) setMessage({ ...message, saved: undefined });
+  if (invalid && invalidKey !== requestedKey) {
+    setInvalidKey(requestedKey);
+    if (!switchedSession && formTarget?.key === requestedKey) setFormTarget({ ...formTarget, parked: true });
+    setViewing(null);
+    setMessage(null);
+    setConfirmNewDraft(null);
+  } else if (!invalid && invalidKey) {
+    setInvalidKey('');
+  }
+  // 仅在用户明确重开且能识别原目标时恢复草稿。无日期的当天不能仅凭天号恢复。
+  const resume = formTarget?.parked && openKey === formTarget.key && targetId === formTarget.id &&
+    (openNode || day?.date);
+  if (switchedSession || (openKey ? !resume && (
+    formTarget?.key !== openKey || formTarget.parked
+  ) : formTarget && !formTarget.parked && !invalid)) {
+    const category = openNode?.category ?? '其他';
+    setDraftSession(() => resetExpenseDraft);
+    setFormTarget(openKey ? { key: openKey, id: targetId } : null);
+    setViewing(null);
+    setPending(null);
+    setConfirmNewDraft(null);
+    setDetails(false);
+    setRecordDate(openKey ? day?.date ?? todayIso() : todayIso());
+    setForm({
+      ...EMPTY_FORM,
+      category,
+      budgetItemId: suggestBudgetItemId(trip, day?.day_no ?? 0, category, openNode?.key),
+    });
+    setMessage(null);
+  } else if (resume) {
+    setFormTarget({ key: openKey, id: targetId });
+  }
+  // 目标失效时保留原草稿对应的付款人、参与者和重试标识。
+  const draftKey = formTarget?.key ?? '';
+  const draftTargetId = formTarget?.id;
+  useEffect(() => resetExpenseDraft(), [draftKey, draftTargetId, resetExpenseDraft]);
+  useEffect(() => {
+    if (invalid) onOpenChange('');
+  }, [invalid, onOpenChange]);
+
+  const panelContext = useMemo(() => ({}), [openKey, resetExpenseDraft, canRecord]);
+  const draftContext = useMemo(() => ({}), [draftKey, draftTargetId, resetExpenseDraft]);
+  const detailAccess = useMemo(() => ({ canReadOthersDetail, expenseSelfMemberId }), [canReadOthersDetail, expenseSelfMemberId]);
+  const activeContext = useRef<{ panel: typeof panelContext; draft: typeof draftContext; access: typeof detailAccess } | null>(null);
+  useLayoutEffect(() => {
+    activeContext.current = { panel: panelContext, draft: draftContext, access: detailAccess };
+    return () => { activeContext.current = null; };
+  }, [panelContext, draftContext, detailAccess]);
+  const [busyContext, setBusyContext] = useState<typeof panelContext | null>(null);
+  const busy = openKey !== '' && (busyContext === panelContext || busyContext === draftContext);
+  const submitLock = useRef<typeof panelContext | null>(null);
+  const isLocked = (): boolean => submitLock.current === panelContext || submitLock.current === draftContext;
+  const begin = (context = panelContext): boolean => {
+    if (!openKey || !canRecord || busy || isLocked() || activeContext.current?.panel !== panelContext) return false;
+    submitLock.current = context;
+    setBusyContext(context);
+    setMessage(null);
+    return true;
+  };
+  const finish = (context = panelContext): void => {
+    if (submitLock.current !== context) return;
+    submitLock.current = null;
+    setBusyContext((current) => current === context ? null : current);
+  };
+
+  const viewingBill = viewing && canReadBill(viewing) ? viewing : null;
   useEffect(() => {
     if (viewingBill) returnRef.current?.focus();
     else if (restoreFocus.current && !details) {
@@ -261,7 +343,7 @@ export function RecordOverlay({
     setDetails(false);
   };
   const close = (): void => {
-    if (busy || submitLock.current) return;
+    if (busy || isLocked()) return;
     if (!narrow && openKey) {
       const trigger = openKey.startsWith('day:')
         ? `[data-day-record="${cssEscape(openKey.slice('day:'.length))}"]`
@@ -271,7 +353,7 @@ export function RecordOverlay({
     onOpenChange('');
   };
   const back = (): void => {
-    if (busy || submitLock.current) return;
+    if (busy || isLocked()) return;
     if (viewingBill) {
       restoreFocus.current = 'amount';
       setViewing(null);
@@ -281,14 +363,6 @@ export function RecordOverlay({
       close();
     }
   };
-  const [dayPanelHost, setDayPanelHost] = useState<HTMLElement | null>(null);
-
-  /**
-   * 当天视角的展开态：`openKey` 以 `day:` 开头（如 `day:3`），否则是节点 key。
-   * 合成一个 key 是为了筛选重画后只用一个「当前展开项」状态（组件内部不另存一套）。
-   */
-  const dayOpen = openKey.startsWith('day:') ? Number(openKey.slice('day:'.length)) : null;
-
   /** 最新回调 / 数据：装饰器只挂一次，回调与状态从 ref 取，避免频繁重挂。 */
   const latest = useRef({
     canRecord,
@@ -302,6 +376,8 @@ export function RecordOverlay({
     currentKey,
     skipped,
     narrow,
+    panelContext,
+    draftContext,
   });
   latest.current = {
     canRecord,
@@ -315,29 +391,9 @@ export function RecordOverlay({
     currentKey,
     skipped,
     narrow,
+    panelContext,
+    draftContext,
   };
-
-  // 切换节点（或重新打开）时清空表单，预填分类并按「当天 + 分类」推荐预算项。
-  const openNode = openKey === '' || openKey.startsWith('day:') ? null : nodes.find((node) => node.key === openKey) ?? null;
-  // 在渲染期同步调整（React 官方「props 变化时调整 state」模式）：同一帧提交的就已经是新节点的默认值，
-  // 不会出现“先用上一个节点的分类/金额画一帧，再由 effect 重置”的内容闪烁。
-  // 只在 openKey 变化时重置；trip 数据局部更新不应覆盖用户正在填的表单。
-  if (formForKey !== openKey) {
-    const category = openNode?.category ?? '其他';
-    const dayNo = openNode ? openNode.day_no : dayOpen ?? 0;
-    setFormForKey(openKey);
-    setViewing(null);
-    setPending(null);
-    setConfirmNewDraft(null);
-    setDetails(false);
-    setRecordDate(trip.days.find((day) => day.day_no === dayNo)?.date ?? todayIso());
-    setForm({
-      ...EMPTY_FORM,
-      category,
-      budgetItemId: suggestBudgetItemId(trip, dayNo, category, openNode?.key),
-    });
-    setMessage(null);
-  }
 
   /** 装饰一次 DOM（幂等，只写变化的文本与属性，避免观察器自触发）。 */
   const decorate = useCallback((): void => {
@@ -408,7 +464,8 @@ export function RecordOverlay({
           button.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
-            if (submitLock.current || latest.current.busy) return;
+            const { panelContext, draftContext, busy } = latest.current;
+            if (busy || submitLock.current === panelContext || (latest.current.openKey && submitLock.current === draftContext)) return;
             const next = key === latest.current.openKey ? '' : key;
             latest.current.onOpenChange(next);
           });
@@ -471,7 +528,8 @@ export function RecordOverlay({
         dayButton.addEventListener('click', (event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (submitLock.current || latest.current.busy) return;
+          const { panelContext, draftContext, busy } = latest.current;
+          if (busy || submitLock.current === panelContext || (latest.current.openKey && submitLock.current === draftContext)) return;
           const tag = `day:${dayNo}`;
           latest.current.onOpenChange(latest.current.openKey === tag ? '' : tag);
         });
@@ -591,19 +649,22 @@ export function RecordOverlay({
   const paymentError = expenseRecordBlockedReason;
 
   const submit = async (node: LiveNode | null, dayNo: number, draftKey: string): Promise<void> => {
-    if (!canRecord || busy || submitLock.current || paymentError) return;
-    const current = openKey;
-    submitLock.current = true;
-    setBusy(true);
-    setMessage(null);
+    if (paymentError || !begin(draftContext)) return;
     try {
       const input = { ...form, date: recordDate };
       const result = node ? await onRecord(node, input) : await onRecordDay?.(dayNo, input);
-      if (!result || current !== activeKey.current) return;
+      const current = activeContext.current;
+      if (!result || current?.draft !== draftContext) return;
       if (result.pending) {
         setPending({ currentKey: draftKey, retryable: true, message: result.message });
       } else {
-        setMessage(result);
+        // 代记权限不变。期间失去过读权限的账单快照，即使权限已恢复也不再补回。
+        const canKeepSaved = result.saved && (current.access === detailAccess && canReadBill(result.saved) ||
+          current.access.expenseSelfMemberId !== '' && current.access.expenseSelfMemberId === result.saved.payer_id &&
+          detailAccess.expenseSelfMemberId === result.saved.payer_id);
+        if (current.panel === panelContext) {
+          setMessage(result.saved && !canKeepSaved ? { ...result, saved: undefined } : result);
+        }
         // Another draft may have replaced the hook's retry target even if it failed.
         // Keep the old warning, without claiming the original request can still be retried.
         setPending((prev) => result.ok ? null : !prev || prev.currentKey === draftKey ? prev : {
@@ -623,12 +684,11 @@ export function RecordOverlay({
         }));
       }
     } catch (cause) {
-      if (current === activeKey.current) {
+      if (activeContext.current?.panel === panelContext) {
         setMessage({ ok: false, retry: true, message: cause instanceof Error ? cause.message : '记账失败' });
       }
     } finally {
-      submitLock.current = false;
-      setBusy(false);
+      finish(draftContext);
     }
   };
 
@@ -682,7 +742,11 @@ export function RecordOverlay({
         testId="record-message"
         onClose={() => setMessage(null)}
         action={saved && canReadBill(saved) && (
-          <Button size="small" onClick={() => { setViewing(saved); setMessage(null); }}>
+          <Button size="small" onClick={() => {
+            if (activeContext.current?.panel !== panelContext || activeContext.current.access !== detailAccess) return;
+            setViewing(saved);
+            setMessage(null);
+          }}>
             查看这笔
           </Button>
         )}
@@ -691,7 +755,8 @@ export function RecordOverlay({
       </FloatingNotice>
     ) : null;
     const changeBillCategory = async (bill: Expense, nextCategory: ExpenseCategory): Promise<void> => {
-      if (!onUpdateBill || !canReadBill(bill) || !canEditBill(bill)) return;
+      if (!onUpdateBill || !canReadBill(bill) || !canEditBill(bill) ||
+        activeContext.current?.access !== detailAccess || !begin()) return;
       const bound = dayBudgetItems.find(
         (item) =>
           item.category === nextCategory &&
@@ -699,27 +764,24 @@ export function RecordOverlay({
           item.node_key !== '' &&
           item.node_key === bill.node_key,
       );
-      setBusy(true);
-      setMessage(null);
       try {
         const result = await onUpdateBill(bill.id, {
           category: nextCategory,
           budget_item_id: bound?.id ?? null,
         });
-        setMessage(result);
+        if (activeContext.current?.panel === panelContext && activeContext.current.access === detailAccess) setMessage(result);
       } finally {
-        setBusy(false);
+        finish();
       }
     };
     const removeBill = async (bill: Expense): Promise<void> => {
-      if (!onDeleteBill || !canReadBill(bill) || !canDeleteBill(bill)) return;
-      setBusy(true);
-      setMessage(null);
+      if (!onDeleteBill || !canReadBill(bill) || !canDeleteBill(bill) ||
+        activeContext.current?.access !== detailAccess || !begin()) return;
       try {
         const result = await onDeleteBill(bill.id);
-        setMessage(result);
+        if (activeContext.current?.panel === panelContext && activeContext.current.access === detailAccess) setMessage(result);
       } finally {
-        setBusy(false);
+        finish();
       }
     };
     const actions = (
@@ -1072,7 +1134,7 @@ export function RecordOverlay({
         backRef={returnRef}
         backLabel={viewingBill ? (node ? '返回原地点' : '返回当天') : details ? '返回快记' : '返回'}
         backDisabled={details && specialPricing}
-        nested={!!viewing || details}
+        nested={!!viewingBill || details}
         busy={busy}
         onBack={back}
       >
