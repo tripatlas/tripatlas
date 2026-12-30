@@ -311,6 +311,31 @@ describe('团队页 · 分享链接权限与配置展示', () => {
     expect(urlCode).toBe(`${window.location.origin}/s/${created.token}`);
   });
 
+  it('撤销失败定位到对应链接的错误，可原位重试且不影响其他链接', async () => {
+    seedBase([
+      seededLink({ id: 'keep', token: 'keep', created_by: OWNER_ID }),
+      seededLink({ id: 'target', token: '', created_by: PART_ID }),
+    ]);
+    signIn('owner@share.local');
+    renderTeam('owner');
+    const row = within(await screen.findByTestId('share-link-target'));
+    const revoke = row.getByRole('button', { name: '撤销' });
+    fakeServer.failNext(
+      (request) => request.method === 'DELETE' && request.path === `/api/plans/${PLAN_ID}/share-links/target`,
+      { status: 500, code: 'INTERNAL_ERROR', message: '网络中断' },
+    );
+    revoke.focus();
+    fireEvent.click(revoke);
+    const error = await row.findByRole('alert');
+    expect(error.textContent).toContain('网络中断');
+    expect(document.activeElement).toBe(error);
+    expect(screen.queryByTestId('team-notice')).toBeNull();
+    expect(within(screen.getByTestId('share-link-keep')).queryByRole('alert')).toBeNull();
+    fireEvent.click(revoke);
+    await waitFor(() => expect(screen.queryByTestId('share-link-target')).toBeNull());
+    expect(screen.getByTestId('share-link-keep')).toBeTruthy();
+  });
+
   it('owner 看到全部链接、显示创建者，并可撤销 participant 创建的链接', async () => {
     seedBase([
       seededLink({

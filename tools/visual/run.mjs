@@ -1549,6 +1549,45 @@ async function checkReverseFocus(page, scene) {
 }
 
 async function checkInteractions(page, scene, target) {
+  if (scene === 'team-share') {
+    const row = page.getByTestId('share-link-sl_team_1');
+    await row.getByRole('button', { name: '撤销', exact: true }).click();
+    const error = row.getByRole('alert');
+    await error.waitFor({ timeout: 3000 });
+    await page.waitForFunction(el => {
+      const box = el.getBoundingClientRect();
+      return el === document.activeElement && el.contains(document.elementFromPoint(
+        box.left + box.width / 2, box.top + box.height / 2,
+      ));
+    }, await error.elementHandle(), { timeout: 3000 });
+  }
+  if (scene === 'itinerary') {
+    const tab = page.locator('.trip-render-host input[type="radio"].tabstate:checked').first();
+    await tab.focus();
+    await page.keyboard.press('Tab');
+    if (await page.locator('.trip-render-host input[type="checkbox"].tabstate:focus').count()) {
+      throw new Error('行程视图切换后焦点进入了不可见的侧栏折叠状态框');
+    }
+  }
+  if (scene === 'plans') {
+    const url = new URL(page.url());
+    url.searchParams.set('fixture', 'plans-long');
+    await page.goto(url.href);
+    await page.getByTestId('plan-card-p2').waitFor({ timeout: 5000 });
+    await page.evaluate(() => document.fonts.ready);
+    for (const index of [1, 2]) {
+      const title = page.getByTestId(`plan-card-p${index}`).locator('.ta-plancard__title');
+      const intact = await title.evaluate((el, suffix) => {
+        const box = el.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return el.textContent.endsWith(suffix) && box.left >= 0 && box.right <= innerWidth &&
+          Array.from(range.getClientRects()).every(r => r.left >= box.left - 1 &&
+            r.right <= box.right + 1 && r.bottom <= box.bottom + 1);
+      }, `· ${index}`);
+      if (!intact) throw new Error(`计划长标题或末尾编号被截断：p${index}`);
+    }
+  }
   if (scene === 'expenses') {
     const url = new URL(page.url());
     url.searchParams.set('fixture', 'settlement-large');
@@ -1596,6 +1635,19 @@ async function checkInteractions(page, scene, target) {
     await page.keyboard.type('B');
     if (!await title.isDisabled() || await title.inputValue() !== '正在保存 A' ||
         await page.getByTestId('profile-saved-notice').count()) throw new Error('资料提交期间仍可修改或提前提示成功');
+    const url = new URL(page.url());
+    url.searchParams.set('fixture', 'profile-saved');
+    await page.goto(url.href);
+    await page.getByRole('button', { name: '温泉', exact: true }).click();
+    await page.getByTestId('profile-save-stay').click();
+    const notice = page.getByTestId('profile-saved-notice');
+    await notice.waitFor({ timeout: 3000 });
+    await page.waitForFunction(el => {
+      const rect = el.getBoundingClientRect();
+      const footer = document.querySelector('.ta-profile-actions');
+      return rect.top >= 0 && rect.bottom <= footer.getBoundingClientRect().top &&
+        el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    }, await notice.elementHandle(), { timeout: 3000 });
   }
   if (scene === 'invite') {
     const title = page.getByText('云岭九日行程 · 大理、丽江与香格里拉家庭自驾旅行计划', { exact: true });
@@ -1699,6 +1751,18 @@ async function checkInteractions(page, scene, target) {
     }))) throw new Error('改前文字缺失或被整段划去');
   }
   if (scene === 'import' || scene === 'import-pasted') {
+    if (target !== 'desktop') {
+      const back = page.getByTestId('import-back');
+      await back.focus();
+      await page.keyboard.press('Shift+Tab');
+      if (await page.locator('.ta-topbar :focus, .ta-tabbar :focus').count()) {
+        throw new Error('导入页反向切换焦点进入了被遮挡的全局导航');
+      }
+      await page.keyboard.press('Tab');
+      if (!await back.evaluate(el => el === document.activeElement)) {
+        throw new Error('导入页首个焦点应是返回按钮');
+      }
+    }
     const aligned = await page.locator('[data-testid="import-steps"]').evaluate(list => {
       const steps = [...list.children];
       return steps.length === 3 && steps[0].matches('[aria-current="step"]') &&

@@ -421,11 +421,6 @@ h1, h2, h3, p{
   font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
 
 .ta-plancard__date{
@@ -5965,6 +5960,11 @@ body.ti-edit-drag-active{
   }
 }
 
+/* 折叠复选框只记录侧栏状态，实际交互由侧栏按钮承接。 */
+.trip-render-host input[data-tab-key="collapse-toggle"]{
+  display: none;
+}
+
 /* 行程标题区：筛选行与操作槽始终同一行；日期横向滚动，右侧放地图 / 编辑。 */
 .trip-render-host #app .sidehead{
   display: grid;
@@ -9573,6 +9573,11 @@ body[data-plan-shell="focus"]{
    页头与底部操作条常驻，粘贴的 JSON 由中间内容区单一滚动承接；
    页面本身不随外层滚动，不再出现「页面 + 输入框」双层滚动。 */
 @media (max-width: 768px){
+  /* 全屏导入覆盖全局导航，键盘和读屏也不应进入背景链接。 */
+  .ta-shell:has(> .ta-content .ta-import-page) > :is(.ta-topbar, .ta-tabbar){
+    display: none;
+  }
+
   .ta-import-page{
     position: fixed;
     inset: 0;

@@ -221,6 +221,16 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
   });
   const [copyResult, setCopyResult] = useState<{ url: string; ok: boolean } | null>(null);
   const copyRequest = useRef(0);
+  const [revokeError, setRevokeError] = useState<{ linkId: string; message: string; trigger: HTMLButtonElement } | null>(null);
+  const revokeAlert = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const alert = revokeAlert.current;
+    if (!alert || !revokeError || alert.closest('[hidden], [inert]')) return;
+    const focused = alert.ownerDocument.activeElement;
+    if (focused !== revokeError.trigger && focused !== alert.ownerDocument.body) return;
+    alert.focus({ preventScroll: true });
+    alert.scrollIntoView?.({ block: 'center' });
+  }, [revokeError]);
   /** 刚创建的链接 id（列表刷新后给该行标「新创建」）。 */
   const [createdLinkId, setCreatedLinkId] = useState<string | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
@@ -506,12 +516,13 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
   };
 
   /** 撤销分享链接。 */
-  const handleRevoke = async (linkId: string): Promise<void> => {
+  const handleRevoke = async (linkId: string, trigger: HTMLButtonElement): Promise<void> => {
+    setRevokeError(previous => previous?.linkId === linkId ? null : previous);
     try {
       await services.share.revokeShareLink(planId, linkId);
       await reloadLinks();
     } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : '撤销分享链接失败');
+      setRevokeError({ linkId, trigger, message: cause instanceof Error ? cause.message : '请重试。' });
     }
   };
 
@@ -846,8 +857,13 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
                   {canCopy ? (
                     <Button size="small" onClick={() => void handleCopy(url)}>复制</Button>
                   ) : null}
-                  <Button size="small" color="error" onClick={() => void handleRevoke(link.id)}>撤销</Button>
+                  <Button size="small" color="error" onClick={event => void handleRevoke(link.id, event.currentTarget)}>撤销</Button>
                 </div>
+                {revokeError?.linkId === link.id ? (
+                  <div ref={revokeAlert} role="alert" tabIndex={-1} className="ta-sharelinkrow__status ta-small">
+                    撤销分享链接失败：{revokeError.message}
+                  </div>
+                ) : null}
                 {canCopy && copyResult?.url === url && !copyResult.ok ? (
                   <div role="alert" className="ta-sharelinkrow__status ta-small">复制失败，请重试或手动复制。</div>
                 ) : null}

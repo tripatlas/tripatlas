@@ -4,7 +4,7 @@
  * 流程：表单提交 → 服务端异步任务 → 轮询 → 成功后打开草稿评审页。
  * 模型只返回行程数据，最终由人预览并采纳；这里不直接写行程真源。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type InputHTMLAttributes } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type InputHTMLAttributes } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -110,6 +110,11 @@ export function PlatformAiGeneratePanel({
   const [job, setJob] = useState<AiGenerationJob | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const [submitFailure, setSubmitFailure] = useState(0);
+  useLayoutEffect(() => {
+    if (submitFailure) errorRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [submitFailure]);
   const mutationRef = useRef<string | null>(null);
   const previousPlanIdRef = useRef<string | null>(null);
 
@@ -274,7 +279,7 @@ export function PlatformAiGeneratePanel({
     };
   }, [job, navigate, services, jobStorage]);
 
-  const handleSubmit = useCallback(async (): Promise<void> => {
+  const handleSubmit = useCallback(async (button: HTMLButtonElement): Promise<void> => {
     if (!planId || !options || !source) {
       setActionError('请先选择计划和可用的生成来源。');
       return;
@@ -321,6 +326,12 @@ export function PlatformAiGeneratePanel({
     } catch (cause) {
       // 网络中断时保留幂等键：用户再次点击会复用同一键，避免重复创建付费任务。
       if (!(cause instanceof OnlineApiError && cause.status === 0)) mutationRef.current = null;
+      // 在错误插入并推开按钮前判断用户是否还在提交处；轮询失败不触发滚动。
+      const rect = button.getBoundingClientRect();
+      if (button.isConnected && rect.bottom > 0 && rect.top < window.innerHeight &&
+          (document.activeElement === document.body || document.activeElement === button)) {
+        setSubmitFailure(count => count + 1);
+      }
       setActionError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setSubmitting(false);
@@ -643,7 +654,7 @@ export function PlatformAiGeneratePanel({
             />
 
             {actionError ? (
-              <div className="ta-notice ta-notice--danger" style={{ marginTop: 12 }} data-testid="platform-ai-error">
+              <div ref={errorRef} role="alert" className="ta-notice ta-notice--danger" style={{ marginTop: 12 }} data-testid="platform-ai-error">
                 {actionError}
               </div>
             ) : null}
@@ -680,9 +691,9 @@ export function PlatformAiGeneratePanel({
               {!active ? (
                 <Button
                   variant="contained"
-                  onClick={() => {
+                  onClick={(event) => {
                     mutationRef.current = null;
-                    void handleSubmit();
+                    void handleSubmit(event.currentTarget);
                   }}
                   disabled={!canSubmit}
                   data-testid="platform-ai-submit"

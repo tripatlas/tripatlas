@@ -21,6 +21,7 @@ import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import { Icon } from './components/Icon.js';
+import { FloatingNotice } from './components/FloatingNotice.js';
 import type { Member } from '@tripatlas/core/types';
 import PlatformDatePicker from './components/PlatformDatePicker.js';
 import { SyncConflictBadge } from './components/SyncConflictEntry.js';
@@ -64,6 +65,7 @@ function ProfileFrame({
   backDisabled = false,
   subtitle,
   conflictBadge,
+  notice,
   children,
   footer,
 }: {
@@ -73,6 +75,7 @@ function ProfileFrame({
   backDisabled?: boolean;
   subtitle?: string;
   conflictBadge?: JSX.Element | null;
+  notice?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
 }): JSX.Element {
@@ -142,6 +145,7 @@ function ProfileFrame({
         {conflictBadge ?? null}
       </DialogTitle>
       <DialogContent className="ta-profile-content">{children}</DialogContent>
+      {notice ? <div className="ta-flow-toast">{notice}</div> : null}
       {footer ? <DialogActions disableSpacing className="ta-profile-actions">{footer}</DialogActions> : null}
     </Dialog>
   );
@@ -966,6 +970,11 @@ export function PlanProfilePage({
           ? {}
           : { subtitle: '这些信息决定 AI 提示词的内容，也会作为行程的基准信息 —— 导入不会覆盖它们。' })}
         conflictBadge={conflictBadge}
+        notice={saved && !readOnly && (
+          <FloatingNotice open tone="success" testId="profile-saved-notice" onClose={() => setSaved(false)}>
+            已保存。
+          </FloatingNotice>
+        )}
         footer={
           readOnly ? (
             <Button variant="outlined" onClick={handleBack} data-testid="profile-close">
@@ -1214,11 +1223,6 @@ export function PlanProfilePage({
           {error ? (
             <div className="ta-notice ta-notice--danger" style={{ marginTop: 14 }} data-testid="profile-error">
               {error}
-            </div>
-          ) : null}
-          {saved ? (
-            <div className="ta-notice ta-notice--info" style={{ marginTop: 14 }} data-testid="profile-saved-notice">
-              已保存。
             </div>
           ) : null}
         </div>

@@ -810,14 +810,19 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     viewport.dispatchEvent(new Event('resize'));
     expect(panel.style.bottom).toBe('');
     const amount = panel.querySelector<HTMLInputElement>('[data-testid="record-amount"]')!;
+    amount.scrollIntoView = vi.fn();
     fireEvent.change(amount, { target: { value: '12' } });
-    fireEvent.click(panel.querySelector<HTMLButtonElement>('[data-testid="record-submit"]')!);
+    const saveButton = within(panel).getByTestId('record-submit');
+    saveButton.focus();
+    fireEvent.click(saveButton);
     await waitFor(() => {
       expect(store.expenses.length).toBe(1);
     });
     expect(store.expenses[0]?.note).toContain('手机记一笔');
     const sheet = within(panel);
     const inspect = await sheet.findByText('查看这笔');
+    expect(amount.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    expect(document.activeElement).toBe(saveButton);
     expect(inspect.closest('[role="dialog"]')).toBe(panel);
     expect(inspect.closest('.ta-expense-form__body, header')).toBeNull();
     expect(amount.value).toBe('');

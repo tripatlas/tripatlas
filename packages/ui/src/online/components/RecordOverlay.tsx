@@ -241,6 +241,12 @@ export function RecordOverlay({
   const [details, setDetails] = useState(false);
   const [recordDate, setRecordDate] = useState(todayIso);
   const amountRef = useRef<HTMLInputElement>(null);
+  const revealAmount = useRef(false);
+  useEffect(() => {
+    if (!revealAmount.current) return;
+    revealAmount.current = false;
+    amountRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [message]);
   const returnRef = useRef<HTMLButtonElement>(null);
   const modifyRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef<'amount' | 'modify' | null>(null);
@@ -678,6 +684,7 @@ export function RecordOverlay({
         });
       }
       if (result.ok) {
+        revealAmount.current = narrow && current.panel === panelContext;
         resetExpenseDraft();
         setDetails(false);
         // 保留本次选的分类与预算项，只清空金额 / 数量 / 备注，方便继续记同类下一笔。

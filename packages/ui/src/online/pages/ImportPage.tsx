@@ -51,6 +51,11 @@ function makeMutationId(): string {
   return `import-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function focusImportError(element: HTMLDivElement | null): void {
+  element?.focus({ preventScroll: true });
+  element?.scrollIntoView?.({ block: 'center' });
+}
+
 /** 导入页。 */
 export function ImportPage(): JSX.Element {
   const services = useOnlineServices();
@@ -82,7 +87,11 @@ export function ImportPage(): JSX.Element {
   const [activeError, setActiveError] = useState('');
   const [activeReloadKey, setActiveReloadKey] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ message: string } | null>(null);
+  const actionError = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (error) focusImportError(actionError.current);
+  }, [error]);
   const [previewDay, setPreviewDay] = useState<number | null>(null);
   const mutationRef = useRef<{ key: string; id: string }>({ key: '', id: '' });
   const [pendingAdoption, setPendingAdoption] = useState<{
@@ -92,7 +101,7 @@ export function ImportPage(): JSX.Element {
   useLayoutEffect(() => {
     setBusy(false);
     setReading(false);
-    setError('');
+    setError(null);
     setPendingAdoption(null);
     return () => {
       submission.current += 1;
@@ -172,7 +181,7 @@ export function ImportPage(): JSX.Element {
   const handlePickFile = useCallback(async (): Promise<void> => {
     const sequence = ++fileReadSequence.current;
     setReading(true);
-    setError('');
+    setError(null);
     try {
       const files = await pickHostFiles({ accept: '.json,application/json', multiple: false });
       const file = files[0];
@@ -183,7 +192,7 @@ export function ImportPage(): JSX.Element {
       setText(content);
     } catch (cause) {
       if (sequence !== fileReadSequence.current) return;
-      setError(cause instanceof Error ? cause.message : '读取文件失败');
+      setError({ message: cause instanceof Error ? cause.message : '读取文件失败' });
     } finally {
       if (sequence === fileReadSequence.current) setReading(false);
     }
@@ -212,7 +221,7 @@ export function ImportPage(): JSX.Element {
         mutationRef.current = { key, id: makeMutationId() };
       }
       setBusy(true);
-      setError('');
+      setError(null);
       try {
         const draftId = saved
           ? saved.draftId
@@ -258,7 +267,7 @@ export function ImportPage(): JSX.Element {
         if (request === submission.current) finish();
       } catch (cause) {
         if (request !== submission.current) return;
-        setError(cause instanceof Error ? cause.message : '导入失败，请稍后重试');
+        setError({ message: cause instanceof Error ? cause.message : '导入失败，请稍后重试' });
       } finally {
         if (request === submission.current) setBusy(false);
       }
@@ -361,7 +370,7 @@ export function ImportPage(): JSX.Element {
                   setReading(false);
                   setText('');
                   setFileName('');
-                  setError('');
+                  setError(null);
                   setPreviewDay(null);
                 }}
               >
@@ -380,7 +389,7 @@ export function ImportPage(): JSX.Element {
               fileReadSequence.current += 1;
               setReading(false);
               setFileName('');
-              setError('');
+              setError(null);
               setText(event.target.value);
             }}
             placeholder="粘贴完整行程 JSON（包含标题、地点与每日安排）"
@@ -465,8 +474,8 @@ export function ImportPage(): JSX.Element {
         ) : null}
 
         {error ? (
-          <Alert severity="error" role="alert">
-            {error}
+          <Alert ref={actionError} tabIndex={-1} severity="error" role="alert">
+            {error.message}
           </Alert>
         ) : null}
 
@@ -507,10 +516,7 @@ export function ImportPage(): JSX.Element {
             variant="outlined"
             color="error"
             aria-controls="import-validation-error"
-            onClick={() => {
-              validationError.current?.focus({ preventScroll: true });
-              validationError.current?.scrollIntoView?.({ block: 'center' });
-            }}
+            onClick={() => focusImportError(validationError.current)}
           >
             查看错误
           </Button>

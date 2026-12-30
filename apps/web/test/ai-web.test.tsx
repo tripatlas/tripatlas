@@ -2,7 +2,7 @@
  * 平台内 AI 的 Web 流程（真实 fetch = fakeServer，不 mock 在线 HTTP 适配器）：
  * 个人管理配置 / 测试 / 清除 → 管理员配置 → 平台内生成 → 草稿评审 → 采纳首版。
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { App } from '../src/App';
@@ -166,6 +166,37 @@ describe('平台内 AI · Web 流程', () => {
     const testCall = fakeServer.requests.filter((req) => req.path === '/api/admin/ai-config/test').at(-1);
     expect(testCall?.body).not.toHaveProperty('api_key');
     expect(testCall?.body).toHaveProperty('config_id');
+  });
+
+  it('主动提交失败时滚到错误；移开操作区后再次失败不拉回视口', { timeout: 30000 }, async () => {
+    const { userId } = loginAt('owner@example.com');
+    seedPlan(userId);
+    fakeServer.state.userAiConfigs.set(userId, [{
+      id: 'personal', name: '个人配置', enabled: true, protocol: 'openai_chat',
+      base_url: 'https://api.example.com/v1', model: 'my-model', api_key: 'fixture',
+    }]);
+    await openAppAt('/templates?planId=plan_ai');
+    const submit = await screen.findByTestId('platform-ai-submit', {}, { timeout: 10000 });
+    const previous = HTMLElement.prototype.scrollIntoView;
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      for (const top of [300, 1200]) {
+        submit.getBoundingClientRect = () => new DOMRect(20, top, 80, 44);
+        fakeServer.failNext(
+          ({ method, path }) => method === 'POST' && path === '/api/plans/plan_ai/ai-generations',
+          { status: 500, code: 'INTERNAL_ERROR', message: `生成服务不可用 ${top}` },
+        );
+        scroll.mockClear();
+        fireEvent.click(submit);
+        const error = await screen.findByText(`生成服务不可用 ${top}`);
+        expect(error.getAttribute('role')).toBe('alert');
+        expect(document.activeElement).not.toBe(error);
+        expect(scroll.mock.contexts.includes(error)).toBe(top === 300);
+      }
+    } finally {
+      HTMLElement.prototype.scrollIntoView = previous;
+    }
   });
 
   it('平台内生成：个人来源 → 轮询 → 待应用草稿（首版）→ 进入草稿工作台', { timeout: 40000 }, async () => {

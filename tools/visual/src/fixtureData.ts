@@ -66,11 +66,11 @@ const FIXTURE_PLAN: Omit<OnlinePlanSummary, 'expense_total_cents'> = {
   budget_estimate_yuan: 4380,
 };
 
-export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'profile-saving' | 'draft-review-walk' | 'draft-note' | 'budget-review' | 'settlement-large' | 'settings-ai-test' | 'receipt-long' | 'conflicts-long' | 'conflicts-loading' | 'conflicts-denied' | 'offline-missing';
+export type VisualFixtureMode = 'default' | 'plans-long' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'profile-saving' | 'profile-saved' | 'draft-review-walk' | 'draft-note' | 'budget-review' | 'settlement-large' | 'settings-ai-test' | 'receipt-long' | 'conflicts-long' | 'conflicts-loading' | 'conflicts-denied' | 'offline-missing';
 
 export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
-  if (value === 'profile-saving') return value;
-  if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading' || value === 'plans-opening') return value;
+  if (value === 'profile-saving' || value === 'profile-saved') return value;
+  if (value === 'plans-long' || value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading' || value === 'plans-opening') return value;
   if (value === 'profile-participant' || value === 'draft-review-walk' || value === 'draft-note' || value === 'budget-review') return value;
   if (value === 'settings-ai-test' || value === 'receipt-long' || value === 'conflicts-long' || value === 'settlement-large') return value;
   if (value === 'conflicts-loading' || value === 'conflicts-denied' || value === 'offline-missing') return value;
@@ -93,11 +93,13 @@ export function createFixtureServices(
     if (mode === 'plans-error') throw new Error('无法连接服务，请检查网络后重试');
     if (mode === 'plans-loading') return await new Promise<OnlinePlanSummary[]>(() => undefined);
     const expense_total_cents = expenses.reduce((total, expense) => total + (expense.amount_cny ?? expense.amount), 0);
-    if (scale) {
-      return Array.from({ length: scale.plans }, (_, index) => ({
+    if (scale || mode === 'plans-long') {
+      return Array.from({ length: scale?.plans ?? 2 }, (_, index) => ({
         ...FIXTURE_PLAN,
         id: `p${index + 1}`,
-        title: `计划 ${index + 1}`,
+        title: mode === 'plans-long'
+          ? `InternationalExpeditionReservationNumberABC123456789012345678901234567890 · ${index + 1}`
+          : `计划 ${index + 1}`,
         expense_total_cents,
       }));
     }
@@ -519,7 +521,8 @@ export function createFixtureServices(
       createFromRoute: unsupported,
       getPlan: async () => planDetail,
       getPlanRecord: async () => planRecord,
-      updatePlan: mode === 'profile-saving' ? () => new Promise<never>(() => undefined) : unsupported,
+      updatePlan: mode === 'profile-saving' ? () => new Promise<never>(() => undefined)
+        : mode === 'profile-saved' ? async () => undefined : unsupported,
       deletePlan: unsupported,
       restorePlan: unsupported,
       transferOwnership: unsupported,
@@ -659,7 +662,7 @@ export function createFixtureServices(
           },
         ] as never,
       createShareLink: unsupported,
-      revokeShareLink: unsupported,
+      revokeShareLink: async () => { throw new Error('网络中断，请重试'); },
     },
     mcp: {
       getMcpAccess: async () => ({ enabled: false, reason: '视觉回归夹具未启用 MCP' }),

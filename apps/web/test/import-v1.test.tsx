@@ -146,7 +146,19 @@ describe('行程 JSON 导入页', () => {
     expect(result.textContent).toContain('婺源慢游');
     expect(screen.queryByRole('button', { name: '确认导入' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '生成草稿并去确认' }));
+    fakeServer.failNext(
+      ({ method, path }) => method === 'POST' && path === `/api/plans/${PLAN_ID}/drafts`,
+      { status: 500, code: 'INTERNAL_ERROR', message: '创建草稿失败，请重试' },
+    );
+    const submit = screen.getByRole('button', { name: '生成草稿并去确认' });
+    const input = textarea.value;
+    fireEvent.click(submit);
+    const failure = await screen.findByRole('alert');
+    expect(document.activeElement).toBe(failure);
+    expect(failure.textContent).toContain('创建草稿失败');
+    expect(textarea.value).toBe(input);
+    expect(fakeServer.state.drafts).toHaveLength(0);
+    fireEvent.click(submit);
     await waitFor(() => expect(fakeServer.state.drafts).toHaveLength(1), { timeout: 10000 });
     expect(fakeServer.state.drafts[0]?.status).toBe('pending');
     expect(fakeServer.state.drafts[0]?.base_version_id).toBe(base.id);

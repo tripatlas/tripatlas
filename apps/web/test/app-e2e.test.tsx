@@ -3,7 +3,7 @@
  * 登录 → 空列表 → 新建计划 → 列表出现该计划 → 打开详情看到标题与「暂无行程」。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { App } from '../src/App';
 import { fakeServer } from './support/fakeServer';
@@ -48,6 +48,14 @@ describe('应用端到端（服务端直读）', () => {
 
     // 落到计划资料页，再通过页头返回回到列表
     await waitFor(() => expect(screen.getByTestId('profile-title')).toBeTruthy(), { timeout: 10000 });
+    fireEvent.click(screen.getByRole('button', { name: '温泉' }));
+    fireEvent.click(screen.getByTestId('profile-save-stay'));
+    const notice = await screen.findByTestId('profile-saved-notice');
+    expect(notice.getAttribute('role')).toBe('status');
+    expect(notice.textContent).toContain('已保存');
+    fireEvent.click(within(notice).getByRole('button', { name: '关闭提示' }));
+    expect(screen.queryByTestId('profile-saved-notice')).toBeNull();
+    expect(screen.getByRole('button', { name: '温泉' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByTestId('profile-back'));
 
     const openButton = await waitFor(() => screen.getByTestId('open-itinerary'), { timeout: 10000 });
