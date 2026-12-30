@@ -17,6 +17,21 @@
 - 破坏性变更或方案取舍请先在 Issue/PR 中说明证据与影响；涉及对外入口删改时遵守 [README.md](README.md) 的预发布与兼容政策。
 - 新行为请配对应的行为级测试；修复优先附可复现的回归测试。不要为让测试通过而删除、跳过、反转断言或弱化基线。
 
+## 按任务找代码和测试
+
+从行为变化所在层开始，先跑表中对应的包或场景，再按下方「验证」收口。
+
+| 任务 | 契约与实现 | 回归入口 |
+| --- | --- | --- |
+| 账单结算 | [金额与份额](packages/core/src/types/ledger.ts) → [分摊](packages/core/src/expenses/rules.ts)、[结算](packages/core/src/split/index.ts) | core [分摊规则](packages/core/test/expenses/rules.test.ts)、web [结算面板](apps/web/test/settlement-panel.test.tsx) |
+| 行程定位与返回 | [导航](packages/ui/src/online/lib/navigation.ts) → [行程](packages/ui/src/online/pages/ItineraryTab.tsx)、[快记](packages/ui/src/online/components/RecordOverlay.tsx) | web [进入行程](apps/web/test/itinerary-entry.test.tsx)、[快记返回](apps/web/test/record-overlay.test.tsx) |
+| 草稿审阅 | [差异条目](packages/core/src/edit/draftReview.ts) → [审阅会话](packages/ui/src/online/components/draftReviewSession.ts)、[工作台](packages/ui/src/online/pages/DraftWorkspacePage.tsx) | web [逐条走查](apps/web/test/draft-review-walk.test.tsx)、[切换基准](apps/web/test/draft-review.test.tsx) |
+| 记账表单样式 | [表单结构](packages/ui/src/online/components/ExpenseForm.tsx) → [输入](packages/ui/src/online/components/expenseEntry.css)、[抽屉](packages/ui/src/online/components/ExpenseSheet.css) | web [分摊交互](apps/web/test/expense-form-split.test.tsx)，视觉场景 `expenses-create` |
+| 跨端服务 | [服务契约](packages/core/src/contracts/services.ts) → [业务用例](packages/core/src/services/appServices.ts) | [共同输入](tools/fixtures/expenseScenario.mjs)分别跑 local-data [重开数据库](packages/local-data/test/workspaceApp.test.ts) 与 server [HTTP 契约](apps/server/test/api-contract.test.ts) |
+| 视觉回归 | [场景与视口](tools/visual/config.mjs) → [样例](tools/visual/src/fixtureData.ts)、[交互断言](tools/visual/run.mjs) | [固定环境与差异审阅](tools/visual/README.md) |
+
+评审时说明用户在哪一步受影响、哪层决定行为、失败或返回时保留什么，以及用什么测试验证。
+
 ## 验证
 
 按改动面选择定向测试，并在提交前运行相应仓库校验（命令以根 `package.json` scripts 与 `.github/workflows/*` 为准）：
