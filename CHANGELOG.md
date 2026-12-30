@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.2](https://github.com/tripatlas/tripatlas/compare/v1.3.1...v1.3.2) (2026-12-30)
+
+
+### 问题修复
+
+* **ui:** 为 Anthropic 和 Google Gemini 协议标明兼容，避免误解为仅限官方服务 ([4622377](https://github.com/tripatlas/tripatlas/commit/462237734ed59623e3536ef0b26cef0e8c9fba61))
+* **ui:** 将协议名称简化为 Gemini 兼容 ([206489d](https://github.com/tripatlas/tripatlas/commit/206489dcaff2803b523b00d56d19a47723d1dc77))
+
 ## [1.3.1](https://github.com/tripatlas/tripatlas/compare/v1.3.0...v1.3.1) (2026-12-30)
 
 
