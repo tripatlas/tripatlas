@@ -611,6 +611,8 @@ export function useLiveRecord(
       const invalid = (message: string): Promise<LiveRecordResult> => Promise.resolve(invalidExpense(message));
       if (sessionRef.current !== session) return invalid('计划或账号已切换，请重新打开记账');
       if (latestBlockedReason.current) return invalid(latestBlockedReason.current);
+      const day = trip.days.find((item) => item.day_no === dayNo);
+      if (!node && !day?.date) return invalid('请先设置行程日期，再为当天记账');
       const priceCents = liveRecordAmountCents(input.unitPrice);
       const byItem = input.unitPrice.trim() !== '';
       const count = Number(input.qty.trim() || 1);
@@ -621,7 +623,6 @@ export function useLiveRecord(
       if (!cents || cents <= 0 || !Number.isSafeInteger(cents)) return invalid('先输入有效金额（或单价 × 数量）');
       // 使用成员列表的稳定顺序分配尾差，不依赖选择控件的点击顺序。
       const participants = activeMemberIds.filter((id) => expenseParticipantIds.includes(id));
-      const day = trip.days.find((item) => item.day_no === dayNo);
       const date = input.date ?? day?.date;
       const parts: string[] = [];
       if (node) {

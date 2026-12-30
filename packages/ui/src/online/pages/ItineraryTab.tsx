@@ -22,8 +22,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { useOptionalLocation } from '../hooks/useOptionalLocation.js';
+import { Link, useInRouterContext, useLocation, useNavigate, type Location } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
@@ -47,7 +46,7 @@ import { buildEmptyTrip } from '../lib/emptyTrip.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 import type { Plan } from '../types/domain.js';
 import { LIVE_SLOT_ORDER, type LiveSlot } from '@tripatlas/core/live';
-import { buildReturnState } from '../lib/navigation.js';
+import { buildReturnState, navigateWithReturn } from '../lib/navigation.js';
 import { calendarDay, useCalendarDate } from '../lib/planEntry.js';
 import { registerDirtyFlusher } from '../lib/planUiStore.js';
 import type { WorkspaceLeaveGuard } from '../lib/workspaceContext.js';
@@ -77,7 +76,22 @@ export interface ItineraryTabProps {
 }
 
 /** 行程 Tab。 */
-export function ItineraryTab({
+export function ItineraryTab(props: ItineraryTabProps): JSX.Element {
+  return useInRouterContext() ? <RoutedItineraryTab {...props} /> : <ItineraryContent {...props} />;
+}
+
+function RoutedItineraryTab(props: ItineraryTabProps): JSX.Element {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const openProfile = (): void => {
+    navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(props.planId)}/profile`);
+  };
+  return <ItineraryContent {...props} location={location} openProfile={openProfile} />;
+}
+
+function ItineraryContent({
+  location,
+  openProfile,
   planId,
   plan,
   permissions,
@@ -85,8 +99,7 @@ export function ItineraryTab({
   versionId = null,
   registerLeaveGuard,
   active = true,
-}: ItineraryTabProps): JSX.Element {
-  const location = useOptionalLocation();
+}: ItineraryTabProps & { location?: Location; openProfile?: () => void }): JSX.Element {
   const today = useCalendarDate();
   const returnState = location ? buildReturnState(location) : undefined;
   // Hook 必须无条件调用：注入 shell 时用 null planId 让自建的那份保持惰性。
@@ -607,6 +620,7 @@ export function ItineraryTab({
             onOpenChange={setOpenRecordKey}
             onRecord={live.record}
             onRecordDay={live.recordDay}
+            onSetDate={canEdit && permissions.ready ? openProfile : undefined}
             modes={live.modes}
             skipped={live.skipped}
             others={live.others}

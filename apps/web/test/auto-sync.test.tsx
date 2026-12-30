@@ -74,6 +74,14 @@ const saveMock = vi.mocked(saveItineraryVersion);
 const makeBundle = (detail: ItineraryVersionDetail): never =>
   ({ versions: [detail], active: detail, activeDetail: detail }) as never;
 
+function withoutDates(version: ItineraryVersionDetail): ItineraryVersionDetail {
+  const undated = structuredClone(version);
+  undated.data.meta.date_from = '';
+  undated.data.meta.date_to = '';
+  for (const day of undated.data.days) delete day.date;
+  return undated;
+}
+
 function ShellProbe({ onUpdate }: { onUpdate: (shell: TripShell) => void }): JSX.Element {
   const shell = useTripShell('plan_edit');
   onUpdate(shell);
@@ -141,6 +149,28 @@ afterEach(() => {
 });
 
 describe('多端同步', () => {
+  it('补充或清除出发日期后，同一生效版本静默刷新时更新行程日期', async () => {
+    const dated = makeVersion();
+    const undated = withoutDates(dated);
+    bundleMock.mockResolvedValueOnce(makeBundle(undated)).mockResolvedValueOnce(makeBundle(dated))
+      .mockResolvedValueOnce(makeBundle(undated));
+    let latest: TripShell | null = null;
+    function Dates(): JSX.Element {
+      const shell = useTripShell('plan_edit');
+      latest = shell;
+      const { version } = shell.state;
+      const editing = useItineraryEditing({ planId: 'plan_edit', plan: makePlan(), version, enabled: true });
+      return <span>{editing.data ? editing.data.days[0]?.date ?? '待定' : '加载中'}</span>;
+    }
+    const Probe = withTestServices(Dates);
+    render(<Probe />);
+    await screen.findByText('待定');
+    await act(async () => latest!.reload(true));
+    expect(screen.getByText('2031-05-01')).toBeTruthy();
+    await act(async () => latest!.reload(true));
+    expect(screen.getByText('待定')).toBeTruthy();
+  });
+
   it('回到前台 / 重新可见时静默拉取新生效版本，且有短时间节流', async () => {
     const v1 = makeVersion(buildEditTripV1(), 1);
     const v2 = makeVersion(buildEditTripV1(), 2);
@@ -199,6 +229,13 @@ describe('多端同步', () => {
     expect(current!.dirty).toBe(true);
     expect(screen.getByTestId('edit-state').textContent).toBe('dirty|local');
     expect(current!.canUndo).toBe(true);
+
+    // 同版改期不能用新视图覆盖本地工作副本，也不应触发版本冲突。
+    const undated = withoutDates(v1);
+    utils.rerender(<WrappedEditProbe version={undated} activeVersionId={v1.id} onUpdate={onUpdate} />);
+    expect(screen.getByTestId('edit-state').textContent).toBe('dirty|local');
+    expect(current!.canUndo).toBe(true);
+    expect(current!.conflict).toBeNull();
 
     // 其他设备更新了生效行（外壳刷新后 version / activeVersionId 变成 v2）。
     utils.rerender(<WrappedEditProbe version={v2} activeVersionId={v2.id} onUpdate={onUpdate} />);

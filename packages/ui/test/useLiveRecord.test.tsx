@@ -128,10 +128,39 @@ it('选择小林付款和两位参与者后提交金额原文、日期、节点�
   expect(result.current.billsOfNode(node.key).map((item) => item.id)).toEqual([expense.id]);
 });
 
-it('无日期行程的节点快记在重新拉取后只进当天和该节点各一次，保持账单发生日期', async () => {
-  const { services, options, saved } = setup();
-  const trip = billingTrip();
-  const { result } = renderHook(() => useLiveRecord({ ...options, trip }, services));
+it('行程日无日期时拒绝整日记账，即使表单传入今天；补日期后可以提交', async () => {
+  const { services, options, create } = setup();
+  const { result, rerender } = renderHook(({ trip }) => useLiveRecord({ ...options, trip }, services), {
+    initialProps: { trip: billingTrip([undefined, '2031-04-29']) },
+  });
+  await waitFor(() => expect(result.current.expensePayerId).toBe('self'));
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2031, 3, 29, 12));
+  const rejected = { ok: false, retry: false, message: expect.stringContaining('请先设置行程日期') };
+  const dayInput = { ...input, budgetItemId: '' };
+  await act(async () => {
+    await expect(result.current.recordDay(1, dayInput)).resolves.toMatchObject(rejected);
+    await expect(result.current.recordDay(1, { ...dayInput, date: '2031-04-29' })).resolves.toMatchObject(rejected);
+  });
+  expect(create).not.toHaveBeenCalled();
+
+  rerender({ trip: billingTrip(['2031-04-30', '2031-04-29']) });
+  await act(async () => {
+    await expect(result.current.recordDay(1, dayInput)).resolves.toMatchObject({
+      ok: true, saved: { occurred_on: '2031-04-30', node_key: null },
+    });
+  });
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(result.current.spendOfDay(1)).toEqual({ count: 1, cents: 26800 });
+  expect(result.current.spendOfDay(2)).toEqual({ count: 0, cents: 0 });
+});
+
+it('无日期节点快记在补日期、改期和重读后按现有规则归集，跨日不重复且原账单保留', async () => {
+  const { services, options, saved, create } = setup();
+  const readExpenses = vi.spyOn(services.expenses, 'listExpensesAll');
+  const { result, rerender } = renderHook(({ trip }) => useLiveRecord({ ...options, trip }, services), {
+    initialProps: { trip: billingTrip() },
+  });
   await waitFor(() => expect(result.current.expensePayerId).toBe('self'));
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(2031, 3, 29, 12));
@@ -139,13 +168,39 @@ it('无日期行程的节点快记在重新拉取后只进当天和该节点各�
   await act(async () => {
     await expect(result.current.record(node, { ...input, amount: '37.62', budgetItemId: '' })).resolves.toMatchObject({ ok: true });
   });
-  const [expense] = saved;
-  expect(expense).toMatchObject({ occurred_on: '2031-04-29', amount: 3762 });
-  expect(result.current.billsOfDay(1)).toEqual([expense]);
-  expect(result.current.billsOfNode('d1-slot-morning')).toEqual([expense]);
-  expect(result.current.spendOfDay(1)).toEqual({ count: 1, cents: 3762 });
-  expect(result.current.spendOfNode('d1-slot-morning')).toEqual({ count: 1, cents: 3762 });
-  expect(result.current.spendOfDay(2)).toEqual({ count: 0, cents: 0 });
+  const expense = structuredClone(saved[0]!);
+  expect(expense).toMatchObject({ occurred_on: '2031-04-29', node_key: 'd1-slot-morning', amount: 3762 });
+
+  const subtotal = { count: 1, cents: 3762 };
+  const empty = { count: 0, cents: 0 };
+  const expectAttribution = (day: 1 | 2 | null) => {
+    expect(result.current.expenses).toEqual([expense]);
+    for (const dayNo of [1, 2]) {
+      expect(result.current.billsOfDay(dayNo)).toEqual(day === dayNo ? [expense] : []);
+      expect(result.current.spendOfDay(dayNo)).toEqual(day === dayNo ? subtotal : empty);
+    }
+    expect(result.current.billsOfNode('d1-slot-morning')).toEqual(day === null ? [] : [expense]);
+    expect(result.current.spendOfNode('d1-slot-morning')).toEqual(day === null ? empty : subtotal);
+    expect(result.current.billsOfNode('d2-slot-morning')).toEqual([]);
+    expect(result.current.spendOfNode('d2-slot-morning')).toEqual(empty);
+  };
+  const checkBeforeAndAfterReload = async (day: 1 | 2 | null) => {
+    expectAttribution(day);
+    readExpenses.mockClear();
+    await act(async () => { result.current.reload(); });
+    expect(readExpenses).toHaveBeenCalledExactlyOnceWith('p1');
+    expectAttribution(day);
+  };
+
+  await checkBeforeAndAfterReload(1);
+  rerender({ trip: billingTrip(['2031-04-29', undefined]) });
+  await checkBeforeAndAfterReload(1);
+  rerender({ trip: billingTrip(['2031-04-30', undefined]) });
+  await checkBeforeAndAfterReload(null);
+  rerender({ trip: billingTrip(['2031-04-30', '2031-04-29']) });
+  await checkBeforeAndAfterReload(2);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(saved).toEqual([expense]);
 });
 
 it('无日期时仍以有效预算节点为准，已删除的预算项按账单自身节点归集', () => {
@@ -316,7 +371,8 @@ it('不会把空的或失效的选择静默改回全员，取消草稿后恢复�
 
 it('并发保存合并成一笔；断网丢响应后原样重试复用快照、时间和编号，下一笔生成新编号', async () => {
   const { services, options, create } = setup();
-  const { result } = renderHook(() => useLiveRecord(options, services));
+  const trip = billingTrip();
+  const { result } = renderHook(() => useLiveRecord({ ...options, trip }, services));
   await waitFor(() => expect(result.current.expensePayerId).toBe('self'));
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(2031, 4, 1, 23, 59));
@@ -333,9 +389,11 @@ it('并发保存合并成一笔；断网丢响应后原样重试复用快照、�
     }
     return expense;
   });
-  // 当前无明确行程日期，重试跨午夜也必须保留首次的发生日期。
-  const first = result.current.recordDay(99, input);
-  const second = result.current.recordDay(99, { ...input });
+  // 无日期行程的节点记账跨午夜重试时，也必须保留首次的发生日期。
+  const node = result.current.nodes.find((item) => item.key === 'd1-slot-morning')!;
+  const nodeInput = { ...input, budgetItemId: '' };
+  const first = result.current.record(node, nodeInput);
+  const second = result.current.record(node, { ...nodeInput });
   await Promise.resolve();
   expect(create).toHaveBeenCalledTimes(1);
   hold.resolve(undefined);
@@ -345,12 +403,12 @@ it('并发保存合并成一笔；断网丢响应后原样重试复用快照、�
   expect(result.current.expensePayerId).toBe('self');
   vi.setSystemTime(new Date(2031, 4, 2, 0, 1));
   await act(async () => {
-    await expect(result.current.recordDay(99, input)).resolves.toMatchObject({ ok: true, saved: { occurred_on: '2031-05-01' } });
+    await expect(result.current.record(node, nodeInput)).resolves.toMatchObject({ ok: true, saved: { occurred_on: '2031-05-01' } });
   });
   expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
   expect(received.size).toBe(1);
   await act(async () => {
-    await expect(result.current.recordDay(99, input)).resolves.toMatchObject({ ok: true, saved: { occurred_on: '2031-05-02' } });
+    await expect(result.current.record(node, nodeInput)).resolves.toMatchObject({ ok: true, saved: { occurred_on: '2031-05-02' } });
   });
   expect(received.size).toBe(2);
 });

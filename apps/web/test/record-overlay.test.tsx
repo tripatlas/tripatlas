@@ -8,6 +8,7 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { createExpense, deleteExpense, listMembers } from '../src/services/http/onlineApi';
 import { useEffect, useRef, useState } from 'react';
 import { buildLiveNodes } from '@tripatlas/core/live';
+import { todayIso } from '@tripatlas/core/format';
 import type { Expense, Member, TripData } from '@tripatlas/core/types';
 
 import { TripSurface } from '@tripatlas/ui/online';
@@ -60,12 +61,13 @@ vi.mock('../src/services/http/onlineApi', () => ({
   deleteExpense: vi.fn(),
 }));
 
-function Harness({ trip, planId = 'plan-1', selfMemberId = 'm1', canRecord = true, canReadOthersDetail = true }: {
+function Harness({ trip, planId = 'plan-1', selfMemberId = 'm1', canRecord = true, canReadOthersDetail = true, onSetDate }: {
   trip: TripData;
   planId?: string;
   selfMemberId?: string;
   canRecord?: boolean;
   canReadOthersDetail?: boolean;
+  onSetDate?: () => void;
 }): JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
@@ -105,6 +107,7 @@ function Harness({ trip, planId = 'plan-1', selfMemberId = 'm1', canRecord = tru
         onOpenChange={setOpenKey}
         onRecord={live.record}
         onRecordDay={live.recordDay}
+        onSetDate={onSetDate}
         modes={live.modes}
         skipped={live.skipped}
         others={live.others}
@@ -143,6 +146,53 @@ function stubNarrowViewport(): void {
 }
 
 describe('RecordOverlay · 筛选重画与面板', () => {
+  it.each(['手机', '桌面'])('%s无日期不提供当天快记，节点按今天入账并更新已关联小计', async (viewport) => {
+    if (viewport === '手机') stubNarrowViewport();
+    const trip = buildReferenceTrip();
+    for (const day of trip.days) delete day.date;
+    const view = render(<Harness trip={trip} />);
+    const trigger = (await view.findAllByTestId('record-button'))[0]!;
+    const foot = trigger.closest('article')!.querySelector('.dayfoot')!;
+    expect(view.queryByTestId('record-day-button')).toBeNull();
+    expect(view.queryByText('设置日期')).toBeNull();
+    expect(foot.textContent).toContain('已关联 0 笔');
+    fireEvent.click(trigger);
+    const submit = await view.findByTestId('record-submit');
+    await waitFor(() => expect(submit).toHaveProperty('disabled', false));
+    fireEvent.change(view.getByTestId('record-amount'), { target: { value: '23' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(foot.textContent).toContain('已关联 1 笔 · ¥23'));
+    expect(store.expenses[0]).toMatchObject({ occurred_on: todayIso(), node_key: trigger.dataset.liveRecord });
+  });
+
+  it('清除日期后旧当天入口和面板失效，设置日期按权限更新，改期不复用旧草稿', async () => {
+    const trip = buildReferenceTrip();
+    const onSetDate = vi.fn();
+    const view = render(<Harness trip={trip} onSetDate={onSetDate} />);
+    const old = (await view.findAllByTestId('record-day-button'))[0]!;
+    fireEvent.click(old);
+    fireEvent.change(await view.findByTestId('record-amount'), { target: { value: '13' } });
+    const next = { ...trip, days: trip.days.map(day => ({ ...day })) };
+    delete next.days[0]!.date;
+    view.rerender(<Harness trip={next} onSetDate={onSetDate} />);
+    fireEvent.click(old);
+    expect(view.queryByTestId('record-day-panel')).toBeNull();
+    const setDate = await view.findByRole('button', { name: '设置日期' });
+    expect(setDate.closest('.dayfoot')!.querySelector('[data-day-record]')).toBeNull();
+    fireEvent.click(setDate);
+    expect(onSetDate).toHaveBeenCalledTimes(1);
+    view.rerender(<Harness trip={next} />);
+    expect(view.queryByText('设置日期')).toBeNull();
+    fireEvent.click(setDate);
+    expect(onSetDate).toHaveBeenCalledTimes(1);
+    const dated = { ...next, days: [{ ...next.days[0]!, date: '2035-01-01' }, ...next.days.slice(1)] };
+    view.rerender(<Harness trip={dated} onSetDate={onSetDate} />);
+    expect(view.queryByText('设置日期')).toBeNull();
+    fireEvent.click((await view.findAllByTestId('record-day-button'))[0]!);
+    expect(await view.findByTestId('record-amount')).toHaveProperty('value', '');
+    expect(view.getByTestId('record-context').textContent).toContain('2035-01-01');
+  });
+
   it.each(['系统返回', '遮罩', '下拉'])('手机快记：%s 先确认，继续编辑保留输入，放弃后重开为空', async (method) => {
     stubNarrowViewport();
     const controller = createBackHandlerController({ getHistoryIdx: () => 1, go: vi.fn() });

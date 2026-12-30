@@ -8,7 +8,7 @@
 import { useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { Link, MemoryRouter, useLocation, useRoutes } from 'react-router-dom';
+import { createMemoryRouter, Link, MemoryRouter, RouterProvider, useLocation, useRoutes } from 'react-router-dom';
 import {
   OnlineAuthProvider,
   OnlineServicesProvider,
@@ -174,6 +174,44 @@ afterEach(() => {
 });
 
 describe('计划工作区持久壳', () => {
+  it.each(['owner', 'participant'] as const)('无日期行程：%s 的设置日期入口遵守资料权限和离开保护', async (role) => {
+    const services = makeServices();
+    const plan = makePlanRecord();
+    delete plan.date_from;
+    delete plan.date_to;
+    const version = makeVersion();
+    for (const day of version.data.days) delete day.date;
+    services.plans.getPlanRecord = vi.fn(async () => plan);
+    services.members.listMembers = vi.fn(async () => [{ ...OWNER_MEMBER, role }]);
+    services.itinerary.getItineraryBundle = vi.fn(async () => ({ versions: [version], active: version, activeDetail: version }));
+    const itinerary = '/plans/plan_edit/itinerary';
+    const router = createMemoryRouter(PLAN_ROUTES, { initialEntries: [itinerary] });
+    render(<OnlineAuthProvider auth={AUTH}><SessionProvider><OnlineServicesProvider services={services}>
+      <RouterProvider router={router} />
+    </OnlineServicesProvider></SessionProvider></OnlineAuthProvider>);
+    await screen.findAllByTestId('record-button');
+    expect(screen.queryByTestId('record-day-button')).toBeNull();
+    if (role === 'participant') {
+      expect(screen.queryByText('设置日期')).toBeNull();
+      return;
+    }
+    fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+    fireEvent.click(textHostOfEid(document.body, 'day:1:slot:morning'));
+    fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
+    const input = screen.getByTestId(TEXT_INPUT_TESTID);
+    fireEvent.change(input, { target: { value: '设置日期前的修改' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click((await screen.findAllByText('设置日期'))[0]!);
+    fireEvent.click(await screen.findByTestId('itinerary-leave-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('itinerary-leave-dialog')).toBeNull());
+    expect(router.state.location.pathname).toBe(itinerary);
+    expect(textHostOfEid(document.body, 'day:1:slot:morning').textContent).toBe('设置日期前的修改');
+    fireEvent.click(screen.getAllByText('设置日期')[0]!);
+    fireEvent.click(await screen.findByTestId('itinerary-leave-discard'));
+    await screen.findByTestId('profile-title');
+    expect(router.state.location).toMatchObject({ pathname: '/plans/plan_edit/profile', state: { returnTo: itinerary } });
+  });
+
   it('系统返回打开离开确认，再按返回只关闭对话框且保留未保存的行程', async () => {
     const host = getHostPort();
     const go = vi.fn();

@@ -789,7 +789,7 @@ h1, h2, h3, p{
   content: '−';
 }
 
-.ta-rec__act[data-day-record]{
+.ta-rec__act:is([data-day-record], [data-set-date]){
   width: auto;
   height: auto;
   min-height: 26px;
@@ -800,7 +800,7 @@ h1, h2, h3, p{
   background: transparent;
 }
 
-.ta-rec__act[data-day-record]::before{
+.ta-rec__act:is([data-day-record], [data-set-date])::before{
   content: none;
 }
 
@@ -1366,7 +1366,7 @@ article.daycard > .ta-rec__panel{
     padding: 0;
   }
 
-  .ta-rec__act[data-day-record]{
+  .ta-rec__act:is([data-day-record], [data-set-date]){
     width: auto;
     height: 30px;
     min-width: 0;
@@ -8633,7 +8633,7 @@ body[data-plan-shell="focus"]{
 /* ── (8) 页脚三个动作「＋ 当天 / 添加地点 / 添加备注」统一胶囊按钮（同高、同边框、同圆角、同字号） ── */
 .trip-render-host .ti-edit-add,
 .trip-render-host .ti-edit-add-note,
-.trip-render-host [data-day-record].ta-rec__act{
+.trip-render-host :is([data-day-record], [data-set-date]).ta-rec__act{
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -8667,7 +8667,7 @@ body[data-plan-shell="focus"]{
 
 .trip-render-host .ti-edit-add:hover,
 .trip-render-host .ti-edit-add-note:hover,
-.trip-render-host [data-day-record].ta-rec__act:hover,
+.trip-render-host :is([data-day-record], [data-set-date]).ta-rec__act:hover,
 .trip-render-host [data-day-record].ta-rec__act.on{
   background: var(--soft);
   border-color: var(--accent-line);
@@ -8728,7 +8728,7 @@ body[data-plan-shell="focus"]{
   .trip-render-host .noderow > .ta-rec__act.ta-rec__node-act,
   .trip-render-host .ti-edit-add,
   .trip-render-host .ti-edit-add-note,
-  .trip-render-host [data-day-record].ta-rec__act{
+  .trip-render-host :is([data-day-record], [data-set-date]).ta-rec__act{
     position: relative;
   }
 
@@ -8737,7 +8737,7 @@ body[data-plan-shell="focus"]{
   .trip-render-host .noderow > .ta-rec__act.ta-rec__node-act::after,
   .trip-render-host .ti-edit-add::after,
   .trip-render-host .ti-edit-add-note::after,
-  .trip-render-host [data-day-record].ta-rec__act::after{
+  .trip-render-host :is([data-day-record], [data-set-date]).ta-rec__act::after{
     content: '';
     position: absolute;
     inset: -6px;

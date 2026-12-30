@@ -66,9 +66,10 @@ const FIXTURE_PLAN: Omit<OnlinePlanSummary, 'expense_total_cents'> = {
   budget_estimate_yuan: 4380,
 };
 
-export type VisualFixtureMode = 'default' | 'plans-long' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'profile-saving' | 'profile-saved' | 'draft-review-walk' | 'draft-note' | 'budget-review' | 'settlement-large' | 'settings-ai-test' | 'receipt-long' | 'conflicts-long' | 'conflicts-loading' | 'conflicts-denied' | 'offline-missing';
+export type VisualFixtureMode = 'default' | 'undated' | 'plans-long' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'profile-saving' | 'profile-saved' | 'draft-review-walk' | 'draft-note' | 'budget-review' | 'settlement-large' | 'settings-ai-test' | 'receipt-long' | 'conflicts-long' | 'conflicts-loading' | 'conflicts-denied' | 'offline-missing';
 
 export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
+  if (value === 'undated') return value;
   if (value === 'profile-saving' || value === 'profile-saved') return value;
   if (value === 'plans-long' || value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading' || value === 'plans-opening') return value;
   if (value === 'profile-participant' || value === 'draft-review-walk' || value === 'draft-note' || value === 'budget-review') return value;
@@ -220,6 +221,10 @@ export function createFixtureServices(
     revision: 3,
   };
 
+  if (mode === 'undated') {
+    delete planDetail.date_from;
+    delete planDetail.date_to;
+  }
   const planRecord = {
     ...planDetail,
     id: 'p1',

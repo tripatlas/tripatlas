@@ -90,7 +90,7 @@ export interface RecordOverlayProps {
   currentKey?: string | null;
   /** 节点小计（按备注前缀归集，分）。 */
   spendOfNode: (key: string) => Spend;
-  /** 当天小计（按 occurred_on 归集，分）。 */
+  /** 有日期按发生日、无日期按有效关联归集的小计（分）。 */
   spendOfDay: (dayNo: number) => Spend;
   /** 某天某时段小计（时段内各节点之和，分）。 */
   spendOfGroup: (dayNo: number, slot: LiveSlot | undefined) => Spend;
@@ -113,6 +113,8 @@ export interface RecordOverlayProps {
   onRecord: (node: LiveNode, input: LiveRecordInput) => Promise<LiveRecordResult>;
   /** 提交当天视角的一笔（不绑定具体节点）。 */
   onRecordDay?: (dayNo: number, input: LiveRecordInput) => Promise<LiveRecordResult>;
+  /** 无日期时打开计划资料；无编辑权限时不传。 */
+  onSetDate?: () => void;
   /** 本地 UI 态：出行方式 / 跳过 / 其他说明。 */
   modes?: Record<string, string>;
   skipped?: Record<string, boolean>;
@@ -212,6 +214,7 @@ export function RecordOverlay({
   onOpenChange,
   onRecord,
   onRecordDay,
+  onSetDate,
   modes = {},
   skipped = {},
   others = {},
@@ -260,7 +263,7 @@ export function RecordOverlay({
   const targetId = day ? JSON.stringify([day.day_no, day.date, requestedNode?.kind, requestedNode?.ref]) : '';
   const switchedSession = draftSession !== resetExpenseDraft;
   const invalid = requestedKey !== '' && (
-    switchedSession || !canRecord || requestedKey === invalidKey || !targetId ||
+    switchedSession || !canRecord || requestedKey === invalidKey || !targetId || (dayKey && (!day?.date || !onRecordDay)) ||
     (formTarget?.key === requestedKey && !formTarget.parked && formTarget.id !== targetId)
   );
   const openKey = invalid ? '' : requestedKey;
@@ -292,7 +295,7 @@ export function RecordOverlay({
     setPending(null);
     setConfirmNewDraft(null);
     setDetails(false);
-    setRecordDate(openKey ? day?.date ?? todayIso() : todayIso());
+    setRecordDate((openKey && day?.date) || todayIso());
     const defaults: LiveRecordInput = {
       ...EMPTY_FORM,
       category,
@@ -375,6 +378,7 @@ export function RecordOverlay({
   };
   /** 最新回调 / 数据：装饰器只挂一次，回调与状态从 ref 取，避免频繁重挂。 */
   const latest = useRef({
+    days: trip.days, onSetDate, onRecordDay,
     canRecord,
     spendOfNode,
     spendOfDay,
@@ -390,6 +394,7 @@ export function RecordOverlay({
     draftContext,
   });
   latest.current = {
+    days: trip.days, onSetDate, onRecordDay,
     canRecord,
     spendOfNode,
     spendOfDay,
@@ -510,36 +515,55 @@ export function RecordOverlay({
       sum.setAttribute('data-ta-overlay', 'slotspend');
     }
 
-    /* 3) 当天小计 + 当天视角的「记一笔」 */
+    /* 3) 无日期时只展示关联小计，不能把今天当作行程日期。 */
+    const days = new Map(api.days.map((day) => [day.day_no, day]));
     for (const card of host.querySelectorAll<HTMLElement>('article.daycard[data-d]')) {
       const dayNo = Number(card.getAttribute('data-d'));
       if (!Number.isInteger(dayNo)) continue;
       const foot = card.querySelector<HTMLElement>('.dayfoot') ?? card;
       const sum = card.querySelector<HTMLElement>('[data-live-day-sum]');
       const spend = api.spendOfDay(dayNo);
+      const day = days.get(dayNo);
+      const date = day?.date ?? '';
       if (sum) {
-        const text = `当天共 ${spend.count} 笔 · ${money(spend.cents)}`;
+        const text = `${date ? '当天共' : '已关联'} ${spend.count} 笔 · ${money(spend.cents)}`;
         if (sum.textContent !== text) sum.textContent = text;
         sum.setAttribute('data-ta-overlay', 'dayspend');
       }
-      if (!api.canRecord) {
-        foot.querySelector(`[data-testid="${RECORD_DAY_BUTTON_TESTID}"]`)?.remove();
-        continue;
+      let dayButton = foot.querySelector<HTMLButtonElement>('[data-day-record], [data-set-date]');
+      const enabled = day && (date ? api.canRecord && api.onRecordDay : api.onSetDate);
+      if (dayButton && (!enabled || dayButton.dataset.recordDate !== date ||
+        (dayButton.dataset.dayRecord ?? dayButton.dataset.setDate) !== String(dayNo))) {
+        dayButton.remove();
+        dayButton = null;
       }
-      let dayButton = foot.querySelector<HTMLButtonElement>(`[data-testid="${RECORD_DAY_BUTTON_TESTID}"]`);
+      if (!enabled) continue;
       if (!dayButton) {
         dayButton = document.createElement('button');
         dayButton.type = 'button';
         dayButton.className = 'ta-rec__act';
-        dayButton.setAttribute('data-testid', RECORD_DAY_BUTTON_TESTID);
-        dayButton.setAttribute('data-day-record', String(dayNo));
+        dayButton.dataset.recordDate = date;
+        if (date) {
+          dayButton.setAttribute('data-testid', RECORD_DAY_BUTTON_TESTID);
+          dayButton.setAttribute('data-day-record', String(dayNo));
+        } else {
+          dayButton.setAttribute('data-set-date', String(dayNo));
+          dayButton.textContent = '设置日期';
+        }
         dayButton.setAttribute('data-ta-overlay', 'act');
         dayButton.setAttribute(INJECTED_ATTRIBUTE, 'rec');
         dayButton.addEventListener('click', (event) => {
           event.preventDefault();
           event.stopPropagation();
-          const { panelContext, draftContext, busy } = latest.current;
+          const { panelContext, draftContext, busy, days, onSetDate, canRecord, onRecordDay } = latest.current;
+          const currentDay = days.find((item) => item.day_no === dayNo);
+          if (!host.contains(event.currentTarget as Node) || !currentDay || (currentDay.date ?? '') !== date) return;
           if (busy || submitLock.current === panelContext || (latest.current.openKey && submitLock.current === draftContext)) return;
+          if (!date) {
+            onSetDate?.();
+            return;
+          }
+          if (!canRecord || !onRecordDay) return;
           const tag = `day:${dayNo}`;
           latest.current.onOpenChange(latest.current.openKey === tag ? '' : tag);
         });
@@ -550,6 +574,7 @@ export function RecordOverlay({
       }
       const dayOpen = latest.current.openKey === `day:${dayNo}`;
       dayButton.disabled = api.busy;
+      if (!date) continue;
       const dayLabel = dayOpen ? '收起当天' : '记一笔（当天）';
       if (dayButton.textContent !== '＋ 当天') dayButton.textContent = '＋ 当天';
       if (dayButton.getAttribute('aria-label') !== dayLabel) dayButton.setAttribute('aria-label', dayLabel);
@@ -652,7 +677,7 @@ export function RecordOverlay({
   decorateRef.current = decorate;
   useEffect(() => {
     decorateRef.current();
-  }, [canRecord, spendOfNode, spendOfDay, spendOfGroup, currentKey, skipped, modes, others, nodes, openKey, narrow, busy]);
+  }, [canRecord, trip.days, onRecordDay, onSetDate, spendOfNode, spendOfDay, spendOfGroup, currentKey, skipped, modes, others, nodes, openKey, narrow, busy]);
 
   const payer = expenseMembers.find((member) => member.id === expensePayerId);
   const participantIds = expenseParticipantIds.filter((id) => expenseMembers.some((member) => member.id === id));

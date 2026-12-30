@@ -714,6 +714,18 @@ export function useItineraryEditing(
   // - 本地有未保存修改：不自动保存、不静默丢弃，保留本地工作副本并进入显式冲突态，
   //   把新行作为远端对照与保存基线，由用户选择使用最新版本或保留我的修改。
   const versionId = version?.id ?? null;
+  const dateFrom = version?.data.meta.date_from;
+  useEffect(() => {
+    // 仅更新同一版本的日期视图，不重置撤销栈，也不替换本地未落定的编辑。
+    const current = versionRef.current;
+    if (!current || current.id !== persistedIdRef.current || dirty || saving || conflict ||
+        workingFingerprintRef.current !== persistedFingerprintRef.current ||
+        persistedViewRef.current?.meta.date_from === dateFrom) return;
+    persistedViewRef.current = current.data;
+    workingFingerprintRef.current = persistedFingerprintRef.current = current.fingerprint ?? fingerprintTripData(current.data);
+    setData(current.data);
+  }, [versionId, dateFrom, dirty, saving, conflict]);
+
   const lastSeenVersionRef = useRef<string | null>(versionId);
   useEffect(() => {
     if (versionId === lastSeenVersionRef.current) return;

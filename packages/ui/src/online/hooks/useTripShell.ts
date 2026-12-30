@@ -210,7 +210,11 @@ export function useTripShell(
             ? prev
             : bundle.active,
       );
-      const nextActiveDetail = activeChanged ? bundle.activeDetail : activeDetailRef.current ?? bundle.activeDetail;
+      // 计划改期会重编译每日日期，但不会生成新版本。
+      const previousDetail = activeDetailRef.current;
+      const datesChanged = bundle.activeDetail && previousDetail &&
+        bundle.activeDetail.data.meta.date_from !== previousDetail.data.meta.date_from;
+      const nextActiveDetail = activeChanged || datesChanged ? bundle.activeDetail : previousDetail ?? bundle.activeDetail;
       setActiveDetail(nextActiveDetail);
       activeIdRef.current = nextActiveId;
       // 目标 id：

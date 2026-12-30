@@ -1910,6 +1910,26 @@ async function checkInteractions(page, scene, target) {
       }
     }
   }
+  if (scene === 'itinerary-record') {
+    const url = new URL(page.url());
+    url.searchParams.set('fixture', 'undated');
+    await page.goto(url.href);
+    const footer = page.locator('.trip-render-host .dayfoot').first();
+    const dates = footer.getByText('设置日期', { exact: true });
+    await dates.waitFor({ timeout: 5000 });
+    await dates.scrollIntoViewIfNeeded();
+    const result = await dates.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const summary = el.closest('.dayfoot').querySelector('[data-live-day-sum]');
+      return { hit: el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)),
+        fits: r.left >= 0 && r.right <= innerWidth, text: summary.textContent };
+    });
+    if (!result.hit || !result.fits || !result.text.includes('已关联')) {
+      throw new Error(`无日期行程小计或设置入口异常：${JSON.stringify(result)}`);
+    }
+    await dates.click();
+    await page.getByTestId('profile-title').waitFor({ timeout: 5000 });
+  }
   if (!MOBILE_TARGETS.includes(target) ||
       !['itinerary', 'draft-place-map-editing', 'expenses-create-with-undo', 'expenses-confirm-discard'].includes(scene)) return;
   async function assertSelectedChipVisible(chip) {
