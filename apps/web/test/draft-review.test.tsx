@@ -208,13 +208,20 @@ type Entry = string | { pathname: string; state?: Record<string, unknown> };
 
 function renderWorkspace(
   entry: Entry | Entry[] = '/plans/plan_1/drafts/draft_1',
+  initialDraft?: DraftView,
 ): ReturnType<typeof render> {
   const initialEntries = Array.isArray(entry) ? entry : [entry];
+  const initialData = initialDraft ? {
+    initialPlan: PLAN,
+    initialMembers: [ownerMember()],
+    initialDraft,
+    initialCurrentDetail: makeVersion('iv_7', 7, draftTrip()),
+  } : {};
   return render(
     <Providers>
       <MemoryRouter initialEntries={initialEntries}>
         <Routes>
-          <Route path="/plans/:planId/drafts/:draftId" element={<DraftWorkspacePage />} />
+          <Route path="/plans/:planId/drafts/:draftId" element={<DraftWorkspacePage {...initialData} />} />
           <Route
             path="/plans/:planId/drafts"
             element={<div data-testid="drafts-list-placeholder">草稿列表占位</div>}
@@ -483,6 +490,42 @@ describe('草稿工作台 · 头部与编辑行程', () => {
 });
 
 describe('草稿工作台 · 对比', () => {
+  it('列表预加载后立即刷新，切换到当前行程再返回仍能查看创建时差异', async () => {
+    renderWorkspace(undefined, makeDraft());
+    fireEvent.click(await screen.findByTestId('draft-mode-compare'));
+    await screen.findByTestId('draft-compare-result');
+    fireEvent.click(screen.getByTestId('draft-compare-current'));
+    await screen.findByTestId('draft-compare-unchanged');
+    fireEvent.click(screen.getByTestId('draft-compare-base'));
+    expect(await screen.findByTestId('draft-compare-result')).toBeTruthy();
+  });
+
+  it('预加载后基准迟到不切走当前对比，返回创建时可查看差异', async () => {
+    let finishBase!: () => void;
+    vi.mocked(getVersionDetail).mockReturnValueOnce(new Promise((resolve) => {
+      finishBase = () => resolve(makeVersion('iv_5', 5, makeTrip()));
+    }));
+    renderWorkspace(undefined, makeDraft());
+    fireEvent.click(await screen.findByTestId('draft-mode-compare'));
+    await screen.findByTestId('draft-compare-loading');
+    fireEvent.click(screen.getByTestId('draft-compare-current'));
+    await screen.findByTestId('draft-compare-unchanged');
+    await act(async () => finishBase());
+    expect(screen.getByTestId('draft-compare-unchanged')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('draft-compare-base'));
+    await screen.findByTestId('draft-compare-result');
+  });
+
+  it('预加载后基准读取失败仍可原位重试', async () => {
+    vi.mocked(getVersionDetail).mockRejectedValueOnce(new Error('暂时离线'));
+    renderWorkspace(undefined, makeDraft());
+    fireEvent.click(await screen.findByTestId('draft-mode-compare'));
+    expect((await screen.findByTestId('draft-compare-error')).textContent).toContain('暂时离线');
+    fireEvent.click(screen.getByTestId('draft-compare-retry'));
+    await screen.findByTestId('draft-compare-result');
+    expect(screen.queryByTestId('draft-compare-error')).toBeNull();
+  });
+
   it('默认对比创建时行程：展示新增/删除/修改计数、逐日差异与去修改', async () => {
     renderWorkspace();
     await screen.findByTestId('draft-workspace');

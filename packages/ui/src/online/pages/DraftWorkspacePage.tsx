@@ -325,8 +325,6 @@ export function DraftWorkspacePage({
         setCompareTarget(loadedDraft.base_version_id ? 'base' : 'current');
         setMode('itinerary');
       }
-      setBaseDetail(null);
-      setBaseError('');
       setLoading(false);
     })().catch((cause: unknown) => {
       if (cancelled) return;
@@ -728,12 +726,13 @@ export function DraftWorkspacePage({
     }
   };
 
-  // 对比目标为基准行程时按需读取基准版本详情。
+  // 创建版本不可变。同一基准的后台刷新不能清掉并行读取的结果或重试入口。
   useEffect(() => {
     const baseId = draft?.base_version_id;
-    if (!baseId || baseDetail?.id === baseId) return undefined;
-    let cancelled = false;
+    setBaseDetail(null);
     setBaseError('');
+    if (!baseId) return undefined;
+    let cancelled = false;
     void services.itinerary
       .getVersionDetail(planId, baseId)
       .then((detail) => {
@@ -747,10 +746,12 @@ export function DraftWorkspacePage({
     return () => {
       cancelled = true;
     };
-  }, [planId, draft?.base_version_id, baseDetail?.id, baseRetry, services]);
+  }, [planId, draft?.base_version_id, baseRetry, services]);
 
   const effectiveTarget: CompareTarget = draft?.base_version_id ? compareTarget : 'current';
-  const targetDetail = effectiveTarget === 'base' ? baseDetail : currentDetail;
+  const targetDetail = effectiveTarget === 'base'
+    ? (baseDetail?.id === draft?.base_version_id ? baseDetail : null)
+    : currentDetail;
   const targetLabel = effectiveTarget === 'base' ? '创建时行程' : '当前行程';
   const diff: TripDiff | null = useMemo(() => {
     if (!targetDetail || !view) return null;
