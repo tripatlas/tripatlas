@@ -59,3 +59,11 @@ npm run visual:docker:update -- --target=mobile --page=plans-delete-confirm
 - 本机完成视觉夹具构建后，可从仓库根目录执行 `node tools/visual/draft-review-walk.mjs`，用本机 Playwright Chromium 复核跨天移动的新增与删除标记、删除标签对比度、键盘逐处审阅及焦点返回。该脚本读取 `tools/visual/dist`，不更新基线，不替代 Docker 比对。
 - 场景必须先在固定镜像中运行并查看实际图与 diff，确认变化符合预期后再用 `--update` 写入基线；不要通过删除场景、覆盖基线或放宽断言/阈值来让失败通过。
 - 影响渲染、布局或交互呈现的共享 UI 改动，提交前运行完整 `npm run visual:docker:test`；仅调试时使用 `--target` / `--page` 定向运行。
+
+## 工作区性能实验
+
+从仓库根目录运行 `node tools/visual/workspace-benchmark.mjs 3`，参数是每组重复次数。使用已安装的 Playwright Chromium；使用本机 Chrome 时设置环境变量 `PLAYWRIGHT_CHANNEL=chrome`。脚本单独构建临时页面，使用真实时钟，不写视觉基线。输出为逐行 JSON，仅在本地分析，不提交环境或测量结果。
+
+每轮分别用 1 天 2 笔、30 天 2 笔、1 天 300 笔合成数据，各在新浏览器上下文浏览 12 张卡，只打开第一份计划，再从列表返回同一计划。`first` 和 `return` 分组统计点击至壳、正文可见及实际切日生效的毫秒数（含自动化操作开销）。记录中位数与慢样本；小样本不推断线上分位数。`otherReads` 是未打开计划的累计预取读取数，`openedWithoutNewBundleRead` 表示打开前已有读取且进入时未额外读取，不代表所有缓存都命中。`before`、`after` 用来区分刷新与重复请求。
+
+`edit` 在访问全部分区后试填行程，不提交。`editMs` 从回到行程后准备进入编辑计到输入生效且焦点仍在输入框。隐藏面板 DOM 变动数不是 React 渲染次数；可用时记录的堆内存受垃圾回收影响。固定桌面环境、重复次数和浏览器版本后再比较，不把合成服务耗时当作网络、SQLite 或 Android 真机性能。

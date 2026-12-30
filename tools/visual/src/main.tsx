@@ -38,7 +38,24 @@ const router = createMemoryRouter(createOnlineRoutes(capabilities), {
   initialEntries: [path],
 });
 const days = Number(search.get('days'));
-const services = createFixtureServices(fixtureMode, days === 1 || days === 30 ? days : undefined);
+const benchmark = search.get('benchmark');
+const services = createFixtureServices(fixtureMode, days === 1 || days === 30 ? days : undefined,
+  benchmark ? { plans: 12, billPairs: benchmark === 'ledger' ? 150 : 1 } : undefined);
+if (benchmark) {
+  const counts: Record<string, number> = {};
+  Object.assign(window, { workspaceReads: counts });
+  for (const group of [services.itinerary, services.plans, services.members, services.expenses]) {
+    for (const [method, read] of Object.entries(group)) {
+      if (!/^(get|list)/.test(method) || typeof read !== 'function') continue;
+      Object.assign(group, { [method]: (...args: unknown[]) => {
+        // 只记录合成样例的请求次数，不记录业务参数。
+        const key = `${method}:${args[0] === 'p1' ? 'target' : 'other'}`;
+        counts[key] = (counts[key] ?? 0) + 1;
+        return read.apply(group, args);
+      } });
+    }
+  }
+}
 
 const container = document.getElementById('root');
 if (!container) throw new Error('缺少 #root');

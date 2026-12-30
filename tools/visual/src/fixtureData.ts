@@ -84,12 +84,21 @@ export function createFixtureSession(mode: VisualFixtureMode = 'default'): Sessi
 export function createFixtureServices(
   mode: VisualFixtureMode = 'default',
   dayCount?: 1 | 30,
+  scale?: { plans: number; billPairs: number },
 ): OnlineServices {
   const listPlans = async (): Promise<OnlinePlanSummary[]> => {
     if (mode === 'plans-empty') return [];
     if (mode === 'plans-error') throw new Error('无法连接服务，请检查网络后重试');
     if (mode === 'plans-loading') return await new Promise<OnlinePlanSummary[]>(() => undefined);
     const expense_total_cents = expenses.reduce((total, expense) => total + (expense.amount_cny ?? expense.amount), 0);
+    if (scale) {
+      return Array.from({ length: scale.plans }, (_, index) => ({
+        ...FIXTURE_PLAN,
+        id: `p${index + 1}`,
+        title: `计划 ${index + 1}`,
+        expense_total_cents,
+      }));
+    }
     return [{ ...FIXTURE_PLAN, expense_total_cents }];
   };
   const tripData = structuredClone(rawReference) as unknown as TripData;
@@ -365,6 +374,11 @@ export function createFixtureServices(
       shares: computeExpenseShares({ ...input, amount_cny }, memberIds, memberIds, memberIds),
     };
   });
+  if (scale) {
+    expenses = Array.from({ length: scale.billPairs }).flatMap((_, index) => (
+      index === 0 ? expenses : expenses.map((expense) => ({ ...expense, id: `${expense.id}-${index + 1}` }))
+    ));
+  }
   const getSettlement = () => {
     const settlement = settleExpenses(expenses);
     const balances = members.map(({ id }) => ({
