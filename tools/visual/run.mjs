@@ -1596,10 +1596,25 @@ async function checkInteractions(page, scene, target) {
       }
     }
   }
+  if (scene === 'archives') {
+    await page.getByTestId('archive-delete-archive-visual-1').click();
+    const dialog = page.getByTestId('archive-delete-dialog');
+    const content = dialog.locator('.MuiDialogContent-root');
+    const fits = await content.evaluate(el => el.scrollWidth <= el.clientWidth + 1);
+    if (!fits || !(await content.innerText()).includes('ABCDEF')) throw new Error('删除确认未完整显示长存档名');
+    await page.getByTestId('archive-delete-cancel').click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByTestId('archive-item-archive-visual-1').waitFor();
+  }
   if (scene === 'archive-preview') {
     for (const width of target === 'mobile-360' ? [360, 320] : [null]) {
       if (width) await page.setViewportSize({ width, height: 800 });
       const meta = page.getByTestId('archive-preview-meta');
+      const name = target === 'desktop' ? page.getByTestId('archive-preview-title') : meta;
+      if (!(await name.innerText()).includes('ABCDEF') ||
+          !(await name.evaluate(el => el.scrollWidth <= el.clientWidth + 1))) {
+        throw new Error('预览无法核对长存档名末尾');
+      }
       const fits = await meta.evaluate(el => {
         const bounds = el.getBoundingClientRect();
         const range = document.createRange();

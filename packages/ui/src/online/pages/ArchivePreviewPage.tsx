@@ -238,6 +238,7 @@ export function ArchivePreviewPage({
   const title = archiveLabel(detail);
   const metadata = (
     <div className="ta-share-meta" data-testid="archive-preview-meta">
+      {narrow ? <strong className="ta-archive-meta__name">{title}</strong> : null}
       <span>只读快照，不影响当前行程</span>
       <span><ArchiveMetadata archive={detail} /></span>
     </div>

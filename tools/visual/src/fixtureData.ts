@@ -428,12 +428,12 @@ export function createFixtureServices(
     const archiveSummary: ItineraryVersionSummary = {
       id: 'archive-visual-1',
       version_no: 1,
-      source: 'manual',
-      note: '出发前的版本',
+      source: 'import',
+      note: '初始导入',
       created_at: '2031-04-19T08:00:00.000Z',
       is_active: false,
       archive_kind: 'named',
-      archive_name: '出发前的版本',
+      archive_name: `${'TripAtlas'.repeat(6)}ABCDEF`,
     };
     const archiveAutoSummary: ItineraryVersionSummary = {
       id: 'archive-visual-auto',
@@ -449,7 +449,7 @@ export function createFixtureServices(
     const itinerary: OnlineServices['itinerary'] = {
       listVersions: async () => [versionSummary],
       getItineraryBundle: async () => mode === 'plans-opening' ? new Promise<never>(() => undefined) : bundle,
-      getVersionDetail: async () => versionDetail,
+      getVersionDetail: async (_, id) => id === archiveSummary.id ? { ...versionDetail, ...archiveSummary } : versionDetail,
       getActiveItinerary: async () => versionDetail,
       saveItineraryVersion: unsupported,
       restoreItineraryVersion: unsupported,

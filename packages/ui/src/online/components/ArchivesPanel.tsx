@@ -46,13 +46,13 @@ const TRIGGER_LABELS: Readonly<Record<string, string>> = {
   mcp_direct_write: 'MCP 修改前',
 };
 
-function formatTime(iso: string, withSeconds = false): string {
+function formatTime(iso: string): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return iso;
   const date = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, '0');
   const time = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  return withSeconds ? `${time}:${pad(date.getSeconds())}` : time;
+  return `${time}:${pad(date.getSeconds())}`;
 }
 
 function defaultArchiveName(planTitle: string): string {
@@ -83,7 +83,7 @@ export function ArchiveMetadata({ archive }: { archive: ItineraryVersionSummary 
   labels.delete(archiveLabel(archive));
   return (
     <>
-      <time dateTime={archive.created_at}>{formatTime(archive.created_at, true)}</time>
+      <time dateTime={archive.created_at}>{formatTime(archive.created_at)}</time>
       {[...labels].map((label) => label ? ` · ${label}` : null)}
     </>
   );
@@ -319,7 +319,6 @@ export function ArchivesPanel({
       (permissions.myMemberId !== undefined && archive.created_by === permissions.myMemberId));
 
   const renderCard = (archive: ItineraryVersionSummary, isAuto: boolean): JSX.Element => {
-    const createdLabel = formatTime(archive.created_at);
     return (
       <li
         key={archive.id}
@@ -329,7 +328,7 @@ export function ArchivesPanel({
         <div className="ta-archive-card__body">
           <div className="ta-archive-card__title">{archiveLabel(archive)}</div>
           <div className="ta-archive-card__meta ta-muted ta-small">
-            {createdLabel}
+            <time dateTime={archive.created_at}>{formatTime(archive.created_at)}</time>
             {isAuto ? ' · 自动保存' : archive.note?.trim() ? ` · ${archive.note.trim()}` : ''}
           </div>
         </div>
@@ -596,9 +595,13 @@ export function ArchivesPanel({
       <Dialog open={deleteTarget !== null} onClose={() => setDeleteTarget(null)} fullWidth maxWidth="xs" className="ta-archive-subdialog" data-testid="archive-delete-dialog">
         <DialogTitle>删除存档？</DialogTitle>
         <DialogContent>
-          <p style={{ margin: 0 }}>
-            删除后无法恢复：「{deleteTarget ? archiveLabel(deleteTarget) : ''}」。当前行程不受影响。
-          </p>
+          {deleteTarget ? (
+            <div style={{ overflowWrap: 'anywhere' }}>
+              <p style={{ margin: 0 }}>将删除存档「{archiveLabel(deleteTarget)}」。</p>
+              <div className="ta-muted ta-small"><ArchiveMetadata archive={deleteTarget} /></div>
+              <p style={{ marginBottom: 0 }}>删除后无法恢复。当前行程不受影响。</p>
+            </div>
+          ) : null}
         </DialogContent>
         <DialogActions className="ta-archive-subdialog__actions">
           <Button onClick={() => setDeleteTarget(null)} data-testid="archive-delete-cancel">

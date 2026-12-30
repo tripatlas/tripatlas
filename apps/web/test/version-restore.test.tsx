@@ -569,23 +569,35 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     await waitFor(() => expect(screen.queryByTestId('archive-name-dialog')).toBeNull());
   });
 
-  it('删除命名存档需确认，成功后提示并刷新列表', async () => {
+  it('同一分钟的同名存档按秒核对，取消后改选另一项只删除最终确认的目标', async () => {
     const { services, deleteArchive, listArchives } = makeServices();
+    listArchives.mockResolvedValue([
+      { ...NAMED, created_at: '2031-05-02T10:00:25' },
+      { ...NAMED, id: 'arc_second', created_at: '2031-05-02T10:00:35', source: 'import' },
+    ]);
     renderPage(services);
 
     fireEvent.click(await screen.findByTestId('archives-open'));
-    await screen.findByTestId('archive-item-arc_named');
+    expect((await screen.findByTestId('archive-item-arc_named')).textContent).toContain('10:00:25');
+    expect(screen.getByTestId('archive-item-arc_second').textContent).toContain('10:00:35');
     const before = listArchives.mock.calls.length;
 
-    fireEvent.click(screen.getByTestId('archive-delete-arc_named'));
+    fireEvent.click(screen.getByTestId('archive-delete-arc_second'));
     const dialog = await screen.findByTestId('archive-delete-dialog');
     expect(dialog.textContent).toContain('出发前定稿');
+    expect(dialog.textContent).toContain('2031-05-02 10:00:35');
+    expect(dialog.textContent).toContain('命名存档 · 导入');
+    expect(dialog.textContent).toContain('删除后无法恢复');
     fireEvent.click(screen.getByTestId('archive-delete-cancel'));
     expect(deleteArchive).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('archive-delete-arc_named'));
+    const next = await screen.findByTestId('archive-delete-dialog');
+    expect(next.textContent).toContain('10:00:25');
+    expect(next.textContent).not.toContain('10:00:35');
     fireEvent.click(await screen.findByTestId('archive-delete-confirm'));
     await waitFor(() => expect(deleteArchive).toHaveBeenCalledWith(PLAN.id, 'arc_named'));
+    expect(deleteArchive).toHaveBeenCalledTimes(1);
     expect((await screen.findByTestId('archives-notice')).textContent).toContain('已删除存档');
     await waitFor(() => expect(listArchives.mock.calls.length).toBeGreaterThan(before));
   });

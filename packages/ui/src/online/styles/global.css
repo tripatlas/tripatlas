@@ -6930,6 +6930,11 @@ body.ti-edit-drag-active{
     font-size: 12px;
   }
 
+  .ta-archive-meta__name{
+    flex-basis: 100%;
+    color: var(--ink);
+  }
+
   .ta-archive-head .ta-archive-head__restore.MuiButton-root{
     flex: none;
     margin-left: 0;
