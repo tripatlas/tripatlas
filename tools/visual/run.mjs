@@ -1549,6 +1549,27 @@ async function checkReverseFocus(page, scene) {
 }
 
 async function checkInteractions(page, scene, target) {
+  if (scene === 'expenses') {
+    const url = new URL(page.url());
+    url.searchParams.set('fixture', 'settlement-large');
+    await page.goto(url.href);
+    if (target !== 'desktop') await page.getByRole('button', { name: /查看结算/ }).click();
+    const summary = page.locator('.ta-expense-page__phases');
+    await summary.getByText('+¥1,759,839.94', { exact: true }).waitFor({ timeout: 5000 });
+    await summary.scrollIntoViewIfNeeded();
+    await page.evaluate(() => document.fonts.ready);
+    for (const text of ['初到云岭', '估 ¥1,080,000', '实 ¥2,839,839.94', '+¥1,759,839.94', '-¥1,800,000']) {
+      const intact = await summary.getByText(text, { exact: true }).evaluate((node) => {
+        const bounds = node.closest('.ta-expense-page__phases').getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const rects = Array.from(range.getClientRects());
+        return rects.length > 0 && rects.every((r) => r.width > 0 && r.left >= bounds.left &&
+          r.right <= bounds.right && Math.abs(r.top - rects[0].top) < 1);
+      });
+      if (!intact) throw new Error(`结算阶段汇总断行或越界：${text}`);
+    }
+  }
   if (MOBILE_TARGETS.includes(target) && ['itinerary-place-map', 'draft-place-map'].includes(scene)) {
     const directory = page.getByTestId('trip-map-directory');
     const toggle = page.getByTestId('trip-map-sheet-toggle');

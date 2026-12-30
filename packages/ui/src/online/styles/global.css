@@ -1809,6 +1809,25 @@ article.daycard > .ta-rec__panel{
   overflow: auto;
 }
 
+/* 先把整组金额移到阶段名下方，再按估算、实际、差额分别换行。 */
+.ta-expense-page__phase,
+.ta-expense-page__phase-amounts{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.ta-expense-page__phase-amounts{
+  flex-basis: max-content;
+  margin-inline-start: auto;
+  justify-content: flex-end;
+}
+
+.ta-expense-page__phase-amounts > span,
+.ta-expense-page__phases .ta-bill-pair > span:last-child{
+  white-space: nowrap;
+}
+
 @media (max-width: 768px){
   .ta-expense-page{
     padding: 12px 14px 16px;

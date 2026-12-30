@@ -575,20 +575,14 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
                   );
                   const diff = bucket.actual - yuanToCents(bucket.estimated);
                   return (
-                    <div key={bucket.id} style={{ display: 'flex', gap: 8 }}>
-                      <span style={{ flex: 1 }}>{bucket.name}</span>
-                      <span className="ta-muted">
-                        估 {money(yuanToCents(bucket.estimated))}
-                      </span>
-                      <span>实 {money(bucket.actual)}</span>
-                      <span
-                        style={{
-                          width: 84,
-                          textAlign: 'right',
-                          color: diff > 0 ? 'var(--warn-ink)' : 'var(--accent)',
-                        }}
-                      >
-                        {diff > 0 ? `+${money(diff)}` : money(diff)}
+                    <div key={bucket.id} className="ta-expense-page__phase">
+                      <span>{bucket.name}</span>
+                      <span className="ta-expense-page__phase-amounts">
+                        <span className="ta-muted">估 {money(yuanToCents(bucket.estimated))}</span>
+                        <span>实 {money(bucket.actual)}</span>
+                        <span style={{ color: diff > 0 ? 'var(--warn-ink)' : 'var(--accent)' }}>
+                          {diff > 0 ? `+${money(diff)}` : money(diff)}
+                        </span>
                       </span>
                     </div>
                   );

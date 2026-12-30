@@ -66,13 +66,13 @@ const FIXTURE_PLAN: Omit<OnlinePlanSummary, 'expense_total_cents'> = {
   budget_estimate_yuan: 4380,
 };
 
-export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'profile-saving' | 'draft-review-walk' | 'draft-note' | 'budget-review' | 'settings-ai-test' | 'receipt-long' | 'conflicts-long' | 'conflicts-loading' | 'conflicts-denied' | 'offline-missing';
+export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'profile-saving' | 'draft-review-walk' | 'draft-note' | 'budget-review' | 'settlement-large' | 'settings-ai-test' | 'receipt-long' | 'conflicts-long' | 'conflicts-loading' | 'conflicts-denied' | 'offline-missing';
 
 export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
   if (value === 'profile-saving') return value;
   if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading' || value === 'plans-opening') return value;
   if (value === 'profile-participant' || value === 'draft-review-walk' || value === 'draft-note' || value === 'budget-review') return value;
-  if (value === 'settings-ai-test' || value === 'receipt-long' || value === 'conflicts-long') return value;
+  if (value === 'settings-ai-test' || value === 'receipt-long' || value === 'conflicts-long' || value === 'settlement-large') return value;
   if (value === 'conflicts-loading' || value === 'conflicts-denied' || value === 'offline-missing') return value;
   return 'default';
 }
@@ -241,10 +241,14 @@ export function createFixtureServices(
     is_active: true,
     data: baseTripData,
     trip: rawTrip,
-    phases: mode === 'budget-review' ? [
+    phases: mode === 'budget-review' || mode === 'settlement-large' ? [
       { id: 'arrival', name: '初到云岭', start_day_no: 1, end_day_no: 3, source: 'manual' },
       { id: 'return', name: '山间漫游与返程', start_day_no: 4, end_day_no: 9, source: 'manual' },
-    ] : [],
+    ].map((phase, index) => {
+      if (mode !== 'settlement-large') return phase;
+      const estimate = index === 0 ? 1_080_000 : 1_800_000;
+      return { ...phase, budget_total_low: estimate, budget_total_high: estimate };
+    }) : [],
   } as unknown as ItineraryVersionDetail;
 
   const versionSummary: ItineraryVersionSummary = {
@@ -365,9 +369,11 @@ export function createFixtureServices(
     lunch: { id: 'e1', created_at: '2031-05-01T05:30:00.000Z' },
     shuttle: { id: 'e2', created_at: '2031-05-02T02:15:00.000Z' },
   };
-  let expenses: Expense[] = expenseScenario.bills.map(({ key, payerRole, input }) => {
+  let expenses: Expense[] = expenseScenario.bills.map(({ key, payerRole, input: bill }) => {
     const payer_id = memberIdByRole.get(payerRole);
     if (!payer_id) throw new Error(`视觉账单找不到付款人成员：${payerRole}`);
+    const input = mode === 'settlement-large' && key === 'lunch'
+      ? { ...bill, amount: 283_967_594, unit_price: 283_967_594 } : bill;
     const amount_cny = computeExpenseAmountCny(input.amount, null);
     return {
       ...input,
