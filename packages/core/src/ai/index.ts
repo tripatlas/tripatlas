@@ -14,8 +14,8 @@ export type AiProtocol = (typeof AI_PROTOCOLS)[number];
 /** 协议展示名（给用户看）。 */
 export const AI_PROTOCOL_LABELS: Readonly<Record<AiProtocol, string>> = {
   openai_chat: 'OpenAI 兼容',
-  anthropic_messages: 'Anthropic',
-  gemini_generate: 'Google Gemini',
+  anthropic_messages: 'Anthropic 兼容',
+  gemini_generate: 'Google Gemini 兼容',
 };
 
 export {
