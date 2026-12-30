@@ -299,6 +299,44 @@ describe('计划工作区持久壳', () => {
     expect(itinerary.getItineraryBundle).toHaveBeenCalledTimes(2);
   });
 
+  it('行程键盘焦点按吸顶栏实际位置避让，仅滚动当前侧栏或窄屏宿主', async () => {
+    renderWorkspace(makeServices());
+    const host = await screen.findByTestId('trip-render-host');
+    const side = host.querySelector<HTMLElement>('#side')!;
+    const header = side.querySelector<HTMLElement>('.sidehead')!;
+    const button = side.querySelector<HTMLElement>('.panel button, .panel summary')!;
+    host.getBoundingClientRect = side.getBoundingClientRect = () => new DOMRect(0, 50, 360, 600);
+    header.getBoundingClientRect = () => new DOMRect(0, 50, 360, 120);
+    button.getBoundingClientRect = () => new DOMRect(20, 90, 44, 32);
+    Object.defineProperty(side, 'scrollHeight', { value: 900 });
+    side.scrollTop = 200;
+    host.scrollTop = 300;
+    button.focus();
+    expect(side.scrollTop).toBe(120);
+    expect(host.scrollTop).toBe(300);
+
+    button.blur();
+    Object.defineProperty(side, 'clientHeight', { value: 900 });
+    header.getBoundingClientRect = () => new DOMRect(0, 50, 360, 85);
+    button.focus();
+    expect(side.scrollTop).toBe(120);
+    expect(host.scrollTop).toBe(255);
+    button.blur();
+    fireEvent.focusIn(button);
+    expect(host.scrollTop).toBe(255);
+  });
+
+  it('移动端深链打开草稿时，权限就绪后挂载的底栏也不能进入焦点顺序', async () => {
+    const restore = setMobileViewport();
+    try {
+      renderWorkspace(makeServices(), '/plans/plan_edit/drafts/draft_1');
+      expect((await screen.findByTestId('plan-overlay')).dataset.overlayKind).toBe('draft');
+      expect((await screen.findByTestId('detail-tabs')).hasAttribute('inert')).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
   it('分区保活：切走的分区隐藏 + inert 且不卸载，切回恢复滚动位置并重新校验数据', async () => {
     const listExpenses = vi.fn(async () => []);
     const listExpensesAll = vi.fn(async () => []);

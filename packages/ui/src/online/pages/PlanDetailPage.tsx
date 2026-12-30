@@ -16,6 +16,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEventHandler,
   type ReactNode,
 } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -187,6 +188,25 @@ function routeTab(pathname: string): WorkspaceTab | null {
   if (/\/itinerary\/?$/.test(pathname)) return 'itinerary';
   return null;
 }
+
+/** 桌面滚动侧栏，窄屏滚动渲染宿主。仅补偿键盘焦点被吸顶栏或草稿操作栏遮住的部分。 */
+const revealPanelFocus: FocusEventHandler<HTMLDivElement> = ({ target }) => {
+  if (!target.matches(':focus-visible') || isTextEntry(target) || !target.closest('.panel')) return;
+  const side = target.closest<HTMLElement>('[data-sk="side"]');
+  const host = side?.closest<HTMLElement>('.trip-render-host');
+  const header = side?.querySelector('[data-sk="sidehead"]');
+  if (!side || !host || !header) return;
+
+  const scroller = side.scrollHeight > side.clientHeight ? side : host;
+  const bounds = scroller.getBoundingClientRect();
+  const top = Math.max(bounds.top, header.getBoundingClientRect().bottom);
+  const dock = host.closest('.ta-workspace')?.querySelector('.ta-workspace__dock')?.getBoundingClientRect();
+  const rect = target.getBoundingClientRect();
+  const bottom = dock && dock.left < rect.right && dock.right > rect.left
+    ? Math.min(bounds.bottom, dock.top) : bounds.bottom;
+  if (rect.top < top) scroller.scrollTop -= Math.ceil(top - rect.top);
+  else if (rect.bottom > bottom) scroller.scrollTop += Math.ceil(rect.bottom - bottom);
+};
 
 /** 持久工作区布局（默认导出供懒加载 chunk 保持 PlanDetailPage- 前缀）。 */
 export function PlanWorkspaceLayout(): JSX.Element {
@@ -899,31 +919,12 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const rootRef = useRef<HTMLDivElement | null>(null);
   usePlanBottomNavHeight(bottomRef, isMobile && showWorkspaceChrome && overlayKind === null);
 
-  // 覆盖层打开时：底层 chrome 与内容区设 inert（不可聚焦/点击/被读屏访问），并聚焦到覆盖层。
+  // 权限就绪时底栏可能晚于覆盖层挂载，随节点渲染同步隔离背景。
+  const background = overlayKind ? { inert: '' } : {};
   useEffect(() => {
-    const root = rootRef.current;
-    if (!overlayKind || !root) return undefined;
-    const locked: HTMLElement[] = [];
-    for (const child of Array.from(root.children)) {
-      if (!(child instanceof HTMLElement)) continue;
-      if (child.tagName === 'HEADER' || child.tagName === 'MAIN' || child.tagName === 'NAV') {
-        child.setAttribute('inert', '');
-        locked.push(child);
-      }
-    }
     const overlay = overlayRef.current;
     if (overlay && !overlay.contains(document.activeElement)) overlay.focus({ preventScroll: true });
-    return () => {
-      for (const node of locked) node.removeAttribute('inert');
-    };
   }, [overlayKind]);
-
-  useEffect(() => {
-    if (bottomRef.current) {
-      if (menuAnchor) bottomRef.current.setAttribute('inert', '');
-      else bottomRef.current.removeAttribute('inert');
-    }
-  }, [menuAnchor]);
 
   useEffect(() => {
     if (!isMobile) return undefined;
@@ -1381,7 +1382,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
   };
 
   return (
-    <div ref={rootRef} className="ta-shell ta-plan-shell" data-testid="plan-workspace">
+    <div ref={rootRef} className="ta-shell ta-plan-shell" data-testid="plan-workspace" onFocusCapture={revealPanelFocus}>
       <RouteLeaveGuard
         enabled={showNormal}
         shouldBlock={() => {
@@ -1392,7 +1393,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
       />
 
       {isMobile ? (
-        <header className="ta-plan-topbar" data-testid="plan-workspace-header">
+        <header {...background} className="ta-plan-topbar" data-testid="plan-workspace-header">
           <button
             type="button"
             className="ta-plan-back ta-plan-back--mobile"
@@ -1415,7 +1416,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
           </div>
         </header>
       ) : (
-        <header className="ta-plan-header" data-testid="plan-workspace-header">
+        <header {...background} className="ta-plan-header" data-testid="plan-workspace-header">
           <div className="ta-plan-header__row" ref={headerRowRef}>
             <button
               type="button"
@@ -1476,12 +1477,12 @@ export function PlanWorkspaceLayout(): JSX.Element {
         </header>
       )}
 
-      <main id="ta-plan-body" className="ta-plan-body">
+      <main {...background} id="ta-plan-body" className="ta-plan-body">
         {renderStateBody()}
       </main>
 
       {isMobile && showWorkspaceChrome ? (
-        <nav ref={bottomRef} className="ta-plan-bottombar" aria-label="计划分区" data-testid="detail-tabs">
+        <nav {...(menuAnchor ? { inert: '' } : background)} ref={bottomRef} className="ta-plan-bottombar" aria-label="计划分区" data-testid="detail-tabs">
           {tabItems.map((item) => {
             const active = item.tab === tab;
             const ariaLabel = tabAriaLabel(item);
