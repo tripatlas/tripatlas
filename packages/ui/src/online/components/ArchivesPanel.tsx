@@ -44,12 +44,13 @@ const TRIGGER_LABELS: Readonly<Record<string, string>> = {
   mcp_direct_write: 'MCP 修改前',
 };
 
-function formatTime(iso: string): string {
+function formatTime(iso: string, withSeconds = false): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return iso;
   const date = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const time = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return withSeconds ? `${time}:${pad(date.getSeconds())}` : time;
 }
 
 function defaultArchiveName(planTitle: string): string {
@@ -58,11 +59,45 @@ function defaultArchiveName(planTitle: string): string {
   return `${planTitle || '行程'} · ${now.getMonth() + 1}月${now.getDate()}日 ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
-function archiveLabel(archive: ItineraryVersionSummary): string {
+export function archiveLabel(archive: ItineraryVersionSummary): string {
   const name = archive.archive_name?.trim();
   if (name) return name;
   if (archive.archive_trigger) return TRIGGER_LABELS[archive.archive_trigger] ?? '自动存档';
-  return '存档';
+  return archive.archive_kind === 'auto' ? '自动存档' : '存档';
+}
+
+const VERSION_SOURCES = {
+  manual: '手动编辑',
+  import: '导入',
+  ai: 'AI 生成',
+  restore: '恢复存档',
+};
+
+export function ArchiveMetadata({ archive }: { archive: ItineraryVersionSummary }): JSX.Element {
+  const trigger = archive.archive_trigger && TRIGGER_LABELS[archive.archive_trigger];
+  const kind = archive.archive_kind === 'auto' ? '自动存档'
+    : archive.archive_kind === 'named' ? '命名存档' : null;
+  const labels = new Set([kind, trigger, VERSION_SOURCES[archive.source], archive.note?.trim()]);
+  labels.delete(archiveLabel(archive));
+  return (
+    <>
+      <time dateTime={archive.created_at}>{formatTime(archive.created_at, true)}</time>
+      {[...labels].map((label) => label ? ` · ${label}` : null)}
+    </>
+  );
+}
+
+export function ArchiveRestoreDescription({ archive }: { archive: ItineraryVersionSummary }): JSX.Element {
+  const title = archiveLabel(archive);
+  return (
+    <div style={{ overflowWrap: 'anywhere' }}>
+      <p style={{ margin: 0 }}>将用{title === '存档' ? '此存档' : `存档「${title}」`}替换当前行程。</p>
+      <div className="ta-muted ta-small"><ArchiveMetadata archive={archive} /></div>
+      <p className="ta-muted ta-small" style={{ marginBottom: 0 }}>
+        当前行程会先自动存档，恢复后可在「存档 → 自动存档」中找回，也可立即撤销。
+      </p>
+    </div>
+  );
 }
 
 interface CreateDialogState {
@@ -527,12 +562,7 @@ export function ArchivesPanel({
       <Dialog open={restoreTarget !== null} onClose={() => setRestoreTarget(null)} fullWidth maxWidth="xs" className="ta-archive-subdialog" data-testid="archive-restore-dialog">
         <DialogTitle>恢复为当前行程？</DialogTitle>
         <DialogContent>
-          <p style={{ margin: 0 }}>
-            将用存档「{restoreTarget ? archiveLabel(restoreTarget) : ''}」替换当前行程。
-          </p>
-          <p className="ta-muted ta-small" style={{ marginBottom: 0 }}>
-            当前行程会先自动存档，恢复后可在「存档 → 自动存档」中找回，也可立即撤销。
-          </p>
+          {restoreTarget ? <ArchiveRestoreDescription archive={restoreTarget} /> : null}
         </DialogContent>
         <DialogActions className="ta-archive-subdialog__actions">
           <Button onClick={() => setRestoreTarget(null)} data-testid="archive-restore-cancel">

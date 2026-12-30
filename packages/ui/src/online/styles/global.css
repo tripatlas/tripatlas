@@ -6828,8 +6828,26 @@ body.ti-edit-drag-active{
   display: contents;
 }
 
-.ta-archive-head .ta-share-meta{
+@media (min-width: 769px){
+  .ta-archive-view .ta-archive-head{
+    max-height: 45%;
+    overflow-y: auto;
+  }
+
+  .ta-archive-head .ta-share-head__title{
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.ta-archive-view .ta-share-meta{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
   flex: 1 1 160px;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
 
 .ta-archive-head__restore.MuiButton-root{
@@ -6854,17 +6872,9 @@ body.ti-edit-drag-active{
     padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left));
   }
 
-  /* 存档预览：标题与只读标记同排，元信息压在标题下方单行，不再因换行撑高页头。 */
-  .ta-archive-head .ta-archive-head__titles{
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-width: 0;
-    justify-content: center;
-  }
-
   .ta-archive-head .ta-archive-head__titlerow{
     display: flex;
+    flex: 1 1 0;
     align-items: center;
     gap: 6px;
     min-width: 0;
@@ -6876,14 +6886,15 @@ body.ti-edit-drag-active{
     line-height: 1.3;
   }
 
-  .ta-archive-head .ta-share-meta{
-    flex: 0 0 auto;
-    margin-top: 2px;
-    font-size: 11.5px;
-    line-height: 1.3;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .ta-archive-view > .ta-share-meta{
+    flex: none;
+    box-sizing: border-box;
+    max-height: 25%;
+    overflow-y: auto;
+    padding: 6px calc(12px + env(safe-area-inset-right)) 6px calc(12px + env(safe-area-inset-left));
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    font-size: 12px;
   }
 
   .ta-archive-head .ta-archive-head__restore.MuiButton-root{

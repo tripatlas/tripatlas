@@ -21,29 +21,17 @@ import { useOnlineServices } from '../services.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useBackRoute } from '../hooks/useBackRoute.js';
+import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { completeTo, navigateBackSafe, sanitizeReturnTo } from '../lib/navigation.js';
 import { classifyPlanAccessError } from '../lib/planAccess.js';
 import { pushPlanNotice } from '../lib/planUiStore.js';
 import { useSessionUserId } from '../session.js';
 import { Icon } from '../components/Icon.js';
+import { archiveLabel, ArchiveMetadata, ArchiveRestoreDescription } from '../components/ArchivesPanel.js';
 import { MapToggleButton } from '../components/MapToggleButton.js';
 import { TripSurface } from '../components/TripSurface.js';
 import type { Member } from '@tripatlas/core/types';
 import type { ItineraryVersionDetail, Plan } from '../types/domain.js';
-
-function formatTime(iso: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return iso;
-  const date = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function archiveTitle(detail: ItineraryVersionDetail): string {
-  const name = detail.archive_name?.trim();
-  if (name) return name;
-  return '存档';
-}
 
 /** 存档只读预览页属性：宿主可注入已加载的计划/成员/版本详情，首帧即完整渲染。 */
 export interface ArchivePreviewPageProps {
@@ -62,6 +50,7 @@ export function ArchivePreviewPage({
   const navigate = useNavigate();
   const location = useLocation();
   const userId = useSessionUserId();
+  const narrow = useIsNarrowViewport();
   const { planId = '', versionId = '' } = useParams<{ planId: string; versionId: string }>();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
@@ -134,7 +123,7 @@ export function ArchivePreviewPage({
       pushPlanNotice(userId, planId, {
         id: `archive-restore-${versionId}`,
         tone: 'success',
-        text: `已恢复为存档「${archiveTitle(data.detail)}」· 恢复前的当前行程已自动存档`,
+        text: `已恢复为存档「${archiveLabel(data.detail)}」· 恢复前的当前行程已自动存档`,
         autoHideMs: 0,
         undoAutoArchiveId: result.auto_archive_id,
         testId: 'itinerary-apply-notice',
@@ -253,7 +242,13 @@ export function ArchivePreviewPage({
   }
 
   const { detail } = data;
-  const title = archiveTitle(detail);
+  const title = archiveLabel(detail);
+  const metadata = (
+    <div className="ta-share-meta" data-testid="archive-preview-meta">
+      <span>只读快照，不影响当前行程</span>
+      <span><ArchiveMetadata archive={detail} /></span>
+    </div>
+  );
 
   return (
     <div className="ta-share-shell ta-archive-view" data-testid="archive-preview-page">
@@ -275,10 +270,7 @@ export function ArchivePreviewPage({
             </h1>
             <span className="ta-share-badge">只读存档</span>
           </div>
-          <div className="ta-share-meta" data-testid="archive-preview-meta">
-            {formatTime(detail.created_at)} · 只读快照，不影响当前行程
-            {detail.note?.trim() ? ` · ${detail.note.trim()}` : ''}
-          </div>
+          {!narrow ? metadata : null}
         </div>
         {canWrite ? (
           <Button
@@ -296,6 +288,7 @@ export function ArchivePreviewPage({
         ) : null}
       </div>
 
+      {narrow ? metadata : null}
       <div className="ta-share-trip">
         {actionSlot
           ? createPortal(
@@ -331,10 +324,7 @@ export function ArchivePreviewPage({
       >
         <DialogTitle>恢复为当前行程？</DialogTitle>
         <DialogContent>
-          <p style={{ margin: 0 }}>将用存档「{title}」替换当前行程。</p>
-          <p className="ta-muted ta-small" style={{ marginBottom: 0 }}>
-            当前行程会先自动存档，恢复后可在「存档 → 自动存档」中找回，也可立即撤销。
-          </p>
+          <ArchiveRestoreDescription archive={detail} />
           {restoreError ? (
             <div className="ta-notice ta-notice--danger" role="alert" data-testid="archive-preview-restore-error" style={{ marginTop: 10 }}>
               {restoreError}

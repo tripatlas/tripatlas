@@ -337,6 +337,46 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     expect(await screen.findByTestId('archive-item-arc_named')).toBeTruthy();
   });
 
+  it('面板确认区分同一分钟内的同名存档，取消不恢复', async () => {
+    const { services, listArchives, restoreArchive } = makeServices();
+    listArchives.mockResolvedValue([
+      { ...NAMED, created_at: '2031-05-02T10:00:05' },
+      { ...NAMED, id: 'arc_second', created_at: '2031-05-02T10:00:46', source: 'import', note: '补充车次' },
+    ]);
+    renderPage(services);
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    fireEvent.click(await screen.findByTestId('archive-restore-arc_second'));
+    const dialog = await screen.findByTestId('archive-restore-dialog');
+    expect(dialog.textContent).toContain('出发前定稿');
+    expect(dialog.textContent).toContain('2031-05-02 10:00:46');
+    expect(dialog.textContent).toContain('命名存档 · 导入 · 补充车次');
+    expect(dialog.textContent).not.toContain('10:00:05');
+    fireEvent.click(screen.getByTestId('archive-restore-cancel'));
+    expect(restoreArchive).not.toHaveBeenCalled();
+  });
+
+  it('无名称的自动存档在预览和恢复确认中都能核对时间与触发原因', async () => {
+    const { services, getVersionDetail, restoreArchive } = makeServices();
+    getVersionDetail.mockResolvedValue(makeDetail({ ...AUTO, created_at: '2031-05-03T09:20:12', note: '应用草稿前' }));
+    renderPage(services, `/plans/${PLAN.id}/archives/arc_auto`);
+    const meta = await screen.findByTestId('archive-preview-meta');
+    expect(screen.getByTestId('archive-preview-title').textContent).toBe('应用草稿前');
+    expect(meta.textContent).not.toContain('应用草稿前');
+    expect(meta.textContent).toContain('只读快照，不影响当前行程');
+    fireEvent.click(screen.getByTestId('archive-preview-restore'));
+    const dialog = await screen.findByTestId('archive-preview-restore-dialog');
+    for (const element of [meta, dialog]) {
+      expect(element.textContent).toContain('2031-05-03 09:20:12');
+      expect(element.textContent).toContain('自动存档');
+    }
+    expect(dialog.textContent?.match(/应用草稿前/g)).toHaveLength(1);
+    expect(dialog.textContent).toContain('替换当前行程');
+    expect(dialog.textContent).toContain('当前行程会先自动存档');
+    expect(dialog.textContent).toContain('立即撤销');
+    fireEvent.click(screen.getByTestId('archive-preview-restore-cancel'));
+    expect(restoreArchive).not.toHaveBeenCalled();
+  });
+
   it('恢复存档调用 restoreArchive，并刷新当前行程 / 页头，显示恢复提示', async () => {
     const { services, getPlanRecord, getItineraryBundle, listArchives, restoreArchive } = makeServices();
     renderPage(services);
@@ -566,7 +606,7 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     expect(screen.queryByTestId('archives-error')).toBeNull();
 
     await act(async () => { newDetail.resolve(); });
-    await waitFor(() => expect(screen.getByTestId('archive-preview-title').textContent).toBe('存档'));
+    await waitFor(() => expect(screen.getByTestId('archive-preview-title').textContent).toBe('应用草稿前'));
     expect(screen.queryByTestId('archives-panel')).toBeNull();
   });
 
