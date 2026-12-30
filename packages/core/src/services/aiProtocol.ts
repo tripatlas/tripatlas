@@ -5,6 +5,7 @@
 import type { AiProtocol } from '@tripatlas/core/ai';
 import { sha256Hex } from '@tripatlas/core/contract';
 import type { AiReasoningEffort } from '../contracts/ai.js';
+import { isNativeReasoningEffort } from './aiNativeEffort.js';
 import { isAiReasoningEffort } from './aiReasoning.js';
 import {
   resolveAiProviderTransportMetadata,
@@ -61,7 +62,7 @@ export interface AiGenerateRequestOptions {
   maxTokens?: number;
   /** 仅 Gemini 生成路径开启 JSON 输出约束。 */
   jsonMode?: boolean;
-  /** 可选采样温度；未提供时不下发该字段。 */
+  /** 可选采样温度；未提供或显式设置原生思考强度时不下发。 */
   temperature?: number;
   /** 思考强度；provider_default / 未提供时不额外下发，遵循模型供应商默认。 */
   reasoningEffort?: AiReasoningEffort | null;
@@ -129,18 +130,18 @@ export function buildAiGenerateRequest(
     role: message.role,
     content: message.content,
   }));
+  const candidateReasoning =
+    typeof options.reasoningEffort === 'string'
+      ? options.reasoningEffort.trim().toLowerCase()
+      : '';
+  const reasoningEffort =
+    candidateReasoning !== 'provider_default' && isAiReasoningEffort(candidateReasoning)
+      ? candidateReasoning
+      : undefined;
 
   if (config.protocol === 'openai_chat') {
-    // 协议层只做语法校验并原样下发：档位是否受当前模型支持由模型目录在配置保存与
+    // OpenAI 兼容协议只做语法校验并原样下发：档位是否受当前模型支持由模型目录在配置保存与
     // 生成预算解析时判定，避免目录在线更新后的新档位在请求构造阶段被旧内置目录丢弃。
-    const candidateReasoning =
-      typeof options.reasoningEffort === 'string'
-        ? options.reasoningEffort.trim().toLowerCase()
-        : '';
-    const reasoningEffort =
-      candidateReasoning !== 'provider_default' && isAiReasoningEffort(candidateReasoning)
-        ? candidateReasoning
-        : undefined;
     const stream = options.stream === true;
     const includeStreamUsage = stream && options.includeStreamUsage !== false;
     return {
@@ -172,7 +173,17 @@ export function buildAiGenerateRequest(
       }),
     };
   }
+  // 这里只检查原生协议可表达的档位；调用方负责按当前目录确认模型支持。
+  const nativeEffort = reasoningEffort && isNativeReasoningEffort(config.protocol, reasoningEffort)
+    ? reasoningEffort
+    : undefined;
+  const nativeSampling = !nativeEffort && temperature !== undefined ? { temperature } : {};
   if (config.protocol === 'anthropic_messages') {
+    const thinkingOptions = nativeEffort === 'none'
+      ? { thinking: { type: 'disabled' } }
+      : nativeEffort
+        ? { output_config: { effort: nativeEffort } }
+        : {};
     return {
       headers: {
         ...baseHeaders,
@@ -187,10 +198,17 @@ export function buildAiGenerateRequest(
           ? { system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] }
           : {}),
         messages,
-        ...(temperature !== undefined ? { temperature } : {}),
+        ...nativeSampling,
+        ...thinkingOptions,
       }),
     };
   }
+  // Gemini 的 none 表示显式关闭预算，不等于最低强度 MINIMAL。
+  const thinkingConfig = nativeEffort === 'none'
+    ? { thinkingBudget: 0 }
+    : nativeEffort
+      ? { thinkingLevel: nativeEffort.toUpperCase() }
+      : undefined;
   return {
     headers: { ...baseHeaders, 'x-goog-api-key': config.apiKey },
     body: JSON.stringify({
@@ -206,7 +224,8 @@ export function buildAiGenerateRequest(
           : options.jsonMode
             ? { responseMimeType: 'application/json' }
             : {}),
-        ...(temperature !== undefined ? { temperature } : {}),
+        ...nativeSampling,
+        ...(thinkingConfig ? { thinkingConfig } : {}),
       },
     }),
   };

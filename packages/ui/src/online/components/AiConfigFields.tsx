@@ -176,6 +176,8 @@ export interface AiConfigFieldsProps {
   onListModels?: (input: { protocol: AiProtocol; base_url: string; api_key?: string }) => Promise<AiModelOption[]>;
   /** 当前生效的模型目录（缺省使用随包内置目录）。 */
   catalog?: AiCatalog;
+  /** 首次读取服务端目录期间，不用内置目录改写已保存的档位。 */
+  catalogStatus?: 'loading' | 'unavailable' | 'ready';
   /** 模型目录来源与更新时间；提供时在表单内展示。 */
   catalogMeta?: AiCatalogMeta | null;
 }
@@ -214,6 +216,7 @@ export function AiConfigFields({
   disabled = false,
   onListModels,
   catalog,
+  catalogStatus = 'ready',
   catalogMeta = null,
 }: AiConfigFieldsProps): JSX.Element {
   const [chosenPreset, setChosenPreset] = useState<string | null>(null);
@@ -229,7 +232,10 @@ export function AiConfigFields({
     model: value.model,
   };
   const reasoningCapability = resolveAiReasoningCapability(reasoningInput, catalog);
-  const reasoningEffort = normalizeAiReasoningEffort(value.reasoning_effort, reasoningInput, catalog);
+  const catalogLoading = catalogStatus === 'loading';
+  const normalizedEffort = normalizeAiReasoningEffort(value.reasoning_effort, reasoningInput, catalog);
+  const preserveEffort = catalogStatus !== 'ready' && normalizedEffort !== value.reasoning_effort;
+  const reasoningEffort = preserveEffort ? value.reasoning_effort : normalizedEffort;
 
   // 已保存或外部传入的档位不受当前模型支持时，提示并同步回默认档位，避免保存时被拒绝。
   useEffect(() => {
@@ -240,6 +246,10 @@ export function AiConfigFields({
 
   /** 切换协议 / 地址 / 模型时同步收敛思考强度，避免保留当前模型不支持的档位。 */
   const patchValue = (patch: Partial<AiFormValue>): void => {
+    if (catalogLoading) {
+      onChange(patch);
+      return;
+    }
     const next = { ...value, ...patch };
     const nextInput = {
       protocol: next.protocol,
@@ -308,7 +318,7 @@ export function AiConfigFields({
   })).filter((group) => group.presets.length > 0);
 
   const reasoningLabel =
-    reasoningCapability.options.find((option) => option.value === reasoningEffort)?.label ?? '供应商默认';
+    reasoningCapability.options.find((option) => option.value === reasoningEffort)?.label ?? aiReasoningEffortLabel(reasoningEffort);
   const maxTokensSummary =
     value.max_tokens_mode === 'auto'
       ? '自动'
@@ -471,9 +481,9 @@ export function AiConfigFields({
         <summary>
           <span className="ta-config-advanced__title">生成参数（高级）</span>
           <span className="ta-config-advanced__summary">
-            {advancedCustomized
-              ? `${reasoningLabel} · 输出 ${maxTokensSummary} · 超时 ${timeoutSummary}`
-              : '跟随模型默认'}
+            {catalogLoading ? '正在读取思考强度选项…' : advancedCustomized
+              ? `思考强度：${reasoningLabel} · 输出 ${maxTokensSummary} · 超时 ${timeoutSummary}`
+              : reasoningCapability.supported ? '思考强度：默认' : '跟随模型默认'}
           </span>
           <span className="ta-config-advanced__toggle">
             <span className="ta-config-advanced__toggle-label ta-config-advanced__toggle-label--closed">
@@ -490,7 +500,7 @@ export function AiConfigFields({
         </p>
         {catalogMeta ? (
           <div className="ta-small ta-muted" data-testid={`${testIdPrefix}-catalog-info`}>
-            思考强度选项来自模型目录（{AI_CATALOG_ORIGIN_LABELS[catalogMeta.origin]}，更新于{' '}
+            模型目录（{AI_CATALOG_ORIGIN_LABELS[catalogMeta.origin]}，更新于{' '}
             {formatDateTime(catalogMeta.fetchedAt)}）。
           </div>
         ) : null}
@@ -506,10 +516,13 @@ export function AiConfigFields({
               reasoning_effort: normalizeAiReasoningEffort(event.target.value, reasoningInput, catalog),
             });
           }}
-          disabled={disabled || !reasoningCapability.supported}
-          helperText={reasoningCapability.hint}
+          disabled={disabled || catalogLoading || !reasoningCapability.supported}
+          helperText={catalogLoading ? '正在读取模型目录…' : preserveEffort
+            ? '暂时无法核对已保存的思考强度，已保留原值。请重新加载模型目录。'
+            : reasoningCapability.hint}
           SelectProps={{ inputProps: { 'data-testid': `${testIdPrefix}-reasoning-effort` } }}
         >
+          {preserveEffort && <MenuItem disabled value={reasoningEffort}>{reasoningLabel}</MenuItem>}
           {reasoningCapability.options.map((option) => (
             <MenuItem key={option.value} value={option.value}>
               {option.label}

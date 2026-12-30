@@ -471,8 +471,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
   };
 
   const dirty = Boolean(selected) && snapshotOf(form, name, enabled) !== savedSnapshot;
-  const hasDirtyForm = dirty || form.api_key.trim() !== '';
-  const showUnsaved = hasDirtyForm && scope === 'personal';
+  const showUnsaved = dirty || form.api_key.trim() !== '';
 
   if (loading && profiles.length === 0 && !loadError) {
     return <div className="ta-skeleton" style={{ height: 140, marginTop: 12 }} />;
@@ -502,6 +501,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
       {scope === 'platform' ? (
         <section className="ta-config-section" data-testid={`${prefix}-generation-settings`}>
           <div className="ta-config-section__title">生成设置</div>
+          <div className="ta-small ta-muted">有编辑权限的登录用户可使用平台内生成。生成失败时不会自动切换到其他来源。</div>
           <FormControlLabel
             control={
               <Switch
@@ -523,7 +523,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
               : '服务端尚未配置在线坐标解析服务（GEOCODING_PROVIDERS），此开关不可开启；可在草稿的地图选点里手动补全坐标。'}
           </div>
           <div className="ta-small ta-muted" style={{ marginTop: 4 }}>
-            此开关为平台全局设置，切换后立即保存，不会修改下方模型配置。
+            此开关对整个平台生效，切换后立即保存，不影响草稿工作台的手动解析。
           </div>
         </section>
       ) : null}
@@ -564,7 +564,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
               {settingsBusy ? '保存中…' : '保存配额限制'}
             </Button>
             <span className="ta-small ta-muted">
-              以上两项对全部平台配置全局生效，修改后单独保存，不会修改模型配置。
+              所有平台配置共用以上限制，需单独保存。每日次数按用户统计，提交即计入，每天 UTC 00:00 重置。
             </span>
           </div>
           {settingsError ? (
@@ -698,6 +698,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
         disabled={busy}
         onListModels={(input) => adapter.listModels({ ...input, ...(selected ? { config_id: selected.id } : {}) })}
         catalog={activeCatalog}
+        catalogStatus={catalogView || !adapter.getCatalog ? 'ready' : catalogLoading ? 'loading' : 'unavailable'}
         catalogMeta={catalogView?.meta ?? null}
       />
 
@@ -756,12 +757,6 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
       </section>
 
       </div>
-
-      {scope === 'platform' ? (
-        <div className="ta-small ta-muted" style={{ marginTop: 10, lineHeight: 1.8 }}>
-          平台 Key 只用于「平台内生成」，不会下发给用户浏览器；用户端不展示平台模型名称。每个来源的单次生成互不回退，平台来源按人按天计数（UTC 日切分，提交即计入）。
-        </div>
-      ) : null}
 
       {error && confirmRemove ? <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert> : null}
 

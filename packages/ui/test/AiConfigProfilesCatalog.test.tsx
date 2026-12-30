@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createAiCatalog } from '@tripatlas/core/ai';
-import type { AiCatalogPayload, AiCatalogView } from '@tripatlas/core/contracts/ai';
+import type { AiCatalogPayload, AiCatalogView, AiConfigProfileInput, AiConfigProfileView } from '@tripatlas/core/contracts/ai';
 import {
   AiConfigFields,
   DEFAULT_AI_FORM_GENERATION,
@@ -18,6 +18,12 @@ afterEach(cleanup);
 
 const SOURCE = 'https://models.dev/api.json';
 const FETCHED_AT = '2026-12-23T08:44:00.000Z';
+const PROFILE: AiConfigProfileView = {
+  id: 'cfg', name: '主配置', enabled: true, configured: true, protocol: 'openai_chat',
+  base_url: 'https://api.demo.test/v1', model: 'demo-model', has_key: true, key_hint: null,
+  reasoning_effort: 'provider_default', max_tokens_mode: 'auto', max_tokens: null, timeout_mode: 'auto', timeout_seconds: null,
+  last_test: { ok: null, code: null, tested_at: null }, created_at: FETCHED_AT, updated_at: FETCHED_AT,
+};
 
 function payload(fetchedAt = FETCHED_AT, extraModel = false): AiCatalogPayload {
   return {
@@ -77,7 +83,77 @@ function makeAdapter(overrides: Partial<AiConfigProfilesAdapter> = {}): AiConfig
   };
 }
 
-describe('AI 配置 · 使用传入的模型目录解析思考强度', () => {
+function profileStub(initial: AiConfigProfileView) {
+  let profile = initial;
+  const update = vi.fn(async (_id: string, input: AiConfigProfileInput) => {
+    profile = { ...profile, name: input.name ?? profile.name, reasoning_effort: input.reasoning_effort ?? profile.reasoning_effort };
+    return profile;
+  });
+  return { list: async () => [profile], update };
+}
+
+describe('AI 配置 · 使用模型目录解析思考强度', () => {
+  it.each([
+    ['openai/gpt-5.2', 'xhigh'],
+    ['custom-unlisted-model', 'minimal'],
+  ])('平台自定义地址的 %s 可展开选档、保存并回读', async (model, effort) => {
+    const { list, update } = profileStub({ ...PROFILE, model });
+    const adapter = makeAdapter({ list, update });
+    const panel = <AiConfigProfiles adapter={adapter} scope="platform" testIdPrefix="admin-ai" />;
+    const { unmount } = render(panel);
+    const select = await screen.findByTestId<HTMLInputElement>('admin-ai-reasoning-effort');
+    fireEvent.click(select.closest('details')!.querySelector('summary')!);
+    fireEvent.mouseDown(select.parentElement!.querySelector('[role="combobox"]')!);
+    fireEvent.click(screen.getAllByRole('option').find((option) => option.dataset.value === effort)!);
+    expect(select.value).toBe(effort);
+    fireEvent.click(screen.getByTestId('admin-ai-save'));
+    await screen.findByTestId('admin-ai-notice');
+    expect(update).toHaveBeenCalledWith('cfg', expect.objectContaining({
+      base_url: PROFILE.base_url, protocol: 'openai_chat', model, reasoning_effort: effort,
+    }));
+    unmount();
+    render(panel);
+    expect((await screen.findByTestId<HTMLInputElement>('admin-ai-reasoning-effort')).value).toBe(effort);
+  });
+
+  it.each(['延迟返回', '加载失败'])('平台模型目录%s时保留原档位，成功后可改档保存', async (scenario) => {
+    let resolveCatalog!: (catalog: AiCatalogView) => void;
+    const pending = new Promise<AiCatalogView>((resolve) => { resolveCatalog = resolve; });
+    const { list, update } = profileStub({ ...PROFILE, reasoning_effort: 'ultra' });
+    const adapter = makeAdapter({
+      list,
+      getCatalog: async () => {
+        const result = await pending;
+        if (scenario === '加载失败') throw new Error('HTTP 503');
+        return result;
+      },
+      update,
+    });
+    render(<AiConfigProfiles adapter={adapter} scope="platform" testIdPrefix="admin-ai" />);
+    await screen.findByTestId('admin-ai-name');
+    expect(screen.getByTestId<HTMLInputElement>('admin-ai-reasoning-effort').value).toBe('ultra');
+    const catalogView = view();
+    if (scenario === '延迟返回') {
+      catalogView.catalog.signatures = ['toggle+effort:low,high,max,ultra'];
+    }
+    resolveCatalog(catalogView);
+    if (scenario === '加载失败') {
+      await screen.findByText(/暂时无法核对已保存的思考强度/);
+      fireEvent.change(screen.getByTestId('admin-ai-name'), { target: { value: '自定义名称' } });
+      fireEvent.click(screen.getByTestId('admin-ai-save'));
+      await waitFor(() => expect(update).toHaveBeenCalledWith('cfg', expect.objectContaining({ reasoning_effort: 'ultra' })));
+      return;
+    }
+    await screen.findByTestId('admin-ai-catalog-info');
+    const effort = screen.getByTestId('admin-ai-reasoning-effort') as HTMLInputElement;
+    expect(effort.value).toBe('ultra');
+    expect(effort.disabled).toBe(false);
+    fireEvent.click(effort.closest('details')!.querySelector('summary')!);
+    fireEvent.change(effort, { target: { value: 'low' } });
+    fireEvent.click(screen.getByTestId('admin-ai-save'));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('cfg', expect.objectContaining({ reasoning_effort: 'low' })));
+  });
+
   it('自定义目录的档位与输出上限生效，并展示目录来源与更新时间', () => {
     const catalogView = view();
     const catalog = createAiCatalog(catalogView.catalog);

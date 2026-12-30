@@ -560,9 +560,11 @@ describe('local workspace app', () => {
       date_from: '2026-06-01', date_to: '2026-06-02', travelers: 1, preferences: {},
     });
     await app.ai.saveConfig({
-      protocol: 'openai_chat', baseUrl: 'https://openrouter.ai/api/v1', model: 'demo/free', apiKey: 'sk-or-test-secret',
+      protocol: 'openai_chat', baseUrl: 'https://api.example.com/v1', model: 'gpt-5.2',
+      reasoningEffort: 'high', apiKey: 'sk-or-test-secret',
     });
     const config = await app.ai.getConfig();
+    expect(config).toMatchObject({ model: 'gpt-5.2', reasoningEffort: 'high' });
     expect(secrets.values.get(`ai.apiKey:${config.id}`)).toBe('sk-or-test-secret');
     expect(config.configured).toBe(true);
     expect(config.keyHint).toBe('…cret');
@@ -578,6 +580,7 @@ describe('local workspace app', () => {
     expect(again.job.id).toBe(result.job.id);
     expect(requests.length).toBe(2);
     const generationBody = JSON.parse(requests[1]?.body ?? '{}') as { messages?: Array<{ content?: string }> };
+    expect(generationBody).toMatchObject({ model: 'gpt-5.2', reasoning_effort: 'high' });
     const promptText = generationBody.messages?.[0]?.content ?? '';
     expect(promptText).toContain('行程 JSON 结构');
     expect(promptText).toContain('"v": 1');

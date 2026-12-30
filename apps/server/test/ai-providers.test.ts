@@ -142,6 +142,10 @@ describe('AI 供应商协议适配', () => {
     expect(request.url.toString()).not.toContain('sk-ant-secret');
     const body = JSON.parse(request.body ?? '{}') as Record<string, unknown>;
     expect(body['max_tokens']).toBe(8192);
+    expect(body).not.toHaveProperty('output_config');
+    await client.generate({ ...config, baseUrl: 'https://gateway.example.com/v1', model: 'private-model' }, '规划', { reasoningEffort: 'max' });
+    expect(requests[1]!.url.toString()).toBe('https://gateway.example.com/v1/messages');
+    expect(JSON.parse(requests[1]!.body ?? '{}')).toMatchObject({ model: 'private-model', output_config: { effort: 'max' } });
   });
 
   it('Gemini generateContent：Key 放请求头，JSON 模式只在生成请求开启', async () => {
@@ -167,6 +171,12 @@ describe('AI 供应商协议适配', () => {
     expect(testRequest.url.toString()).not.toContain('AIza-secret');
     const testBody = JSON.parse(testRequest.body ?? '{}') as { generationConfig: Record<string, unknown> };
     expect(testBody.generationConfig['responseMimeType']).toBeUndefined();
+    expect(testBody.generationConfig).not.toHaveProperty('thinkingConfig');
+    await client.generate({ ...config, baseUrl: 'https://gateway.example.com/v1beta', model: 'private-model' }, '规划', { reasoningEffort: 'minimal' });
+    expect(requests[2]!.url.toString()).toBe('https://gateway.example.com/v1beta/models/private-model:generateContent');
+    expect(JSON.parse(requests[2]!.body ?? '{}')).toMatchObject({
+      generationConfig: { thinkingConfig: { thinkingLevel: 'MINIMAL' }, responseMimeType: 'application/json' },
+    });
   });
 
   it('连通测试只发最小提示，不携带业务数据；上游错误不泄漏正文', async () => {
@@ -499,6 +509,20 @@ describe('AI 模型列表', () => {
       { maxTokens: 8192, reasoningEffort: 'provider_default' },
     );
     expect(JSON.parse(textRequests[2]!.body ?? '{}')).not.toHaveProperty('reasoning_effort');
+
+    const customGateway = {
+      protocol: 'openai_chat' as const,
+      baseUrl: 'https://api.example.com/v1',
+      model: 'openai/gpt-5.2',
+      apiKey: 'sk-secret',
+    };
+    await client.generate(customGateway, '高档位', { reasoningEffort: 'high' });
+    expect(textRequests[3]?.url.toString()).toBe('https://api.example.com/v1/chat/completions');
+    expect(JSON.parse(textRequests[3]?.body ?? '{}')).toMatchObject({ model: 'openai/gpt-5.2', reasoning_effort: 'high' });
+    await client.generate(customGateway, '默认档位', { reasoningEffort: 'provider_default' });
+    const defaultBody = JSON.parse(textRequests[4]?.body ?? '{}');
+    expect(defaultBody).toHaveProperty('model', 'openai/gpt-5.2');
+    expect(defaultBody).not.toHaveProperty('reasoning_effort');
   });
 
   it('流式响应因长度上限结束时透传截断标记', async () => {

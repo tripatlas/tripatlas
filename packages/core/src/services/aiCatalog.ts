@@ -6,6 +6,7 @@
  * 1. 服务地址归一化后匹配目录条目的 API 地址（含数据别名）；
  * 2. 精确匹配不到时，忽略末尾版本段（如 `/v1`、`/v1beta`、`/v4`）再匹配同源条目；
  * 3. 先按真实模型 ID 查找，再按 canonical 模型 ID 的变体（去供应商前缀、去日期后缀）查找。
+ * 无服务地址的参考查询单独走全目录索引，不影响地址匹配。
  */
 import type {
   AiCatalogModelTuple,
@@ -300,6 +301,160 @@ export function lookupAiCatalogModel(
   catalog?: AiCatalog,
 ): AiCatalogLookupResult {
   return (catalog ?? getBundledAiCatalog()).lookup(input);
+}
+
+interface ReferenceEntry {
+  providerId: string;
+  providerKey: string;
+  modelId: string;
+  canonical: string;
+  canonicalAliases: string[];
+  signatureIndex: number;
+}
+
+interface ReferenceIndex {
+  providers: Set<string>;
+  models: Map<string, ReferenceEntry[]>;
+  capabilities: string[];
+}
+
+const referenceIndexes = new WeakMap<AiCatalog, ReferenceIndex>();
+
+function modelNamespace(id: string): string {
+  const slash = id.indexOf('/');
+  return slash < 0 ? '' : id.slice(0, slash);
+}
+
+function getReferenceIndex(catalog: AiCatalog): ReferenceIndex {
+  const cached = referenceIndexes.get(catalog);
+  if (cached) return cached;
+  const index: ReferenceIndex = {
+    providers: new Set(),
+    models: new Map(),
+    // 比较解码后的能力，不比较元组中的输出上限或签名排列方式。
+    capabilities: catalog.payload.signatures.map((signature) => {
+      const spec = specFromSignature(signature, null);
+      return JSON.stringify({ ...spec, efforts: spec.efforts && [...new Set(spec.efforts)].sort(compareText) });
+    }),
+  };
+  for (const provider of catalog.payload.providers) {
+    const providerKey = provider.id.toLowerCase();
+    index.providers.add(providerKey);
+    for (const [rawId, tuple] of Object.entries(provider.models)) {
+      const modelId = rawId.trim().toLowerCase();
+      if (!modelId) continue;
+      const canonical = tuple[2]?.trim().toLowerCase() ?? '';
+      const canonicalAliases = canonicalAliasCandidates(canonical);
+      const entry: ReferenceEntry = {
+        providerId: provider.id, providerKey, modelId, canonical, canonicalAliases, signatureIndex: tuple[0],
+      };
+      const keys = new Set([modelId, modelId.slice(modelId.indexOf('/') + 1), ...canonicalAliases]);
+      for (const key of keys) {
+        if (!key) continue;
+        const list = index.models.get(key);
+        if (list) list.push(entry);
+        else index.models.set(key, [entry]);
+      }
+    }
+  }
+  referenceIndexes.set(catalog, index);
+  return index;
+}
+
+/** 在指定条目内，实际模型 ID 优先于 canonical 和衍生别名。 */
+function referenceProviderMatches(
+  index: ReferenceIndex,
+  providerKey: string,
+  model: string,
+  { nativeOnly = false, preferQualified = true } = {},
+): ReferenceEntry[] {
+  const qualified = `${providerKey}/${model}`;
+  const matches: ReferenceEntry[] = [];
+  let best = Infinity;
+  for (const entry of index.models.get(model) ?? []) {
+    if (entry.providerKey !== providerKey) continue;
+    const owner = modelNamespace(entry.canonical) || modelNamespace(entry.modelId);
+    if (nativeOnly && owner && owner !== providerKey) continue;
+    const rank = entry.modelId === qualified ? (preferQualified ? 0 : 1)
+      : entry.modelId === model ? (preferQualified ? 1 : 0)
+      : entry.canonical === qualified || entry.canonical === model ? 2
+      : entry.canonicalAliases.includes(model) ? 3
+      : Infinity;
+    if (rank === Infinity || rank > best) continue;
+    if (rank < best) {
+      best = rank;
+      matches.length = 0;
+    }
+    matches.push(entry);
+  }
+  return matches;
+}
+
+function referenceConsensus(
+  catalog: AiCatalog,
+  index: ReferenceIndex,
+  matches: ReferenceEntry[],
+): { providerId: string | null; spec: AiReasoningModelSpec } | null {
+  const first = matches[0];
+  if (!first) return null;
+  const capability = index.capabilities[first.signatureIndex];
+  let providerId: string | null = first.providerId;
+  for (const entry of matches) {
+    if (index.capabilities[entry.signatureIndex] !== capability) return null;
+    if (entry.providerId !== providerId) providerId = null;
+  }
+  const signature = catalog.payload.signatures[first.signatureIndex] ?? 'off';
+  return { providerId, spec: specFromSignature(signature, null) };
+}
+
+/**
+ * 无服务地址时参考目录模型的推理能力，不把参考条目的输出上限用于当前服务。
+ * 明确供应商前缀优先，其次用 canonical 命名空间验证原厂；否则只接受能力一致的候选。
+ */
+export function lookupAiCatalogReference(
+  model: string,
+  catalog: AiCatalog = getBundledAiCatalog(),
+): { providerId: string | null; spec: AiReasoningModelSpec } | null {
+  const key = model.trim().toLowerCase();
+  if (!key) return null;
+  const index = getReferenceIndex(catalog);
+  const prefix = modelNamespace(key);
+  const explicitProvider = index.providers.has(prefix);
+  if (explicitProvider) {
+    const explicit = referenceProviderMatches(index, prefix, key.slice(prefix.length + 1));
+    if (explicit.length) return referenceConsensus(catalog, index, explicit);
+  }
+
+  // 未知前缀不做去前缀重试，只匹配目录中已有的完整 ID 或 canonical 别名。
+  // 已知前缀在指定供应商找不到时，仅可参考同名 canonical，不能借用网关的私有 ID。
+  const candidates = index.models.get(key) ?? [];
+  const matches = explicitProvider
+    ? candidates.filter((entry) => modelNamespace(entry.canonical) === prefix && entry.canonicalAliases.includes(key))
+    : candidates;
+  const owners = new Set<string>();
+  const canonicalIds = new Set<string>();
+  for (const entry of matches) {
+    const owner = modelNamespace(entry.canonical);
+    if (owner && entry.canonicalAliases.includes(key)) {
+      owners.add(owner);
+      canonicalIds.add(entry.canonical);
+    }
+  }
+  const [owner] = owners;
+  if (owners.size === 1 && owner && index.providers.has(owner)) {
+    const native = referenceProviderMatches(index, owner, key, { nativeOnly: true, preferQualified: false });
+    if (native.length) return referenceConsensus(catalog, index, native);
+
+    // 只有确实匹配 canonical（或其别名）才可回查原厂，网关私有 ID 不能冒充原厂别名。
+    const canonicalMatches: ReferenceEntry[] = [];
+    for (const id of canonicalIds) {
+      const entries = referenceProviderMatches(index, owner, id.slice(owner.length + 1), { nativeOnly: true });
+      if (entries.length === 0) return referenceConsensus(catalog, index, matches);
+      for (const entry of entries) canonicalMatches.push(entry);
+    }
+    if (canonicalMatches.length) return referenceConsensus(catalog, index, canonicalMatches);
+  }
+  return referenceConsensus(catalog, index, matches);
 }
 
 /** 解析模型元组（导出给需要直接读取目录条目的调用方，例如展示模型输出上限）。 */

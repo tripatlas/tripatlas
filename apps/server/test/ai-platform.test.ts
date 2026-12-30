@@ -235,7 +235,8 @@ describe('平台内 AI', () => {
     await harness?.cleanup();
   });
 
-  it('个人配置：Key 只写不读、加密落库、保留旧 Key 与连通测试', async () => {
+  it('个人配置：未知网关可手动选 high，Key 只写不读并加密落库', async () => {
+    const custom = { protocol: 'openai_chat', base_url: 'https://api.example.com/v1', model: 'vendor/private-model' };
     const initial = await harness
       .request()
       .get('/api/me/ai-configs')
@@ -249,15 +250,17 @@ describe('平台内 AI', () => {
       .post('/api/me/ai-configs')
       .set('Authorization', `Bearer ${otherToken}`)
       .send({
-        protocol: 'openai_chat',
-        base_url: 'https://api.example.com/v1/',
-        model: 'gpt-test',
+        ...custom,
+        base_url: `${custom.base_url}/`,
         api_key: 'sk-very-secret-987654',
+        reasoning_effort: 'high',
       });
     expect(saved.status).toBe(201);
     const configId = String(saved.body['id']);
     expect(saved.body['configured']).toBe(true);
     expect(saved.body['base_url']).toBe('https://api.example.com/v1');
+    expect(saved.body['model']).toBe('vendor/private-model');
+    expect(saved.body['reasoning_effort']).toBe('high');
     expect(saved.body['has_key']).toBe(true);
     expect(saved.body['key_hint']).toBe('••••7654');
     expect(JSON.stringify(saved.body)).not.toContain('sk-very-secret-987654');
@@ -282,16 +285,17 @@ describe('平台内 AI', () => {
       .request()
       .put(`/api/me/ai-configs/${configId}`)
       .set('Authorization', `Bearer ${otherToken}`)
-      .send({ protocol: 'openai_chat', base_url: 'https://api.example.com/v1', model: 'gpt-test', name: '改名配置' });
+      .send({ ...custom, name: '改名配置' });
     expect(updated.status).toBe(200);
     expect(updated.body['key_hint']).toBe('••••7654');
     expect(updated.body['name']).toBe('改名配置');
+    expect(updated.body['reasoning_effort']).toBe('high');
 
     const tested = await harness
       .request()
       .post('/api/me/ai-config/test')
       .set('Authorization', `Bearer ${otherToken}`)
-      .send({ protocol: 'openai_chat', base_url: 'https://api.example.com/v1', model: 'gpt-test' });
+      .send(custom);
     expect(tested.status).toBe(200);
     expect(tested.body['ok']).toBe(true);
     expect(fake.testCalls.at(-1)?.apiKey).toBe('sk-very-secret-987654');
@@ -318,6 +322,27 @@ describe('平台内 AI', () => {
       .delete(`/api/me/ai-configs/${configId}`)
       .set('Authorization', `Bearer ${otherToken}`);
     expect(cleared.status).toBe(204);
+  });
+
+  it.each([
+    ['anthropic_messages', 'https://api.anthropic.com/v1', 'claude-opus-4-6', 'max', 'minimal'],
+    ['gemini_generate', 'https://generativelanguage.googleapis.com/v1beta', 'gemini-3-flash-preview', 'minimal', 'none'],
+    ['anthropic_messages', 'https://gateway.example.com/v1', 'private-model', 'max', 'minimal'],
+    ['gemini_generate', 'https://gateway.example.com/v1beta', 'private-model', 'minimal', 'max'],
+  ])('%s 原生档位可保存，拒绝不适用的选项并保留原配置', async (protocol, base_url, model, effort, invalid) => {
+    const config = { protocol, base_url, model };
+    const saved = await harness.request().post('/api/me/ai-configs')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ ...config, api_key: 'test-native-configuration', reasoning_effort: effort });
+    expect(saved.status).toBe(201);
+    const id = saved.body['id'];
+    const rejected = await harness.request().put(`/api/me/ai-configs/${id}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ ...config, reasoning_effort: invalid });
+    expect(rejected.status).toBe(400);
+    expect(rejected.body.error.details).toEqual({ field: 'reasoning_effort' });
+    const list = await harness.request().get('/api/me/ai-configs').set('Authorization', `Bearer ${otherToken}`);
+    expect(list.body).toContainEqual(expect.objectContaining({ id, model, reasoning_effort: effort }));
   });
 
   it('思考强度按模型目录校验：支持 max/xhigh、拒绝不支持档位、读取不静默降级', async () => {
@@ -375,19 +400,19 @@ describe('平台内 AI', () => {
     expect(maxUpdate.status).toBe(200);
     expect(maxUpdate.body['reasoning_effort']).toBe('max');
 
-    const unknownRejected = await harness
+    const unknownModelOnKnownProvider = await harness
       .request()
       .put(`/api/me/ai-configs/${id}`)
       .set('Authorization', `Bearer ${otherToken}`)
       .send({
-        protocol: 'openai_chat',
-        base_url: 'https://api.example.com/v1',
-        model: 'gpt-test',
+        ...goDeepseek,
+        model: 'vendor/private-model',
         api_key: 'sk-reasoning-12345678',
         reasoning_effort: 'high',
       });
-    expect(unknownRejected.status).toBe(400);
-    expect(unknownRejected.body['error']?.['code']).toBe('AI_CONFIG_INVALID');
+    expect(unknownModelOnKnownProvider.status).toBe(400);
+    expect(unknownModelOnKnownProvider.body['error']?.['code']).toBe('AI_CONFIG_INVALID');
+    expect(unknownModelOnKnownProvider.body['error']?.['details']).toEqual({ field: 'reasoning_effort' });
 
     const invalidSyntax = await harness
       .request()
@@ -738,7 +763,8 @@ describe('平台内 AI', () => {
     expect(job['status']).toBe('succeeded');
     expect(call).toBe(2);
     expect(fake.generateCalls).toHaveLength(2);
-    // 测试网关未声明统一思考强度 → 回退 provider_default：24576 + 16384 = 40960。
+    // 未指定手动档位：跟随供应商默认，自动预算按默认档位预留。
+    expect(fake.generateCalls[0]?.options?.reasoningEffort).toBe('provider_default');
     expect(fake.generateCalls[0]?.options?.maxTokens).toBe(40960);
     expect(fake.generateCalls[1]?.options?.maxTokens).toBe(57344);
     const attempts = job['attempts'] as Array<Record<string, unknown>>;
@@ -794,11 +820,21 @@ describe('平台内 AI', () => {
       .send({
         protocol: 'openai_chat',
         base_url: 'https://api.example.com/v1',
-        model: 'platform-model',
+        model: 'gpt-5.2',
         api_key: 'platform-secret-key-1234',
+        reasoning_effort: 'high',
       });
     expect(created.status).toBe(201);
     const configId = String(created.body['id']);
+    expect(created.body).toMatchObject({ model: 'gpt-5.2', reasoning_effort: 'high' });
+    const configs = await harness
+      .request()
+      .get('/api/admin/ai-configs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(configs.status).toBe(200);
+    expect(configs.body).toContainEqual(
+      expect.objectContaining({ id: configId, model: 'gpt-5.2', reasoning_effort: 'high' }),
+    );
     const enabled = await harness
       .request()
       .post(`/api/admin/ai-configs/${configId}/enable`)
@@ -822,10 +858,10 @@ describe('平台内 AI', () => {
     const done = await waitForJob(harness, ownerToken, String(first.body['id']));
     expect(done['status']).toBe('succeeded');
     expect(fake.generateCalls.at(-1)?.config.apiKey).toBe('platform-secret-key-1234');
-    expect(fake.generateCalls.at(-1)?.config.model).toBe('platform-model');
-    // 默认跟随供应商：不改写为 low，也不额外下发 reasoning_effort；预算按供应商默认预留。
-    expect(fake.generateCalls.at(-1)?.options?.reasoningEffort).toBe('provider_default');
-    expect(fake.generateCalls.at(-1)?.options?.maxTokens).toBe(40960);
+    expect(fake.generateCalls.at(-1)).toMatchObject({
+      config: { baseUrl: 'https://api.example.com/v1', model: 'gpt-5.2' },
+      options: { reasoningEffort: 'high', maxTokens: 40960 },
+    });
 
     const second = await harness
       .request()

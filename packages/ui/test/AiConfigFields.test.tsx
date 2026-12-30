@@ -68,17 +68,31 @@ function selectedLabel(testId: string): string {
 
 const GO_DEEPSEEK_URL = 'https://opencode.ai/inference/go/openai/v1';
 const ZEN_DEEPSEEK_URL = 'https://opencode.ai/inference/openai/v1';
+const CUSTOM_URL = 'https://custom.example.com/v1';
 
 describe('AI 配置字段 · 思考强度随模型目录动态变化', () => {
-  it('未知服务商仅允许跟随默认，选择已收录模型后开放真实档位', () => {
-    render(<Harness initial={baseForm({ base_url: 'https://custom.example.com/v1', model: 'gpt-6-sol' })} />);
+  it.each(['gpt-5.2', 'openai/gpt-5.2'])('自定义地址的 %s 参考 OpenAI 原厂档位', (model) => {
+    render(<Harness initial={baseForm({ base_url: CUSTOM_URL, model })} />);
+    expect(screen.getByText(/参考 OpenAI/)).toBeTruthy();
+    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'none', 'low', 'medium', 'high', 'xhigh']);
+  });
+
+  it('自定义地址的未知模型允许手动选择，切到已收录地址后仅提供目录档位', () => {
+    render(<Harness initial={baseForm({ base_url: CUSTOM_URL, model: 'custom-unlisted-model' })} />);
     const select = screen.getByTestId('t-reasoning-effort') as HTMLInputElement;
-    expect(select.disabled).toBe(true);
+    expect(select.disabled).toBe(false);
     expect(select.value).toBe('provider_default');
     expect(selectedLabel('t-reasoning-effort')).toBe('跟随模型供应商（默认）');
-    expect(screen.getByText(/模型目录未收录当前服务地址/)).toBeTruthy();
+    expect(screen.getByText(/手动/)).toBeTruthy();
+    expect(optionValues('t-reasoning-effort')).toEqual([
+      'provider_default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max',
+    ]);
+    fireEvent.change(select, { target: { value: 'minimal' } });
+    expect(select.value).toBe('minimal');
 
     fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: GO_DEEPSEEK_URL } });
+    expect(select.disabled).toBe(true);
+    expect(select.value).toBe('provider_default');
     fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'deepseek-v4.1-flash' } });
     expect(select.disabled).toBe(false);
     expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'low', 'high', 'max']);
@@ -114,7 +128,67 @@ describe('AI 配置字段 · 思考强度随模型目录动态变化', () => {
     expect(screen.queryByTestId('t-reasoning-reset')).toBeNull();
   });
 
-  it('切换协议或服务地址到不支持统一参数的配置时回退默认、禁用选择并提示', () => {
+  it.each([
+    {
+      preset: 'gemini', protocol: 'gemini_generate', model: 'gemini-3-flash-preview',
+      options: ['provider_default', 'minimal', 'low', 'medium', 'high'],
+    },
+    {
+      preset: 'anthropic', protocol: 'anthropic_messages', model: 'claude-opus-4-6',
+      options: ['provider_default', 'none', 'low', 'medium', 'high', 'max'],
+    },
+  ])('$model 原生协议可按目录选档、切回默认，换到未收录模型时自动回退', ({ preset, protocol, model, options }) => {
+    let latest = baseForm();
+    render(<Harness initial={latest} onValue={(value) => { latest = value; }} />);
+    fireEvent.change(screen.getByTestId('t-preset'), { target: { value: preset } });
+    fireEvent.change(screen.getByTestId('t-model'), { target: { value: model } });
+    expect(latest.protocol).toBe(protocol);
+    const select = screen.getByTestId<HTMLInputElement>('t-reasoning-effort');
+    fireEvent.click(select.closest('details')!.querySelector('summary')!);
+    expect(select.disabled).toBe(false);
+    expect(optionValues('t-reasoning-effort')).toEqual(options);
+    fireEvent.change(select, { target: { value: 'high' } });
+    expect(latest.reasoning_effort).toBe('high');
+    expect(selectedLabel('t-reasoning-effort')).toBe('高（high）');
+    fireEvent.change(select, { target: { value: 'provider_default' } });
+    expect(latest.reasoning_effort).toBe('provider_default');
+    expect(screen.queryByTestId('t-reasoning-reset')).toBeNull();
+
+    fireEvent.change(select, { target: { value: 'high' } });
+    fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'unlisted-model' } });
+    expect(select.disabled).toBe(true);
+    expect(latest.reasoning_effort).toBe('provider_default');
+    expect(screen.getByTestId('t-reasoning-reset').textContent).toContain('高（high）');
+  });
+
+  it.each([
+    {
+      protocol: 'anthropic_messages', effort: 'max',
+      options: ['provider_default', 'none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      protocol: 'gemini_generate', effort: 'minimal',
+      options: ['provider_default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'],
+    },
+  ])('自定义网关的私有模型切到 $protocol 后可选档，重新挂载保留 $effort', ({ protocol, effort, options }) => {
+    let latest = baseForm({ base_url: CUSTOM_URL, model: 'private-unlisted-model' });
+    const { unmount } = render(<Harness initial={latest} onValue={(value) => { latest = value; }} />);
+    fireEvent.change(screen.getByTestId('t-protocol'), { target: { value: protocol } });
+    expect(latest.protocol).toBe(protocol);
+    const select = screen.getByTestId<HTMLInputElement>('t-reasoning-effort');
+    fireEvent.click(select.closest('details')!.querySelector('summary')!);
+    expect(select.disabled).toBe(false);
+    expect(optionValues('t-reasoning-effort')).toEqual(options);
+    fireEvent.change(select, { target: { value: effort } });
+    expect(latest).toMatchObject({ base_url: CUSTOM_URL, model: 'private-unlisted-model', reasoning_effort: effort });
+
+    unmount();
+    render(<Harness initial={latest} />);
+    expect(screen.getByTestId<HTMLInputElement>('t-reasoning-effort').value).toBe(effort);
+    expect(screen.queryByTestId('t-reasoning-reset')).toBeNull();
+  });
+
+  it('切换服务地址或预设后模型未收录时回退默认、禁用选择并提示', () => {
     render(
       <Harness
         initial={baseForm({
@@ -129,8 +203,8 @@ describe('AI 配置字段 · 思考强度随模型目录动态变化', () => {
     expect(select.value).toBe('high');
     expect(screen.queryByTestId('t-reasoning-reset')).toBeNull();
 
-    // 手动把地址改到目录未收录的服务商时回退并提示。
-    fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: 'https://custom.example.com/v1' } });
+    // 已收录的 OpenAI 地址不提供该 DeepSeek 模型，不应套用自定义地址的手动档位。
+    fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: 'https://api.openai.com/v1' } });
     expect(select.disabled).toBe(true);
     expect(select.value).toBe('provider_default');
     expect(selectedLabel('t-reasoning-effort')).toBe('跟随模型供应商（默认）');
@@ -138,7 +212,7 @@ describe('AI 配置字段 · 思考强度随模型目录动态变化', () => {
 
     fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: GO_DEEPSEEK_URL } });
     fireEvent.change(screen.getByTestId('t-reasoning-effort'), { target: { value: 'max' } });
-    fireEvent.change(screen.getByTestId('t-protocol'), { target: { value: 'anthropic_messages' } });
+    fireEvent.change(screen.getByTestId('t-preset'), { target: { value: 'anthropic' } });
     expect(select.disabled).toBe(true);
     expect(select.value).toBe('provider_default');
     expect(screen.getByTestId('t-reasoning-reset').textContent).toContain('最高（max）');
@@ -157,7 +231,7 @@ describe('AI 配置字段 · 思考强度随模型目录动态变化', () => {
     expect(screen.getByTestId('t-reasoning-reset').textContent).toContain('中（medium）');
     expect(latest.reasoning_effort).toBe('provider_default');
 
-    fireEvent.change(screen.getByTestId('t-protocol'), { target: { value: 'anthropic_messages' } });
+    fireEvent.change(screen.getByTestId('t-preset'), { target: { value: 'gemini' } });
     expect(select.disabled).toBe(true);
     expect(select.value).toBe('provider_default');
   });

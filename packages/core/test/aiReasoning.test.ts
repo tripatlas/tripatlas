@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   aiReasoningEffortLabel,
   buildAiGenerateRequest,
+  createAiCatalog,
   extractOpenAiSseText,
   isAiReasoningEffort,
   lookupAiCatalogModel,
@@ -31,14 +32,15 @@ const optionValues = (input: Parameters<typeof resolveAiReasoningCapability>[0])
   resolveAiReasoningCapability(input).options.map((item) => item.value);
 
 describe('AI 思考强度能力解析', () => {
-  it('非 OpenAI 兼容协议、未填写或无法识别的地址只开放默认选项', () => {
+  it('未知协议、未填写或无法识别的地址只开放默认选项', () => {
+    expect(resolveAiReasoningCapability({ protocol: 'other' }).state).toBe('unsupported_protocol');
     expect(resolveAiReasoningCapability({ protocol: 'anthropic_messages', model: 'claude-sonnet-4-5' })).toMatchObject({
-      state: 'unsupported_protocol',
+      state: 'incomplete',
       supported: false,
       options: [{ value: 'provider_default' }],
     });
     expect(resolveAiReasoningCapability({ protocol: 'gemini_generate', model: 'gemini-2.5-flash' })).toMatchObject({
-      state: 'unsupported_protocol',
+      state: 'incomplete',
       supported: false,
       options: [{ value: 'provider_default' }],
     });
@@ -50,14 +52,68 @@ describe('AI 思考强度能力解析', () => {
     expect(
       resolveAiReasoningCapability({ protocol: 'openai_chat', baseUrl: 'not-a-url', model: 'gpt-6-sol' }),
     ).toMatchObject({ state: 'invalid_url', supported: false });
-    expect(
-      resolveAiReasoningCapability({ protocol: 'openai_chat', baseUrl: 'https://custom.example.com/v1', model: 'gpt-6-sol' }),
-    ).toMatchObject({
-      state: 'unknown_provider',
-      supported: false,
-      options: [{ value: 'provider_default' }],
-      hint: expect.stringMatching(/模型目录未收录当前服务地址/),
+  });
+
+  const gateway = { protocol: 'openai_chat', baseUrl: 'https://custom.example.com/v1' };
+  it('已识别的原生模型只提供协议和目录共同支持的档位', () => {
+    const gemini = { protocol: 'gemini_generate', baseUrl: 'https://generativelanguage.googleapis.com/v1beta' };
+    expect(optionValues({ ...gemini, model: 'gemini-2.5-flash' })).toEqual(['provider_default', 'none']);
+    expect(optionValues({ ...gemini, model: 'gemini-2.5-pro' })).toEqual(['provider_default']);
+    expect(optionValues({ ...gemini, model: 'gemini-3-flash-preview' })).toEqual(['provider_default', 'minimal', 'low', 'medium', 'high']);
+    expect(optionValues({ ...gemini, model: 'models/gemini-3-flash-preview' })).toEqual(['provider_default', 'minimal', 'low', 'medium', 'high']);
+    const claude = { protocol: 'anthropic_messages', baseUrl: gateway.baseUrl };
+    expect(optionValues({ ...claude, model: 'anthropic/claude-opus-4-6' })).toEqual(['provider_default', 'none', 'low', 'medium', 'high', 'max']);
+  });
+  it.each([
+    ['anthropic_messages', ['none', 'low', 'medium', 'high', 'xhigh', 'max']],
+    ['gemini_generate', ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']],
+  ] as const)('第三方 %s 私有模型可手动选档，不覆盖默认值或推断输出上限', (protocol, tiers) => {
+    const input = { ...gateway, protocol, model: 'private-model' };
+    expect(optionValues(input)).toEqual(['provider_default', ...tiers]);
+    expect(resolveAiReasoningCapability(input)).toMatchObject({ supported: true, maxOutputTokens: null });
+    expect(normalizeAiReasoningEffort(undefined, input)).toBe('provider_default');
+    expect(normalizeAiReasoningEffort('high', input)).toBe('high');
+  });
+  it('使用生效目录的别名和明确前缀；多家同名时不任选其一', () => {
+    const catalog = createAiCatalog({
+      v: 1, source: 'https://catalog.test', fetchedAt: '2026-12-29T00:00:00.000Z',
+      signatures: ['effort:high,ultra', 'off'],
+      providers: [
+        { id: 'openai', api: 'https://api.openai.com/v1', models: { shared: [0, 1024, 'openai/alias'] } },
+        { id: 'deepseek', api: 'https://api.deepseek.com', models: { shared: [1, 4096] } },
+      ],
     });
+    const resolve = (model: string) => resolveAiReasoningCapability({ ...gateway, model }, catalog);
+    expect(resolve('shared').state).toBe('unknown_provider');
+    expect(resolve('openai/alias').options.map(({ value }) => value)).toEqual(['provider_default', 'high', 'ultra']);
+    expect(resolve('deepseek/shared')).toMatchObject({ supported: false, maxOutputTokens: null });
+  });
+
+  it.each(['gpt-5.2', 'openai/gpt-5.2'])('未知网关按原厂 ID %s 参考档位，不借用输出上限', (model) => {
+    const input = { ...gateway, model };
+    expect(resolveAiReasoningCapability(input)).toMatchObject({
+      supported: true, hint: expect.stringContaining('参考 OpenAI'), maxOutputTokens: null,
+    });
+    expect(optionValues(input)).toEqual(['provider_default', 'none', 'low', 'medium', 'high', 'xhigh']);
+    expect(normalizeAiReasoningEffort('max', input)).toBe('provider_default');
+    expect(resolveAiGenerationLimits({ reasoning_effort: 'high' }, 2, input).reasoningEffort).toBe('high');
+  });
+
+  it('原厂无思考能力时不开放手动档位，且不套用原厂较小的输出上限', () => {
+    const input = { ...gateway, model: 'gpt-4o-mini' };
+    expect(optionValues(input)).toEqual(['provider_default']);
+    expect(resolveAiGenerationLimits({ max_tokens_mode: 'unlimited' }, 2, input).maxTokens).toBe(65536);
+  });
+
+  it.each(['private-model', 'other/gpt-5.2', 'gpt-5.2-private'])('未识别的 %s 可手动指定常用档，不猜测相似模型', (model) => {
+    const input = { ...gateway, model };
+    expect(resolveAiReasoningCapability(input)).toMatchObject({
+      state: 'unknown_provider',
+      supported: true, maxOutputTokens: null, hint: expect.stringContaining('手动'),
+    });
+    expect(optionValues(input)).toEqual(['provider_default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+    expect(normalizeAiReasoningEffort('bogus', input)).toBe('provider_default');
+    expect(normalizeAiReasoningEffort('high', input)).toBe('high');
   });
 
   it('按模型目录返回不同网关与模型的真实档位', () => {
@@ -206,7 +262,7 @@ describe('AI 思考强度能力解析', () => {
     expect(normalizeAiReasoningEffort(undefined, GO_DEEPSEEK)).toBe('provider_default');
   });
 
-  it('协议请求只做语法校验并原样下发档位，目录过滤由能力解析与预算解析负责', () => {
+  it('OpenAI 兼容请求只做语法校验并原样下发档位，不把同名字段发给原生协议', () => {
     const requestBody = (config: typeof GO_DEEPSEEK | typeof OPENCODE_DEEPSEEK, effort: string, extra: { stream?: boolean } = {}) =>
       JSON.parse(
         buildAiGenerateRequest(
@@ -238,7 +294,7 @@ describe('AI 思考强度能力解析', () => {
         {
           protocol: 'anthropic_messages',
           baseUrl: 'https://api.anthropic.com/v1',
-          model: 'claude-sonnet-4-5',
+          model: 'claude-opus-4-6',
           apiKey: 'sk-ant',
         },
         'x',

@@ -1,11 +1,11 @@
 /**
- * AI 思考强度能力解析：选项来自生成的 models.dev 模型目录，不维护按供应商 / 模型名
- * 硬编码的规则。目录未收录、协议不支持或模型不提供统一档位时，只保留
- * `provider_default` 并给出明确原因。
+ * 同时校验目录能力与协议字段。未收录的网关只参考档位，不改写请求地址、
+ * 模型 ID 或输出上限；无法识别时允许按所选协议手动选择常用档位。
  */
 import type { AiReasoningEffort, AiReasoningModelSpec } from '../contracts/ai.js';
+import { isNativeReasoningEffort } from './aiNativeEffort.js';
 import type { AiProtocol } from '../ai/index.js';
-import { lookupAiCatalogModel, type AiCatalog } from './aiCatalog.js';
+import { lookupAiCatalogReference, lookupAiCatalogModel, type AiCatalog } from './aiCatalog.js';
 
 /** 合法的强度 token：小写字母开头，可含数字、下划线、连字符，最长 32 字符。 */
 const REASONING_TOKEN_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -29,7 +29,7 @@ const STATE_HINTS = {
   unsupported_protocol: '当前协议不使用统一的思考强度参数，只能跟随模型供应商默认。',
   incomplete: '填写服务地址与模型后，将按模型目录提供思考强度选项。',
   invalid_url: '当前服务地址无法识别，只能跟随模型供应商默认。',
-  unknown_provider: '模型目录未收录当前服务地址，只能跟随模型供应商默认。',
+  unknown_provider: '未识别模型能力，可按服务商文档手动选择档位。不确定时请保留默认。',
   unknown_model: '模型目录未收录当前模型，无法确认可用的思考强度档位，跟随模型供应商默认。',
   non_reasoning: '模型目录标注当前模型不声明思考能力，无需设置思考强度。',
   fixed_reasoning: '模型目录标注当前模型固定启用思考，没有可调档位，跟随模型供应商默认。',
@@ -57,7 +57,7 @@ export interface AiReasoningCapability {
   state: AiReasoningCapabilityState;
   /** 是否提供 `provider_default` 之外的可选档位。 */
   supported: boolean;
-  /** 始终包含 `provider_default`，其后是当前模型支持的档位。 */
+  /** 始终包含 `provider_default`，其后是目录档位或自定义网关的手动选项。 */
   options: readonly AiReasoningEffortOption[];
   hint: string;
   /** 模型目录标注的最大输出 tokens；未知时为 null。 */
@@ -139,6 +139,41 @@ function capabilityFromSpec(spec: AiReasoningModelSpec): AiReasoningCapability {
   };
 }
 
+/** 原生协议只提供有对应请求字段的档位。 */
+function protocolCapability(protocol: AiProtocol, spec: AiReasoningModelSpec): AiReasoningCapability {
+  if (protocol === 'openai_chat') return capabilityFromSpec(spec);
+  const canDisable = spec.toggle === true && (protocol === 'anthropic_messages' || spec.budgetTokens === true);
+  return capabilityFromSpec({
+    ...spec,
+    toggle: canDisable,
+    efforts: spec.efforts?.filter((value) => value !== 'none' && isNativeReasoningEffort(protocol, value)),
+  });
+}
+
+function customGatewayCapability(protocol: AiProtocol, model: string, catalog?: AiCatalog): AiReasoningCapability {
+  const reference = lookupAiCatalogReference(model, catalog);
+  if (reference) {
+    const capability = protocolCapability(protocol, reference.spec);
+    const source = reference.providerId === 'openai' ? 'OpenAI' : reference.providerId ?? '模型目录同名条目';
+    return {
+      ...capability,
+      hint: capability.supported
+        ? `档位参考 ${source}，实际支持情况以当前服务商为准。`
+        : `参考 ${source}：${capability.hint}`,
+    };
+  }
+  const efforts = CANONICAL_EFFORT_ORDER.filter((value) =>
+    protocol === 'openai_chat' || isNativeReasoningEffort(protocol, value),
+  );
+  return {
+    state: 'unknown_provider',
+    supported: true,
+    options: [defaultOption(), ...efforts.map((value) => ({ value, label: aiReasoningEffortLabel(value) }))],
+    hint: STATE_HINTS.unknown_provider,
+    maxOutputTokens: null,
+  };
+}
+
 /**
  * 解析当前协议 / 服务地址 / 模型对应的思考强度能力。
  *
@@ -149,9 +184,14 @@ export function resolveAiReasoningCapability(
   input: AiReasoningCapabilityInput,
   catalog?: AiCatalog,
 ): AiReasoningCapability {
-  if (input.protocol !== 'openai_chat') return capabilityOf('unsupported_protocol');
+  const { protocol } = input;
+  if (protocol !== 'openai_chat' && protocol !== 'anthropic_messages' && protocol !== 'gemini_generate') {
+    return capabilityOf('unsupported_protocol');
+  }
   const baseUrl = typeof input.baseUrl === 'string' ? input.baseUrl.trim() : '';
-  const model = typeof input.model === 'string' ? input.model.trim() : '';
+  const rawModel = typeof input.model === 'string' ? input.model.trim() : '';
+  // 与 generateContent 的路径构造一致，兼容手填的资源名称。
+  const model = protocol === 'gemini_generate' ? rawModel.replace(/^models\//, '') : rawModel;
   if (!baseUrl || !model) return capabilityOf('incomplete');
 
   let parsed: URL;
@@ -165,9 +205,9 @@ export function resolveAiReasoningCapability(
   }
 
   const found = lookupAiCatalogModel({ baseUrl, model }, catalog);
-  if (found.status === 'unknown_provider') return capabilityOf('unknown_provider');
+  if (found.status === 'unknown_provider') return customGatewayCapability(protocol, model, catalog);
   if (found.status === 'unknown_model') return capabilityOf('unknown_model');
-  return capabilityFromSpec(found.spec);
+  return protocolCapability(protocol, found.spec);
 }
 
 /**

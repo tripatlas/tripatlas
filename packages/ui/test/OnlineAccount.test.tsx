@@ -381,6 +381,9 @@ describe('在线 AI 配置测试保留未保存的编辑', () => {
         </OnlineServicesProvider>,
       );
       fireEvent.change(await screen.findByTestId('admin-ai-daily-limit'), { target: { value: '24' } });
+      const panel = screen.getByTestId('admin-ai-settings');
+      expect(within(panel).getAllByText(/平台 Key 只用于/)).toHaveLength(1);
+      expect(within(panel).getByTestId('admin-ai-quota-settings').textContent).toContain('UTC');
     }
 
     const name = (await screen.findByTestId(`${prefix}-name`)) as HTMLInputElement;
@@ -395,6 +398,7 @@ describe('在线 AI 配置测试保留未保存的编辑', () => {
     expect(name.value).toBe('出行主力配置');
     if (scope === 'platform') {
       expect((screen.getByTestId('admin-ai-daily-limit') as HTMLInputElement).value).toBe('24');
+      expect(screen.getByTestId('admin-ai-dirty').textContent).toContain('尚未保存');
     } else {
       expect(screen.getByTestId('my-ai-dirty')).toBeTruthy();
     }
