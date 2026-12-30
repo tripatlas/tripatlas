@@ -1,5 +1,85 @@
 # Changelog
 
+## [1.3.0](https://github.com/tripatlas/tripatlas/compare/v1.2.4...v1.3.0) (2026-12-30)
+
+
+### 新功能
+
+* **budget:** 按阶段复盘可比支出并追溯原账单 ([b69c559](https://github.com/tripatlas/tripatlas/commit/b69c559f0c1d127a43aa6a2428511b8a77903a4c))
+* **expenses:** 优先展示最近流水，支持单笔分摊核对与记账后原位查看 ([72d61ee](https://github.com/tripatlas/tripatlas/commit/72d61eec927f5c09647ab564d9b7642351842b2b))
+* **itinerary:** 突出路书时间线并支持地图选站与原位返回 ([0c9da95](https://github.com/tripatlas/tripatlas/commit/0c9da95f22ccb03a5b57c0332fba07cf4f8d165f))
+* **mobile:** 核验离线行程与可见附件并按空间提示待发送数量 ([91644ae](https://github.com/tripatlas/tripatlas/commit/91644ae59855397f5f2b0b43b7d8f056f6170061))
+* **plans:** 预览平移日期并用脱敏路线独立创建计划 ([d108507](https://github.com/tripatlas/tripatlas/commit/d1085075e87fb4f25251f255d2672f9c2c0cad48))
+* **server:** 登录后只读预览团队邀请并阻止加入回收站计划 ([8b310e9](https://github.com/tripatlas/tripatlas/commit/8b310e921c98155de721257f8706ac7561f8b4a4))
+* **share:** 创建链接前按公开页规则预览分享范围 ([d8b7e27](https://github.com/tripatlas/tripatlas/commit/d8b7e2736f2cbccbbe3e9da8aef959426199cd55))
+* **ui:** 加入团队前展示计划名和角色，防止误接受失效或其他账号的邀请 ([0e28eec](https://github.com/tripatlas/tripatlas/commit/0e28eec18b796ad5f591614a2e0bd4aa3eb80462))
+* **ui:** 按出行阶段展示计划，首次定位今天并保留会话内的行程位置 ([e19a4c9](https://github.com/tripatlas/tripatlas/commit/e19a4c92cb431477b7262cd22949923a41be058b))
+* **ui:** 支持逐处审阅草稿并在查看当天行程后返回原处 ([7e9fb3a](https://github.com/tripatlas/tripatlas/commit/7e9fb3ac1a0c3aa1d3484ef070d985e18e8d194a))
+* **ui:** 统一行程与草稿的地点地图入口并保留编辑位置 ([37581d8](https://github.com/tripatlas/tripatlas/commit/37581d8d14cb50d0175d774b0fa3b5f902d47216))
+* 打通行程快记与详细分摊并支持安全重试 ([f3e47c0](https://github.com/tripatlas/tripatlas/commit/f3e47c0bcd17b7be30c8625cbc93a8a90745d36e))
+
+
+### 问题修复
+
+* **core:** 保留公开行程的交通方式标签 ([dea3d23](https://github.com/tripatlas/tripatlas/commit/dea3d237381f267cf59116e21c1ae54cd4d47627))
+* **core:** 按成员可见范围汇总本地计划支出 ([32e7541](https://github.com/tripatlas/tripatlas/commit/32e7541a4e5a4305e76262a805a45510e2102af6))
+* **core:** 补齐费用分类按钮初始选中状态，使挂载前后结构一致 ([09bd0ed](https://github.com/tripatlas/tripatlas/commit/09bd0ed8176b0643db1f301ee229687529f6825a))
+* **expenses:** 统一结算可信状态并同步成员确认 ([55c0a19](https://github.com/tripatlas/tripatlas/commit/55c0a19e96ee6a3767bba7f0f4b49224aa6acae1))
+* **import:** 防止旧文件覆盖输入并在采用结果不明时核对生效版本 ([5410510](https://github.com/tripatlas/tripatlas/commit/541051039a6c28838988728937efba9d2d4c245c))
+* **mobile:** 接受邀请后同步可读副本并区分账号和匿名成员 ([cb786a2](https://github.com/tripatlas/tripatlas/commit/cb786a2a3119a76c6e5847503927a1e8ba56d47e))
+* **mobile:** 离线冷启动恢复绑定账号身份，联网后自动重连同步 ([f26c5c2](https://github.com/tripatlas/tripatlas/commit/f26c5c2743eea8a59146093c971420f9a35e282b))
+* **mobile:** 限定同步凭证清理范围，避免同名账号误删其他空间凭证 ([f6531a3](https://github.com/tripatlas/tripatlas/commit/f6531a30f5baa390c0e4b96300f6bf1496366de2))
+* **server:** 按当前成员权限裁剪账单、幂等回执及票据读取 ([4f5f763](https://github.com/tripatlas/tripatlas/commit/4f5f763e244409679c8b587458b5c60b6f86f1a8))
+* **sync:** 统一账单冲突识别，避免未解决冲突时误确认结清 ([e49e7b2](https://github.com/tripatlas/tripatlas/commit/e49e7b2846838643fa897b38676e135f75656262))
+* **sync:** 采纳或应用草稿时同步返回日，避免覆盖并发改期 ([689ab57](https://github.com/tripatlas/tripatlas/commit/689ab57831ab187d3b9a50d147957d4559c8d820))
+* **ui:** 为窄屏行程正文腾出空间并按目录内容调整地图高度 ([9b416b8](https://github.com/tripatlas/tripatlas/commit/9b416b80da33d835e73658b37e7bc39bae9ad841))
+* **ui:** 优先展示冲突摘要与预览，区分读屏操作并折叠技术详情 ([8573c2e](https://github.com/tripatlas/tripatlas/commit/8573c2e2b21739c6334261df6ea9a306c88cbbcf))
+* **ui:** 优化预算与导入布局，修正触控范围和跨操作残留反馈 ([c8aa4ec](https://github.com/tripatlas/tripatlas/commit/c8aa4ec2199e7089e6e84b69efc4d7dd814da0e6))
+* **ui:** 保存计划资料期间锁定编辑以免后续输入丢失 ([cc937b9](https://github.com/tripatlas/tripatlas/commit/cc937b9e78b310e34a483437f0d7186c290adab8))
+* **ui:** 保留草稿预加载后的基准对比结果与失败重试入口 ([9b82c52](https://github.com/tripatlas/tripatlas/commit/9b82c52e6bad8277f2d5a24a424c2ef5b3d05334))
+* **ui:** 修正键盘遮挡与草稿标记，补齐快记、分享和冲突状态验证 ([446984f](https://github.com/tripatlas/tripatlas/commit/446984fcd71c1a0982f2d776f9be489e6ba9aae2))
+* **ui:** 关闭计划操作弹窗后在下一帧恢复原卡片焦点 ([51cfadd](https://github.com/tripatlas/tripatlas/commit/51cfaddbd25f2e80527c3884f41d8fe5c3347fc1))
+* **ui:** 区分个人与团队账单并支持行程外筛选和清除条件 ([862eab0](https://github.com/tripatlas/tripatlas/commit/862eab025e9d0f843b8902627b9c88abb5ff41fa))
+* **ui:** 区分连接成功与配置保存状态，精简登录和计划列表提示 ([d537fa8](https://github.com/tripatlas/tripatlas/commit/d537fa8ee4db2a13f6aeb753af1a104e23f9ec25))
+* **ui:** 去除单项阶段重复预算并区分账单主次金额 ([13c86f3](https://github.com/tripatlas/tripatlas/commit/13c86f358722c6a809fd5a0c987fc044bab0f3cd))
+* **ui:** 合并跨天移动并保留草稿审阅位置与键盘焦点 ([3a861f3](https://github.com/tripatlas/tripatlas/commit/3a861f3d051f292559acabfe7a8c305ea039a44f))
+* **ui:** 合并重复定位入口并按到访时段单选，修正草稿底栏和预算筛选间距 ([7a2efec](https://github.com/tripatlas/tripatlas/commit/7a2efec88c7bbdf65c24adebaed41c519428b2f5))
+* **ui:** 在存档预览和恢复确认中展示时间与来源，避免选错同名存档 ([e181189](https://github.com/tripatlas/tripatlas/commit/e1811899d38f93864101e68ba91a9f89e02470b0))
+* **ui:** 存档删除前展示秒级时间和来源，避免长名称截断与同名误删 ([c95cc80](https://github.com/tripatlas/tripatlas/commit/c95cc80e42f44576599a9b828ec9418c7992b93f))
+* **ui:** 完整显示计划名称，让连续快记与跨页操作反馈保持可见 ([b4c55a2](https://github.com/tripatlas/tripatlas/commit/b4c55a25727af4437402ed8b7b0c04103b26ac2c))
+* **ui:** 定位草稿日备注时展开原文并区分清空前后 ([4742c9a](https://github.com/tripatlas/tripatlas/commit/4742c9a82ff5a256ac040ee3669d4943e42fa8a9))
+* **ui:** 恢复和清空前核对目标空间并提示缺件和待收尾状态 ([c17e534](https://github.com/tripatlas/tripatlas/commit/c17e534325f8a7702028614353b765129553b98d))
+* **ui:** 手机快记和记账退出前确认未保存修改，补充防误触回归 ([ce488e9](https://github.com/tripatlas/tripatlas/commit/ce488e9968a93ba3f016093eb87a682596111eef))
+* **ui:** 按实际恢复结果提示存档状态并只保留最近一次有效变更的撤销入口 ([f2db708](https://github.com/tripatlas/tripatlas/commit/f2db70851447c6d725bd5b24c600fcd7b02a5b1a))
+* **ui:** 按权限展示分享操作并支持口令冷却后手动重试 ([25a1ab5](https://github.com/tripatlas/tripatlas/commit/25a1ab568c89eca00fc02782d901d24db4db6f99))
+* **ui:** 收紧手机记账抽屉并修正通知位置和撤销时限 ([0947af5](https://github.com/tripatlas/tripatlas/commit/0947af5cc203e7b051d3d834086ee19262e493d8))
+* **ui:** 无日期行程保留节点快记并在补日期后刷新整日记账入口，避免账单无法归入当天 ([2fda17f](https://github.com/tripatlas/tripatlas/commit/2fda17fb2996bc4590e3da78023a314bf2e410a3))
+* **ui:** 无日期行程按唯一有效节点归集快记以免漏记小计 ([401735c](https://github.com/tripatlas/tripatlas/commit/401735c30393906ff65bb4a30d8ca56f1ac50c24))
+* **ui:** 稳定记账结算摘要并统一手机记账抽屉与操作提示 ([3715051](https://github.com/tripatlas/tripatlas/commit/371505191909425553fc3020a74ce58874883ff9))
+* **ui:** 绑定切换后重新订阅路由并补齐弱网导入回归 ([30cc627](https://github.com/tripatlas/tripatlas/commit/30cc627e6f38c8dfa9013dca492dd0f45b03d493))
+* **ui:** 结算阶段汇总按可用宽度排列，避免大额差额断行和阶段名挤压 ([2386ad1](https://github.com/tripatlas/tripatlas/commit/2386ad16a231f9c303eccea2ee8a045e7dbbfef0))
+* **ui:** 统一操作层级与触控尺寸，消除行程和分摊误触 ([0763fed](https://github.com/tripatlas/tripatlas/commit/0763fed7589713d5a2480d2ab9faaabb670f2e51))
+* **ui:** 统一记账抽屉跟手交互与账单布局，改用独立地图定位按钮 ([c44518e](https://github.com/tripatlas/tripatlas/commit/c44518ea30caee13025669f957fd17cf727933ac))
+* **ui:** 行程离开保存失败后恢复重试焦点，避免键盘操作中断 ([18cd776](https://github.com/tripatlas/tripatlas/commit/18cd77643397690e69029c5fdea604264020904f))
+* **ui:** 让长行程导入错误可从底栏定位且不打断输入 ([3bdc653](https://github.com/tripatlas/tripatlas/commit/3bdc653da3c6eb6e5c054677e5f5a109e00177db))
+* **ui:** 键盘浏览避开吸顶栏并隔离草稿下层导航 ([8ebd5b3](https://github.com/tripatlas/tripatlas/commit/8ebd5b3cc59a6152a8a2ca540926a657f4f8f9d9))
+* **ui:** 防止快记重复提交并区分个人份额与整笔金额 ([ba3b2ea](https://github.com/tripatlas/tripatlas/commit/ba3b2eabee036661f6a84be638d4b8606fc90edc))
+* **ui:** 隔离邀请与同步状态，保留未保存的配置并防止危险操作重复提交 ([62226a2](https://github.com/tripatlas/tripatlas/commit/62226a29109a439ff40df300493e59739a9ea489))
+* **ui:** 预算复盘直接显示超支或结余金额，避免正负号歧义 ([682aa19](https://github.com/tripatlas/tripatlas/commit/682aa19a08f561c7077ab732a62b1df11c28050b))
+* **workspace:** 持久化恢复与清空后的待办，重启后按原空间续做附件和绑定清理 ([7ff8391](https://github.com/tripatlas/tripatlas/commit/7ff8391a6507da4e0bd1114bb5bfc08373295f39))
+* 保持计划卡片入口在预取时原样 ([38712f8](https://github.com/tripatlas/tripatlas/commit/38712f8f1bb4b1aa628418c3216c77cb4869a4eb))
+* 延迟显示 Web 启动页以避免闪屏 ([582ee66](https://github.com/tripatlas/tripatlas/commit/582ee66fa59e1e0f156347597641c41121f24e00))
+* 快记在权限或目标失效时关闭旧入口并隔离晚到结果 ([10f4cf0](https://github.com/tripatlas/tripatlas/commit/10f4cf0966e95e18dfdf137f204b652a272f3532))
+* 统一进入行程时的加载状态，避免空态闪现 ([4de859b](https://github.com/tripatlas/tripatlas/commit/4de859b1eddd312b45c76f09351f9ee028d183e6))
+
+
+### 重构
+
+* **local-data:** 提取绑定与清理流程，按空间和代次校验预览归属 ([67cc04d](https://github.com/tripatlas/tripatlas/commit/67cc04d3ba96ef11802c2063ac92ac8948983529))
+* **server:** 提取费用输入转换与命令构造，保留统一事务和回执处理 ([8607cce](https://github.com/tripatlas/tripatlas/commit/8607ccecec73d6f46493f561d0cf4f9187876faf))
+* 将记账输入和抽屉规则迁回组件样式以缩小全局影响 ([fd35a5f](https://github.com/tripatlas/tripatlas/commit/fd35a5fb0ec57e50f3180353dde52b2f78428d31))
+* 用稳定条目标识管理草稿审阅会话并验证切换基准 ([e433c31](https://github.com/tripatlas/tripatlas/commit/e433c313ede7275095a1ab0a7997b5d51a3d45f4))
+
 ## [1.2.4](https://github.com/tripatlas/tripatlas/compare/v1.2.3...v1.2.4) (2026-12-28)
 
 
