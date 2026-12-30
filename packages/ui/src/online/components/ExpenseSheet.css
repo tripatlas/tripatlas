@@ -1,3 +1,83 @@
+/* 抽屉内提示独占一行，空层不占位。 */
+body .ta-expense-drawer.MuiDrawer-paper .ta-floating-layer{
+  position: static;
+  transform: none;
+  align-self: center;
+  flex: none;
+  max-height: 30dvh;
+  overflow-y: auto;
+}
+
+.ta-expense-drawer .ta-floating-notice{
+  flex: none;
+  margin-block: 6px;
+  padding-block: 8px;
+  box-shadow: none;
+}
+
+/* ══════════ 手机端记账「记一笔」：底部抽屉（拖动条 + 单一滚动内容 + 固定操作条） ══════════ */
+.ta-expense-drawer.MuiDrawer-paper{
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  overflow: hidden;
+  background: var(--bg);
+  box-shadow: var(--shadow-lg);
+}
+
+.ta-expense-drawer .ta-expense-dialog__content.MuiDialogContent-root{
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  padding: 0;
+}
+
+.ta-expense-drawer .ta-expense-form{
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.ta-expense-drawer .ta-expense-form__body{
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px 20px;
+  scrollbar-width: none;
+}
+
+.ta-expense-drawer .ta-expense-form__body::-webkit-scrollbar{
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.ta-expense-drawer .ta-expense-form__actions{
+  flex: none;
+  position: static;
+  margin: 0 !important;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.ta-expense-drawer .ta-expense-form__actions .MuiButton-root{
+  flex: 1;
+  min-height: 46px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
 .ta-expense-drawer[data-drag-closed] {
   opacity: 0;
   pointer-events: none;

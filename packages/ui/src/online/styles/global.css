@@ -874,219 +874,9 @@ article.daycard > .ta-rec__panel{
   background: var(--bg);
 }
 
-.ta-rec__form{
-  display: grid;
-  gap: 8px;
-}
-
-.ta-rec__head{
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.ta-rec__title{
-  min-width: 0;
-  flex: 1;
-  overflow-wrap: anywhere;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-.ta-rec__head-actions{
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.ta-rec__modes{
-  display: grid;
-  gap: 6px;
-}
-
-.ta-rec__grid{
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: end;
-  gap: 8px;
-}
-
-.ta-rec__extra{
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.ta-rec__actions{
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.ta-rec__hint{
-  min-width: 0;
-  font-size: 13px;
-  color: var(--body-ink);
-  overflow-wrap: anywhere;
-}
-
-.ta-rec__close{
-  flex: none;
-  border: 1px solid var(--line);
-  background: var(--bg);
-  color: var(--sub);
-  border-radius: 999px;
-  padding: 3px 10px;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  min-height: 30px;
-}
-
-.ta-rec__field{
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 100px;
-}
-
-.ta-rec__label{
-  font-size: 13px;
-  color: var(--body-ink);
-  font-weight: 700;
-}
-
-.ta-rec__input{
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  font: inherit;
-  font-size: 12.5px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--card);
-  color: var(--ink);
-}
-
-
-
-.ta-rec__note{
-  min-width: 0;
-}
-
-.ta-rec__bills{
-  display: grid;
-  gap: 4px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--line);
-}
-
-.ta-rec__billlist{
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 4px;
-}
-
-.ta-rec__bill{
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 4px 6px;
-  border-radius: 8px;
-  background: var(--soft);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.ta-rec__billcat{
-  flex: none;
-  max-width: 96px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--accent);
-}
-
-.ta-rec__billnote{
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--body-ink);
-}
-
-.ta-rec__billamt{
-  flex: none;
-  margin-left: auto;
-  max-width: 100%;
-  font-size: 15px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-
-.ta-rec__billdel{
-  flex: none;
-  border: 0;
-  background: transparent;
-  color: var(--sub);
-  font: inherit;
-  font-size: 11px;
-  padding: 2px 4px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.ta-rec__billdel:hover{
-  color: var(--warn-ink);
-  background: var(--card);
-}
-
-.ta-rec__chips{
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.ta-rec__chip{
-  flex: none;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--body-ink);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.5;
-  cursor: pointer;
-  min-height: 30px;
-}
-
-.ta-rec__chip.on{
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--card);
-}
-
 /* 日期 / 方式 chip —— 与渲染器同一套观感，字重固定，选中只换底色（不跳宽） */
 
 /* 时段正文（餐食 / 安排） */
-
-/* 记账面板里的「标签 + 控件」小列，标签在上，控件在下 */
 
 /* ══════════ 地图降级（地点列表视图） ══════════ */
 
@@ -1600,18 +1390,8 @@ article.daycard > .ta-rec__panel{
     background: var(--soft);
   }
 
-  .ta-rec__close{
-    min-height: 34px;
-    padding: 5px 12px;
-  }
-
   .ta-rec__spend, .ta-rec__skipped{
     margin-left: 0;
-  }
-
-  .ta-rec__chip{
-    min-height: 34px;
-    padding: 8px 12px;
   }
 
   .trip-render-host{
@@ -1707,14 +1487,6 @@ article.daycard > .ta-rec__panel{
 
   .ta-tablewrap > table{
     min-width: 520px;
-  }
-
-  .ta-rec__extra{
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-
-  .ta-rec__note{
-    grid-column: 1 / -1;
   }
 }
 
@@ -2029,13 +1801,6 @@ article.daycard > .ta-rec__panel{
   overflow: auto;
 }
 
-.ta-expense-splitrow__name{
-  flex: none;
-  width: 90px;
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
-}
-
 @media (max-width: 768px){
   .ta-expense-page{
     padding: 12px 14px 16px;
@@ -2062,16 +1827,6 @@ article.daycard > .ta-rec__panel{
 
   .ta-expense-page__phases{
     order: 60;
-  }
-
-  .ta-expense-splitrow{
-    flex-wrap: wrap;
-  }
-
-  .ta-expense-splitrow__name{
-    flex: 1 1 90px;
-    width: auto;
-    min-width: 0;
   }
 }
 
@@ -7606,23 +7361,6 @@ body:has(.MuiModal-root:not([aria-hidden="true"]), [role="dialog"][aria-modal="t
   bottom: auto;
 }
 
-/* 抽屉内提示独占一行，空层不占位。 */
-body .ta-expense-drawer.MuiDrawer-paper .ta-floating-layer{
-  position: static;
-  transform: none;
-  align-self: center;
-  flex: none;
-  max-height: 30dvh;
-  overflow-y: auto;
-}
-
-.ta-expense-drawer .ta-floating-notice{
-  flex: none;
-  margin-block: 6px;
-  padding-block: 8px;
-  box-shadow: none;
-}
-
 @media (max-width: 768px), (pointer: coarse){
   .ta-floating-notice__action .MuiButton-root{
     overflow: visible;
@@ -8944,130 +8682,6 @@ body[data-plan-shell="focus"]{
 
 }
 
-/* ══════════ 记一笔弹层（桌面对话框 / 手机全屏任务弹层共用） ══════════ */
-.ta-expense-dialog__title.MuiDialogTitle-root{
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 14px 20px 8px 14px;
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1.3;
-}
-
-.ta-expense-dialog__close.MuiIconButton-root{
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--ink);
-}
-
-.ta-expense-dialog__close.MuiIconButton-root:hover{
-  background: var(--surface-2);
-}
-
-.ta-expense-dialog__heading{
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ta-expense-form__body{
-  display: grid;
-  gap: 16px;
-}
-
-.ta-expense-form__section{
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-}
-
-.ta-expense-form__section-title,
-.ta-expense-form__splits-title{
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--body-ink);
-}
-
-.ta-expense-form__amount-field input{
-  font-size: 20px;
-  font-weight: 700;
-}
-
-.ta-expense-form__total{
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 10px;
-  margin-top: 0;
-}
-
-.ta-expense-form__splits{
-  display: grid;
-  gap: 6px;
-}
-
-.ta-expense-form__split-list{
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ta-expense-splitrow{
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-label.ta-expense-splitrow{
-  min-height: 44px;
-  cursor: pointer;
-}
-
-label.ta-expense-splitrow .ta-expense-splitrow__name{
-  flex: 1 1 6em;
-  min-width: 0;
-  font-size: 14px;
-}
-
-.ta-expense-splitrow input[type="checkbox"]{
-  flex: none;
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: inherit;
-}
-
-.ta-expense-splitrow__share{
-  margin-left: auto;
-  text-align: right;
-  overflow-wrap: anywhere;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.ta-expense-form__actions{
-  display: flex;
-  gap: 8px;
-}
-
-.ta-expense-dialog-desktop .ta-expense-form__actions{
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
-.ta-expense-dialog-desktop .ta-expense-form__actions .MuiButton-root{
-  min-width: 96px;
-}
-
 /* ══════════ 任务面板统一头部：左上关闭/返回 + 标题 + 右侧任务动作 ══════════
  * 适用：和 AI 改抽屉、存档面板、记一笔弹层、计划资料弹层。关闭/返回统一放左上，
  * 底部不再放通用「关闭」按钮，底部只留给该任务的提交类动作。 */
@@ -9735,92 +9349,6 @@ label.ta-expense-splitrow .ta-expense-splitrow__name{
     border-radius: 10px;
     background: var(--card);
   }
-}
-
-/* ══════════ 手机端记账「记一笔」：底部抽屉（拖动条 + 单一滚动内容 + 固定操作条） ══════════ */
-.ta-expense-drawer.MuiDrawer-paper{
-  display: flex;
-  flex-direction: column;
-  max-height: 92dvh;
-  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  overflow: hidden;
-  background: var(--bg);
-  box-shadow: var(--shadow-lg);
-}
-
-.ta-expense-drawer .ta-expense-dialog__content.MuiDialogContent-root{
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  overscroll-behavior: contain;
-  padding: 0;
-}
-
-.ta-expense-drawer .ta-expense-form{
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  background: var(--bg);
-}
-
-.ta-expense-drawer .ta-expense-form__body{
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  padding: 14px 16px 20px;
-  scrollbar-width: none;
-}
-
-.ta-expense-drawer .ta-expense-form__body::-webkit-scrollbar{
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.ta-expense-drawer .ta-expense-form__actions{
-  flex: none;
-  position: static;
-  margin: 0 !important;
-  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-  background: var(--card);
-  border-top: 1px solid var(--line);
-}
-
-.ta-expense-drawer .ta-expense-form__actions .MuiButton-root{
-  flex: 1;
-  min-height: 46px;
-  border-radius: 12px;
-  font-size: 15px;
-  font-weight: 700;
-}
-
-/* ══════════ PC 记账对话框：底部操作条与表单字段对齐，不再顶到弹窗边缘 ══════════ */
-.ta-expense-dialog-desktop .ta-expense-form__actions{
-  display: flex;
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  justify-content: flex-end;
-  gap: 8px;
-  margin: 16px -24px 0 !important;
-  padding: 12px 24px 18px;
-  background: var(--card);
-  border-top: 1px solid var(--line);
-}
-
-.ta-expense-dialog-desktop .ta-expense-form__actions .MuiButton-root{
-  min-width: 96px;
-  min-height: 40px;
-}
-
-.ta-expense-dialog-desktop .ta-expense-dialog__title.MuiDialogTitle-root{
-  padding: 14px 20px 8px 14px;
 }
 
 /* ══════════ 添加地点 · 已有地点建议（可滚动，地点再多也不撑破弹层） ══════════ */
