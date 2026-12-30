@@ -1,19 +1,64 @@
+import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { createDatabase } from '../src/db/connection.js';
 import { seedBoundPlan } from './helpers/boundPlan.js';
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
 
+const PG_URL = process.env.TEST_DATABASE_URL?.trim() ?? '';
+const DRIVERS: ('SQLite' | 'PostgreSQL')[] = PG_URL ? ['SQLite', 'PostgreSQL'] : ['SQLite'];
+
 let harness: Harness | undefined;
+let cleanupSchema: (() => Promise<void>) | undefined;
 
 afterEach(async () => {
-  await harness?.cleanup();
-  harness = undefined;
+  try {
+    await harness?.cleanup();
+  } finally {
+    harness = undefined;
+    const cleanup = cleanupSchema;
+    cleanupSchema = undefined;
+    await cleanup?.();
+  }
 });
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-async function setup(bound = false) {
-  const dbHarness = await createHarness();
+async function isolatedPostgresUrl(): Promise<string> {
+  const url = new URL(PG_URL);
+  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
+    throw new Error('TEST_DATABASE_URL 必须使用 PostgreSQL');
+  }
+  const schema = `invite_preview_${randomUUID().replaceAll('-', '')}`;
+  const admin = createDatabase(url.href, { max: 1 });
+  try {
+    // pg_trgm 是数据库级扩展，与默认 schema 中的 PG 集成测试共用；业务表只在用例 schema 中迁移。
+    await admin.transaction(async (tx) => {
+      // 与 runMigrations 使用同一咨询锁，避免并行安装扩展。
+      await tx.query('SELECT pg_advisory_xact_lock(?, ?)', [20261217, 3576524]);
+      await tx.exec('CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public');
+      await tx.exec(`CREATE SCHEMA ${schema}`);
+    });
+  } catch (error) {
+    await admin.close();
+    throw error;
+  }
+  cleanupSchema = async () => {
+    try {
+      await admin.exec(`DROP SCHEMA ${schema} CASCADE`);
+    } finally {
+      await admin.close();
+    }
+  };
+  const options = url.searchParams.get('options') ?? '';
+  url.searchParams.set('options', `${options} -c search_path=${schema},public`.trim());
+  return url.href;
+}
+
+async function setup(driver: (typeof DRIVERS)[number], bound = false) {
+  const dbHarness = driver === 'PostgreSQL'
+    ? await createHarness({ config: { databaseUrl: await isolatedPostgresUrl() } })
+    : await createHarness();
   harness = dbHarness;
   const owner = await registerUser(dbHarness, 'owner@example.com');
   const guest = await registerUser(dbHarness, 'guest@example.com');
@@ -50,8 +95,8 @@ async function setup(bound = false) {
     async snapshot(invitationId: string) {
       const { rows } = await dbHarness.db.query(
         `SELECT p.revision, p.updated_at, p.public_roster_json, p.deleted_at, i.use_count,
-                (SELECT COUNT(*) FROM plan_members WHERE plan_id = p.id) AS members,
-                (SELECT COUNT(*) FROM plan_member_accounts WHERE plan_id = p.id) AS account_links,
+                CAST((SELECT COUNT(*) FROM plan_members WHERE plan_id = p.id) AS INTEGER) AS members,
+                CAST((SELECT COUNT(*) FROM plan_member_accounts WHERE plan_id = p.id) AS INTEGER) AS account_links,
                 (SELECT COUNT(*) FROM audit_log) AS audits,
                 (SELECT COUNT(*) FROM sync_ops WHERE plan_id = p.id) AS sync_ops,
                 (SELECT l.library_seq FROM plan_libraries l
@@ -80,9 +125,9 @@ function expectNoDisclosure(
   expect(response.text).not.toContain(title);
 }
 
-describe('团队邀请预览鉴权', () => {
+describe.each(DRIVERS)('%s · 团队邀请预览鉴权', (driver) => {
   it('未登录不能预览或接受，未知邀请的 GET/POST 分别返回 LINK_EXPIRED/NOT_FOUND', async () => {
-    const ctx = await setup();
+    const ctx = await setup(driver);
     const { token, id } = await ctx.invite();
     const before = await ctx.snapshot(id);
     const api = harness!.request();
@@ -101,12 +146,15 @@ describe('团队邀请预览鉴权', () => {
   });
 });
 
-describe.each([
+const PLAN_CASES = [
   { mode: '未绑定', bound: false, title: '仅邀请对象可见的计划', role: 'participant' },
   { mode: '已绑定', bound: true, title: '命令层测试计划', role: 'admin' },
-] as const)('$mode 计划的邀请', ({ bound, title, role }) => {
+] as const;
+const DRIVER_PLAN_CASES = DRIVERS.flatMap((driver) => PLAN_CASES.map((plan) => ({ driver, ...plan })));
+
+describe.each(DRIVER_PLAN_CASES)('$driver · $mode 计划的邀请', ({ driver, bound, title, role }) => {
   it('重复预览仅返回计划名和邀请角色；接受才写入成员、次数与版本；已加入不再披露', async () => {
-    const ctx = await setup(bound);
+    const ctx = await setup(driver, bound);
     const { token, id } = await ctx.invite(role, 2);
     const before = await ctx.snapshot(id);
     expect(before).toMatchObject({ use_count: 0, members: 1, account_links: 1 });
@@ -139,7 +187,7 @@ describe.each([
   });
 
   it('预览后过期，GET 和 POST 均拒绝且不写入', async () => {
-    const ctx = await setup(bound);
+    const ctx = await setup(driver, bound);
     const { token, id } = await ctx.invite();
     await ctx.preview(token).expect(200);
     await ctx.db.exec('UPDATE invitations SET expires_at = ? WHERE id = ?', ['2000-01-01T00:00:00.000Z', id]);
@@ -151,7 +199,7 @@ describe.each([
   });
 
   it('预览不保留名额，另一账号用完后 GET 和 POST 都拒绝且不写入', async () => {
-    const ctx = await setup(bound);
+    const ctx = await setup(driver, bound);
     const other = await registerUser(harness!, 'other@example.com');
     const { token, id } = await ctx.invite();
     await ctx.preview(token).expect(200);
@@ -166,7 +214,7 @@ describe.each([
   });
 
   it('预览后计划进入回收站，GET 不披露且 POST 不允许加入', async () => {
-    const ctx = await setup(bound);
+    const ctx = await setup(driver, bound);
     const { token, id } = await ctx.invite();
     await ctx.preview(token).expect(200);
     await ctx.deletePlan();
