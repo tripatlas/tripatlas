@@ -62,6 +62,7 @@ import {
   type ShareLinkMeta,
 } from '@tripatlas/core/contracts';
 import type { MobileOnlineSnapshot } from './onlineRuntime.js';
+import type { LocalUiServices } from './sharedServices.js';
 
 type Transport = Pick<SyncTransport, 'send'>;
 type Query = Record<string, string>;
@@ -79,6 +80,7 @@ export interface RemoteOnlineExtensionServices {
   readonly share: OnlineServices['share'];
   readonly mcp: OnlineServices['mcp'];
   readonly collaboration: OnlineCollaborationServices;
+  readonly listMemberDirectory: (planId: string) => Promise<ReadonlyMap<string, boolean>>;
 }
 
 const FALLBACK_CHANNELS: AiChannels = {
@@ -661,7 +663,25 @@ export function createRemoteOnlineServices(
       ),
   };
 
-  return { ai, admin, share, mcp, collaboration };
+  async function listMemberDirectory(planId: string): Promise<ReadonlyMap<string, boolean>> {
+    const account = getSnapshot().session.user.id;
+    const raw = await call<unknown>('GET', `/api/plans/${encodeURIComponent(planId)}/members`);
+    const snapshot = getSnapshot();
+    if (!snapshot.remoteActive || snapshot.session.user.id !== account || !Array.isArray(raw)) {
+      throw new OnlineApiError(502, '未能确认当前计划成员的账号状态');
+    }
+    const directory = new Map<string, boolean>();
+    for (const entry of raw) {
+      const { id, plan_id, is_anonymous } = asRecord(entry);
+      if (typeof id !== 'string' || !id || plan_id !== planId || typeof is_anonymous !== 'boolean' || directory.has(id)) {
+        throw new OnlineApiError(502, '成员目录响应格式无效');
+      }
+      directory.set(id, is_anonymous);
+    }
+    return directory;
+  }
+
+  return { ai, admin, share, mcp, collaboration, listMemberDirectory };
 }
 
 /** 按在线态在远程实现与本地实现之间切换（共享域始终走本地）。 */
@@ -683,11 +703,16 @@ function switchable<T extends object>(remote: T, local: T, isRemoteActive: () =>
  * @param isRemoteActive 运行时是否处于统一账号的在线激活态。
  */
 export function composeOnlineServices(
-  local: OnlineServices,
+  local: OnlineServices & Partial<Pick<LocalUiServices, 'listMembersWithDirectory'>>,
   remote: RemoteOnlineExtensionServices,
   isRemoteActive: () => boolean,
 ): OnlineServices {
   const share = switchable(remote.share, local.share, isRemoteActive);
+  const sync = local.sync;
+  const canOpenPlan = async (planId: string): Promise<boolean> => {
+    const plan = await local.plans.getPlanRecord(planId);
+    return Boolean(plan && !plan.deleted_at);
+  };
   return {
     ...local,
     ai: switchable(remote.ai, local.ai, isRemoteActive),
@@ -702,6 +727,11 @@ export function composeOnlineServices(
     },
     members: {
       ...local.members,
+      listMembers: (planId, options) =>
+        options?.refreshAccountDirectory && isRemoteActive() && local.listMembersWithDirectory
+          ? local.listMembersWithDirectory(planId, () =>
+              isRemoteActive() ? remote.listMemberDirectory(planId) : Promise.resolve(undefined))
+          : local.members.listMembers(planId),
       inviteMember: (planId: string, role: MemberRole) =>
         isRemoteActive()
           ? remote.collaboration.inviteMember(planId, role)
@@ -714,6 +744,15 @@ export function composeOnlineServices(
         isRemoteActive()
           ? remote.collaboration.acceptInvitation(token)
           : local.members.acceptInvitation(token),
+      ...(sync ? {
+        prepareInvitedPlan: async (planId: string): Promise<boolean> => {
+          if (await canOpenPlan(planId)) return true;
+          if (!isRemoteActive()) return false;
+          // 首次共享发现失败不一定反映在 pass 的 failure 中，打开前以本地读模型为准。
+          await sync.syncNow({ reason: 'manual' });
+          return canOpenPlan(planId);
+        },
+      } : {}),
       updateMemberRole: (planId: string, memberId: string, role: MemberRole) =>
         isRemoteActive() && remote.collaboration.updateMemberRole
           ? remote.collaboration.updateMemberRole(planId, memberId, role)

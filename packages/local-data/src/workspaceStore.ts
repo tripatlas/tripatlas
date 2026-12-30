@@ -35,6 +35,7 @@ import type {
   WorkspaceStore,
 } from '@tripatlas/core';
 import type { SqliteDriver, SqliteExecutor } from './driver.js';
+import { isAnonymousMemberDirectoryKey, recordAnonymousMemberDirectory } from './anonymousMemberDirectory.js';
 import { createSqliteOperatorBindingForExecutor } from './operatorBinding.js';
 import {
   BACKUP_TABLES,
@@ -486,6 +487,9 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
             member.contactValue ?? null,
           ],
         );
+        if (!member.userId && member.role !== 'owner') {
+          await recordAnonymousMemberDirectory(store.meta, member.planId, new Map([[member.id, true]]));
+        }
       },
       async update(member: MemberView): Promise<void> {
         await executor.execute(
@@ -932,6 +936,7 @@ export function createSqliteBackupPort(
           const select = columns.map((column) => `"${column}"`).join(', ');
           collected[table] = (await tx.query<Row>(`SELECT ${select} FROM "${table}"`)).map(normalizeBackupDeletedAt);
         }
+        collected['meta'] = collected['meta']!.filter((row) => !isAnonymousMemberDirectoryKey(row['key']));
         // 备份导出剥离账号 ID：owner_user_id 归一为本地占位，账号链接表清空账号与联系方式。
         if (collected['plans']) {
           collected['plans'] = collected['plans'].map((row) => ({ ...row, owner_user_id: 'local-owner' }));
@@ -999,6 +1004,7 @@ export function createSqliteBackupPort(
       for (const table of BACKUP_TABLES) {
         tables[table] = tables[table].map((row) => normalizeBackupDeletedAt({ ...row }));
       }
+      tables.meta = tables.meta.filter((row) => !isAnonymousMemberDirectoryKey(row['key']));
 
       // 恢复时防御性剥离账号链接信息（导出已剥离，此处对导入内容再次强制）。
       const hasOwn = (row: Row, column: string): boolean => Object.prototype.hasOwnProperty.call(row, column);

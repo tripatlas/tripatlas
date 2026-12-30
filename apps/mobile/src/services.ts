@@ -60,7 +60,9 @@ import {
   resolveMobileUpdateSources,
 } from './adapters/appUpdate.js';
 import { createMobileAppHandoffService } from './appHandoff.js';
-import { createMobileOnlineRuntime,
+import {
+  createMobileOnlineRuntime,
+  serializeMobileSyncPasses,
   type MobileOnlineRuntime,
 } from './onlineRuntime.js';
 
@@ -365,26 +367,24 @@ export async function createMobileServices(log: (line: string) => void): Promise
   } catch (error) {
     log(`sync.startup.prepare.failed=${safeMessage(error)}`);
   }
-  const sync = bindTransportToSyncPort(
-    createSyncPort({
-      driver: workspaceDriver,
-      coordinator,
-      boundCommands,
-      transport: syncTransport,
-      credentials,
-      maintenance,
-      attachmentFiles: files,
-      store: workspaceStore,
-      operatorBinding,
-      clock,
-      instanceId,
-      ...(credentialSpaceId ? { spaceId: credentialSpaceId } : {}),
-      deviceBindingRegistry: spaceRegistry,
-      workspaceReset,
-      clientVersion: MOBILE_APP_VERSION,
-    }),
-    syncTransport,
-  );
+  const localSync = createSyncPort({
+    driver: workspaceDriver,
+    coordinator,
+    boundCommands,
+    transport: syncTransport,
+    credentials,
+    maintenance,
+    attachmentFiles: files,
+    store: workspaceStore,
+    operatorBinding,
+    clock,
+    instanceId,
+    ...(credentialSpaceId ? { spaceId: credentialSpaceId } : {}),
+    deviceBindingRegistry: spaceRegistry,
+    workspaceReset,
+    clientVersion: MOBILE_APP_VERSION,
+  });
+  const sync = serializeMobileSyncPasses(bindTransportToSyncPort(localSync, syncTransport));
   const workspaceInfo = await app.workspace.info();
   log(`workspace.info id=${workspaceInfo.id}`);
   const aiConfig = await app.ai.getConfig();

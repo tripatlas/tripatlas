@@ -4,10 +4,11 @@ import {
   type SyncTransport,
   type SyncTransportRequest,
   type SyncTransportResponse,
+  type SyncPassResultView,
 } from '@tripatlas/core';
 import { OnlineApiError, type OnlineServices } from '@tripatlas/core/contracts';
 import { createCapabilityProfile } from '@tripatlas/core';
-import type { MobileOnlineSnapshot } from '../src/onlineRuntime.js';
+import { serializeMobileSyncPasses, type MobileOnlineSnapshot } from '../src/onlineRuntime.js';
 import {
   composeOnlineServices,
   createRemoteOnlineServices,
@@ -106,6 +107,57 @@ describe('移动远程在线扩展适配器', () => {
     expect(error).toBeInstanceOf(OnlineApiError);
     expect(error).toMatchObject({ status: 0, code: 'NETWORK_UNAVAILABLE' });
     expect(calls).toHaveLength(1);
+  });
+
+  it('接受只提交一次；共享副本准备等待新一轮同步，且只有本地工作区能读到计划才就绪', async () => {
+    const { transport, calls } = createTransport(() => ({
+      status: 200,
+      json: { id: 'm9', plan_id: 'p9', display_name: '小林', role: 'participant' },
+    }));
+    const remote = createRemoteOnlineServices({ transport, getSnapshot: () => snapshot(true) });
+    const idle: SyncPassResultView = {
+      outcome: 'idle', pushedOps: 0, acceptedAcks: 0, pulledOps: 0,
+      cursorLibrarySeq: 0, changedPlanIds: [], failure: null,
+    };
+    const foreground = Promise.withResolvers<SyncPassResultView>();
+    const foregroundStarted = Promise.withResolvers<void>();
+    const plan = { id: 'p9', title: '青海湖行程' };
+    let localPlan: typeof plan | undefined;
+    const syncNow = vi.fn(async () => idle)
+      .mockImplementationOnce(() => {
+        foregroundStarted.resolve();
+        return foreground.promise;
+      })
+      .mockResolvedValueOnce(idle) // 首次共享发现没有失败信息，副本仍可能缺失。
+      .mockImplementationOnce(async () => {
+        localPlan = plan;
+        return { ...idle, outcome: 'pulled', changedPlanIds: ['p9'] };
+      });
+    const getPlanRecord = vi.fn(async (id: string) => (localPlan?.id === id ? localPlan : undefined));
+    const local = {
+      plans: { getPlanRecord }, members: {}, share: remote.share,
+      ai: remote.ai, mcp: remote.mcp, admin: remote.admin,
+      sync: { syncNow },
+    } as unknown as OnlineServices;
+    const sync = serializeMobileSyncPasses(local.sync!);
+    const requestSync = vi.spyOn(sync, 'syncNow');
+    const composed = composeOnlineServices({ ...local, sync }, remote, () => true);
+
+    const inFlight = composed.sync!.syncNow({ reason: 'foreground' });
+    await foregroundStarted.promise;
+    const member = await composed.members.acceptInvitation('tok/123');
+    expect(member.plan_id).toBe('p9');
+    const pending = composed.members.prepareInvitedPlan!(member.plan_id);
+    await vi.waitFor(() => expect(requestSync).toHaveBeenNthCalledWith(2, { reason: 'manual' }));
+    expect(syncNow).toHaveBeenCalledExactlyOnceWith({ reason: 'foreground' });
+    foreground.reject(new Error('旧同步失败'));
+    await expect(inFlight).rejects.toThrow('旧同步失败');
+    await expect(pending).resolves.toBe(false);
+
+    await expect(composed.members.prepareInvitedPlan!(member.plan_id)).resolves.toBe(true);
+    await expect(composed.plans.getPlanRecord('p9')).resolves.toMatchObject({ title: '青海湖行程' });
+    expect(syncNow.mock.calls).toEqual([[{ reason: 'foreground' }], [{ reason: 'manual' }], [{ reason: 'manual' }]]);
+    expect(calls).toEqual([expect.objectContaining({ method: 'POST', path: '/api/invitations/tok%2F123/accept' })]);
   });
 
   it('激活后携带统一会话，并按服务端线协议映射 AI、MCP、管理与分享请求', async () => {

@@ -21,6 +21,7 @@ export {
 export { recoverAttachmentRestore } from './attachmentRestore.js';
 export { createSqliteWorkspaceReset, type SqliteWorkspaceReset } from './workspaceReset.js';
 export { createSqliteOperatorBindingProvider, createSqliteOperatorBindingForExecutor } from './operatorBinding.js';
+export { readConfirmedAnonymousMembers, recordAnonymousMemberDirectory } from './anonymousMemberDirectory.js';
 export {
   createSqliteSyncedWorkspaceStore,
   type SyncedWorkspaceStoreOptions,

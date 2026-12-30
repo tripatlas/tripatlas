@@ -18,7 +18,7 @@ import { OnlineApiError, useOnlineServices, type OnlineMember } from './services
 type InvitationState =
   | { phase: 'loading' }
   | { phase: 'ready' | 'accepting'; preview: InvitationPreview }
-  | { phase: 'joined'; member: OnlineMember }
+  | { phase: 'joined'; member: OnlineMember; plan: 'syncing' | 'unavailable' | 'ready' }
   | { phase: 'error'; message: string; retry?: boolean };
 
 const unsupported = '当前服务端不支持邀请预览，请联系管理员升级服务端';
@@ -58,7 +58,7 @@ function InviteAcceptance({ token }: { token: string }): JSX.Element {
   const { members } = useOnlineServices();
   const [state, setState] = useState<InvitationState>({ phase: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const submitting = useRef(false);
+  const operation = useRef<symbol | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -82,20 +82,51 @@ function InviteAcceptance({ token }: { token: string }): JSX.Element {
       }
     }
     void load();
-    return () => { active = false; };
+    return () => {
+      active = false;
+      operation.current = null;
+    };
   }, [attempt, members, token]);
 
-  const accept = async (): Promise<void> => {
-    if (state.phase !== 'ready' || submitting.current) return;
-    submitting.current = true;
-    setState({ phase: 'accepting', preview: state.preview });
-    try {
-      setState({ phase: 'joined', member: await members.acceptInvitation(token) });
-    } catch (cause) {
-      setState(failure(cause, true));
-    } finally {
-      submitting.current = false;
+  const prepareJoinedPlan = async (member: OnlineMember): Promise<void> => {
+    if (operation.current !== null) return;
+    if (!members.prepareInvitedPlan) {
+      setState({ phase: 'joined', member, plan: 'ready' });
+      return;
     }
+    const request = Symbol();
+    operation.current = request;
+    setState({ phase: 'joined', member, plan: 'syncing' });
+    let ready = false;
+    try {
+      ready = await members.prepareInvitedPlan(member.plan_id);
+    } catch {
+      // 同步出错不改变服务端已经确认的加入结果。
+    }
+    if (operation.current === request) {
+      operation.current = null;
+      setState({ phase: 'joined', member, plan: ready ? 'ready' : 'unavailable' });
+    }
+  };
+
+  const accept = async (): Promise<void> => {
+    if (state.phase !== 'ready' || operation.current !== null) return;
+    const request = Symbol();
+    operation.current = request;
+    setState({ phase: 'accepting', preview: state.preview });
+    let member: OnlineMember;
+    try {
+      member = await members.acceptInvitation(token);
+    } catch (cause) {
+      if (operation.current === request) {
+        operation.current = null;
+        setState(failure(cause, true));
+      }
+      return;
+    }
+    if (operation.current !== request) return;
+    operation.current = null;
+    await prepareJoinedPlan(member);
   };
 
   return (
@@ -119,15 +150,28 @@ function InviteAcceptance({ token }: { token: string }): JSX.Element {
           <div data-testid="invite-accepted">
             <div role="status" className="ta-notice ta-notice--info" style={{ marginBottom: 16 }}>
               已加入计划，你的身份是「{state.member.display_name}」。
+              {state.plan === 'syncing' && '正在同步计划到此设备…'}
             </div>
-            <Button
-              component={Link}
-              to={`/plans/${encodeURIComponent(state.member.plan_id)}`}
-              variant="contained"
-              data-testid="invite-open-plan"
-            >
-              打开旅行计划
-            </Button>
+            {state.plan === 'unavailable' && (
+              <>
+                <div role="alert" className="ta-notice ta-notice--danger">
+                  计划尚未同步到此设备，请检查连接后重试同步，无需再次接受邀请。
+                </div>
+                <Button variant="outlined" sx={{ mt: 2 }} onClick={() => void prepareJoinedPlan(state.member)}>
+                  重试同步
+                </Button>
+              </>
+            )}
+            {state.plan === 'ready' && (
+              <Button
+                component={Link}
+                to={`/plans/${encodeURIComponent(state.member.plan_id)}`}
+                variant="contained"
+                data-testid="invite-open-plan"
+              >
+                打开旅行计划
+              </Button>
+            )}
           </div>
         )}
         {(state.phase === 'ready' || state.phase === 'accepting') && (

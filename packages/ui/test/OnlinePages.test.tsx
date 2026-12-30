@@ -70,6 +70,16 @@ function renderInvitation(services: OnlineServices) {
   );
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('在线共享页面通过注入服务完成用例', () => {
   it('新建计划只输入名称即调用 plans.createPlan 并跳转资料页', async () => {
     const services = makeServices();
@@ -148,6 +158,53 @@ describe('在线共享页面通过注入服务完成用例', () => {
     expect(ok.members.acceptInvitation).toHaveBeenCalledWith('tok_123');
     expect(screen.getByTestId('invite-open-plan').getAttribute('href')).toBe('/plans/plan-9');
 
+  });
+
+  it('接受邀请成功后等本地副本，失败保留已加入状态，重试同步不再次接受', async () => {
+    const firstSync = deferred<boolean>();
+    const retrySync = deferred<boolean>();
+    const prepareInvitedPlan = vi.fn<(planId: string) => Promise<boolean>>()
+      .mockReturnValueOnce(firstSync.promise)
+      .mockReturnValueOnce(retrySync.promise);
+    const services = makeServices({ members: { prepareInvitedPlan } });
+    renderInvitation(services);
+    fireEvent.click(await screen.findByTestId('invite-accept'));
+    const accepted = await screen.findByTestId('invite-accepted');
+    expect(accepted.textContent).toContain('已加入计划');
+    expect(accepted.textContent).toContain('正在同步计划');
+    expect(screen.queryByTestId('invite-open-plan')).toBeNull();
+    expect(prepareInvitedPlan).toHaveBeenCalledExactlyOnceWith('plan-9');
+
+    await act(async () => firstSync.reject(new Error('网络断开')));
+    expect(screen.getByRole('alert').textContent).toContain('无需再次接受邀请');
+    expect(screen.queryByTestId('invite-error')).toBeNull();
+    expect(screen.queryByTestId('invite-accept')).toBeNull();
+    expect(screen.queryByTestId('invite-open-plan')).toBeNull();
+    const retry = screen.getByRole('button', { name: '重试同步' });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(prepareInvitedPlan).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('invite-open-plan')).toBeNull();
+    await act(async () => retrySync.resolve(true));
+    expect(screen.getByTestId('invite-open-plan').getAttribute('href')).toBe('/plans/plan-9');
+    expect(services.members.acceptInvitation).toHaveBeenCalledExactlyOnceWith('tok_123');
+    expect(services.members.previewInvitation).toHaveBeenCalledTimes(1);
+  });
+
+  it('切换邀请后，旧副本同步结果不会替换当前确认页', async () => {
+    const pending = deferred<boolean>();
+    const prepareInvitedPlan = vi.fn(() => pending.promise);
+    const services = makeServices({ members: { prepareInvitedPlan } });
+    renderInvitation(services);
+    fireEvent.click(await screen.findByTestId('invite-accept'));
+    expect(await screen.findByText(/正在同步计划/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: '前往邀请 B' }));
+    expect(await screen.findByTestId('invite-accept')).toBeTruthy();
+    await act(async () => pending.resolve(false));
+    expect(screen.getByTestId('invite-accept')).toBeTruthy();
+    expect(screen.queryByTestId('invite-accepted')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(services.members.acceptInvitation).toHaveBeenCalledExactlyOnceWith('tok_123');
   });
 
   it.each([

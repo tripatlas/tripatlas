@@ -50,6 +50,7 @@ import {
   type OnlineSyncConflict,
   type OnlineSyncConflictResolution,
 } from '@tripatlas/core/contracts';
+import { readConfirmedAnonymousMembers, recordAnonymousMemberDirectory } from '@tripatlas/local-data';
 
 /** 适配器依赖：核心工作空间、底层仓储（草稿写入）与可选同步端口。 */
 export interface LocalUiServicesDeps {
@@ -58,6 +59,14 @@ export interface LocalUiServicesDeps {
   sync?: SyncPort;
   /** 注册表切换后、宿主重载前，旧服务仍指向原来的数据库。 */
   openedSpace?: { id: string; readActiveId: () => Promise<string | null> };
+}
+
+/** 远端目录只补成员类型，列表与其他字段仍以本地投影为准。 */
+export interface LocalUiServices extends OnlineServices {
+  listMembersWithDirectory(
+    planId: string,
+    readDirectory: () => Promise<ReadonlyMap<string, boolean> | undefined>,
+  ): ReturnType<OnlineServices['members']['listMembers']>;
 }
 
 const DRAFT_TTL_MS = DRAFT_TTL_DAYS * 86_400_000;
@@ -123,7 +132,7 @@ function toUiPlan(plan: Plan, syncBound = false): import('@tripatlas/core/contra
   };
 }
 
-function toUiMember(member: MemberView): import('@tripatlas/core/contracts').Member {
+function toUiMember(member: MemberView, isAnonymous: boolean): import('@tripatlas/core/contracts').Member {
   return {
     id: member.id,
     user_id: member.userId ?? '',
@@ -133,7 +142,7 @@ function toUiMember(member: MemberView): import('@tripatlas/core/contracts').Mem
     contact: member.contactType,
     joined_at: member.joinedAt,
     status: member.status === 'left' ? 'exited' : 'active',
-    is_anonymous: !member.userId,
+    is_anonymous: isAnonymous,
     seq: member.seq,
   };
 }
@@ -306,7 +315,7 @@ function newId(prefix: string): string {
 }
 
 /** 创建本地共享 UI 服务实现。 */
-export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUiServicesDeps): OnlineServices {
+export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUiServicesDeps): LocalUiServices {
   async function withOpenedSpace<T>(run: () => Promise<T>): Promise<T> {
     if (openedSpace && await openedSpace.readActiveId() !== openedSpace.id) {
       throw new Error('当前空间已变化，请重新打开应用后再操作。');
@@ -316,6 +325,7 @@ export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUi
   const localStore = new Map<string, string>();
   const sessionStore = new Map<string, string>();
   const aiJobs = new Map<string, AiGenerationJob>();
+  const pendingMemberDirectories = new Map<string, symbol>();
 
   async function isSyncBoundPlan(planId: string): Promise<boolean> {
     if (!sync) return false;
@@ -550,12 +560,57 @@ export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUi
     },
   };
 
+  async function isBoundMemberDirectory(planId: string): Promise<boolean> {
+    if (!store.operatorBinding) return isSyncBoundPlan(planId);
+    const binding = await store.operatorBinding();
+    return binding.state === 'bound' || Object.hasOwn(binding.sharedMemberIdByPlan ?? {}, planId);
+  }
+
+  async function listMembersWithDirectory(
+    planId: string,
+    readDirectory?: () => Promise<ReadonlyMap<string, boolean> | undefined>,
+  ): ReturnType<OnlineServices['members']['listMembers']> {
+    return withOpenedSpace(async () => {
+      const localMembers = (await app.members.list(planId)).filter((member) => member.status !== 'left');
+      if (localMembers.length === 0) return [];
+      if (!await isBoundMemberDirectory(planId)) {
+        return localMembers.map((member) => toUiMember(member, !member.userId));
+      }
+
+      // 个人库只同步成员档案，未带 userId 的条目并不一定是匿名成员。
+      const request = Symbol();
+      if (readDirectory) pendingMemberDirectories.set(planId, request);
+      try {
+        const directory = await readDirectory?.().catch(() => undefined);
+        return await withOpenedSpace(async () => {
+          if (directory && !await isBoundMemberDirectory(planId)) {
+            return (await app.members.list(planId))
+              .filter((member) => member.status !== 'left')
+              .map((member) => toUiMember(member, !member.userId));
+          }
+          const confirmed = directory && pendingMemberDirectories.get(planId) === request
+            ? await store.transaction((tx) => pendingMemberDirectories.get(planId) === request
+                ? recordAnonymousMemberDirectory(tx.meta, planId, directory)
+                : readConfirmedAnonymousMembers(tx.meta, planId))
+            : await readConfirmedAnonymousMembers(store.meta, planId);
+          return localMembers.map((member) => toUiMember(member, !member.userId && confirmed.has(member.id)));
+        });
+      } finally {
+        if (pendingMemberDirectories.get(planId) === request) pendingMemberDirectories.delete(planId);
+      }
+    });
+  }
+
+  async function assertLocalMemberEditable(planId: string, memberId: string): Promise<void> {
+    if (!await isBoundMemberDirectory(planId)) return;
+    const confirmed = await readConfirmedAnonymousMembers(store.meta, planId);
+    if (!confirmed.has(memberId)) {
+      throw new OnlineApiError(403, '该成员未确认为匿名成员，请联网后通过团队管理操作', 'FORBIDDEN');
+    }
+  }
+
   const members: OnlineServices['members'] = {
-    async listMembers(planId) {
-      return (await app.members.list(planId))
-        .filter((member) => member.status !== 'left')
-        .map(toUiMember);
-    },
+    listMembers: (planId) => listMembersWithDirectory(planId),
     async inviteMember() {
       return fallbackUnavailable('生成邀请链接');
     },
@@ -567,9 +622,11 @@ export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUi
     },
     async updateMemberRole(planId, memberId, role) {
       if (role === 'owner') throw new Error('请使用转移所有权，不能直接把成员改为拥有者');
+      await assertLocalMemberEditable(planId, memberId);
       await app.members.update(planId, memberId, { role });
     },
     async removeMember(planId, memberId) {
+      await assertLocalMemberEditable(planId, memberId);
       await app.members.remove(planId, memberId);
     },
     async addAnonymousMember(planId, input) {
@@ -582,6 +639,7 @@ export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUi
       }
     },
     async updateAnonymousMember(planId, memberId, patch) {
+      await assertLocalMemberEditable(planId, memberId);
       await app.members.update(planId, memberId, {
         ...(patch.displayName !== undefined ? { displayName: patch.displayName } : {}),
         ...(patch.role !== undefined ? { role: patch.role } : {}),
@@ -589,6 +647,7 @@ export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUi
       });
     },
     async removeAnonymousMember(planId, memberId) {
+      await assertLocalMemberEditable(planId, memberId);
       await app.members.remove(planId, memberId);
     },
   };
@@ -1113,6 +1172,7 @@ export function createLocalUiServices({ app, store, sync, openedSpace }: LocalUi
   return {
     plans,
     members,
+    listMembersWithDirectory,
     itinerary,
     expenses,
     drafts,

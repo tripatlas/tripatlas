@@ -169,8 +169,9 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
   /** 手机端「创建分享链接」选项多，用全屏弹窗避免键盘遮挡。 */
   const isMobile = useMediaQuery('(max-width:768px)');
   const { data: members, reload, error: membersError } = useAsyncData<Member[]>(
-    () => services.members.listMembers(planId),
+    () => services.members.listMembers(planId, { refreshAccountDirectory: true }),
     [planId, services],
+    active,
   );
   /** 可查看/导出行程的成员都能创建自己的分享链接；管理角色还能管理全部链接。 */
   const canShare = publicShareEnabled && Boolean(services.share) && permissions.can('itinerary:export');
@@ -182,9 +183,15 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
   );
   // 保活面板从其它分区切回时重新校验成员与分享链接。
   useActiveRefresh(active, () => {
-    reload();
     if (canShare) reloadLinks();
   });
+  useEffect(() => {
+    const sync = services.sync;
+    if (!active || !syncBound || typeof sync?.subscribe !== 'function') return undefined;
+    return sync.subscribe((event) => {
+      if (event.type === 'binding' || (event.type === 'data-changed' && event.planIds.includes(planId))) void reload();
+    });
+  }, [active, planId, reload, services.sync, syncBound]);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteRole, setInviteRole] = useState<MemberRole>('participant');
   /** 邀请链接生成结果（提交后展示、可复制；受邀者接受后才成为成员）。 */
@@ -640,7 +647,7 @@ export function TeamTab({ planId, permissions, syncBound = false, active = true 
               permissions.can('member:manage') &&
               member.role !== 'owner' &&
               member.status === 'active' &&
-              (member.is_anonymous || !collaborationEnabled);
+              member.is_anonymous === true;
             const showAccountActions =
               canManageMember &&
               member.status === 'active' &&

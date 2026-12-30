@@ -331,7 +331,7 @@ export interface SharedPlanServices {
 
 /** 共享成员域端口（不含账号邀请；本地匿名成员与在线已绑定成员共用）。 */
 export interface SharedMemberServices {
-  listMembers(planId: string): Promise<PlanMember[]>;
+  listMembers(planId: string, options?: { refreshAccountDirectory?: boolean }): Promise<PlanMember[]>;
   updateMemberRole(planId: string, memberId: string, role: MemberRole): Promise<void>;
   removeMember(planId: string, memberId: string, confirm?: boolean): Promise<void>;
   addAnonymousMember(
@@ -352,6 +352,8 @@ export interface OnlineCollaborationServices {
   /** 只读核对，不占用名额；接受时服务端仍需重新校验。 */
   previewInvitation(token: string): Promise<InvitationPreview>;
   acceptInvitation(token: string): Promise<OnlineMember>;
+  /** 本地优先宿主在接受之后准备可读取的计划副本；重试不再次提交接受。 */
+  prepareInvitedPlan?(planId: string): Promise<boolean>;
   /** 账号成员角色变更（已绑定/共享计划由服务端命令层处理）。 */
   updateMemberRole?(planId: string, memberId: string, role: MemberRole): Promise<void>;
   /** 移除账号成员（有未结清余额或账目无法确认时需二次确认）。 */

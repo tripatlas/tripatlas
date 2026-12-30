@@ -157,6 +157,19 @@ export function capabilityProfileKey(profile: CapabilityProfile): string {
   return [...profile.features].sort().join('|');
 }
 
+/** 串行化完整同步（含共享发现），避免较旧的发现结果覆盖刚拉取的副本。 */
+export function serializeMobileSyncPasses(sync: SyncPort): SyncPort {
+  let tail = Promise.resolve();
+  return {
+    ...sync,
+    syncNow(input) {
+      const pass = tail.then(() => sync.syncNow(input));
+      tail = pass.then(() => undefined, () => undefined);
+      return pass;
+    },
+  };
+}
+
 /** 创建移动端在线运行时。 */
 export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): MobileOnlineRuntime {
   const { sync, operatorBinding, transport, baseCapabilities, meta, log } = deps;

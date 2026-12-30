@@ -54,9 +54,10 @@ export function parseArgs(argv) {
     else if (arg === '--install') options.install = true;
     else if (arg === '--clear') options.clear = true;
     else if (arg === '--interrupt-cleanup') options.interruptCleanup = true;
+    else if (arg === '--invite') options.invite = true;
     else if (arg === '--allow-real-device') options.allowRealDevice = true;
     else if (arg === '--help' || arg === '-h') {
-      console.log('Usage: node scripts/sync-https-smoke.mjs [--serial-a <id>] [--serial-b <id>] [--port-a 9222] [--port-b 9223] [--apk <path>] [--install] [--clear] [--interrupt-cleanup] [--allow-real-device]');
+      console.log('Usage: node scripts/sync-https-smoke.mjs [--serial-a <id>] [--serial-b <id>] [--port-a 9222] [--port-b 9223] [--apk <path>] [--install] [--clear] [--interrupt-cleanup | --invite] [--allow-real-device]');
       process.exit(0);
     } else {
       throw new Error(`未知参数：${arg}`);
@@ -1030,13 +1031,74 @@ async function launchApp(serial, port, { apk, install, clear, allowRealDevice = 
   return { pid, cdp };
 }
 
+/** 双账号独立场景。用应用内路由传递邀请，不测试系统外链唤起。 */
+async function checkInvitation(server, owner, guest, email, password, title, record) {
+  const guestEmail = `guest-${email}`;
+  const registration = await server.apiRequest('POST', '/api/auth/register', {
+    email: guestEmail, password, display_name: '受邀成员',
+  });
+  record('注册独立的受邀账号', registration.status === 201);
+  await owner.createPlan(title);
+  for (const device of [owner, guest]) {
+    await device.connectAndLogin(server.emulatorUrl, device === owner ? email : guestEmail, password, `手机${device.name}`);
+    await device.beginBindPreview();
+    await device.confirmBindSuccess();
+    await device.gotoPlans();
+  }
+  const [{ id: planId }] = queryServer(server, 'SELECT id FROM plans WHERE name = ?', [title]);
+  const members = () => queryServer(server, 'SELECT member_id, role FROM plan_members WHERE plan_id = ?', [planId]);
+  const team = (device) => device.evaluate(`location.hash = ${js(`#/plans/${planId}/team`)}; true`);
+  await team(owner);
+  await owner.clickSelector('[data-testid="invite-member"]');
+  await owner.clickSelector('[data-testid="generate-invite-link"]');
+  const link = await owner.waitFor(`document.querySelector('[data-testid="invite-link"] .ta-notice__body')?.innerText`, '生成邀请链接');
+  const route = link.match(/\/invite\/[^?#\s]+/)?.[0];
+  record('A 生成计划邀请', Boolean(route));
+  await owner.clickSelector('[data-testid="invite-close"]');
+  await guest.evaluate(`location.hash = ${js(`#${route}`)}; true`);
+  const preview = await guest.waitFor(`document.querySelector('[data-testid="invite-preview"]')?.innerText`, '邀请预览');
+  record('B 预览计划和角色，尚未入组', preview.includes(title) && preview.includes('参与') && members().length === 1);
+  await guest.clickSelector('[data-testid="invite-accept"]');
+  await guest.clickSelector('[data-testid="invite-open-plan"]');
+  await guest.waitText(title);
+  const memberId = members().find((row) => row.role === 'participant')?.member_id;
+  record('B 接受后直接打开共享计划', Boolean(memberId) && members().length === 2);
+  await owner.gotoPlans();
+  await owner.syncNowAndWait();
+  await owner.gotoPlans();
+  await team(owner);
+  const row = js(`[data-testid="member-row-${memberId}"]`);
+  const roleControl = `document.querySelector(${row})?.querySelector('[role="combobox"]')`;
+  await owner.waitFor(`Boolean(${roleControl})`, '账号成员可调整角色');
+  record('A 识别账号成员，未误标匿名', !(await owner.evaluate(`document.querySelector(${row}).innerText`)).includes('匿名'));
+  for (const role of ['admin', 'participant']) {
+    await owner.evaluate(`${roleControl}.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))`);
+    await owner.clickSelector(`[role="option"][data-value="${role}"]`);
+    await waitForServer(() => members().some((m) => m.member_id === memberId && m.role === role), `A 修改角色为 ${role}`);
+    await guest.gotoPlans();
+    await guest.syncNowAndWait();
+    await guest.gotoPlans();
+    await team(guest);
+    const label = role === 'admin' ? '管理' : '参与';
+    await guest.waitFor(`document.querySelector(${row})?.innerText.includes(${js(label)})`, `B 本人角色为${label}`);
+    const canInvite = await guest.evaluate(`Boolean(document.querySelector('[data-testid="invite-member"]'))`);
+    record(`B 切换为${label}后邀请权限一致`, canInvite === (role === 'admin'));
+  }
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
+  if (options.invite && (!options.clear || options.interruptCleanup)) {
+    throw new Error('--invite 需要 --clear 且不能与 --interrupt-cleanup 合用');
+  }
   if (!options.serialA || !options.serialB || options.serialA === options.serialB || options.portA === options.portB) {
     throw new Error('双端冒烟需要不同的设备序列号和不同的 CDP 端口');
   }
   requireSmokeDevice(options.serialA, options.allowRealDevice === true, 'HTTPS 同步冒烟安装、清空与应用写入');
   requireSmokeDevice(options.serialB, options.allowRealDevice === true, 'HTTPS 同步冒烟安装、清空与应用写入');
+  if (options.invite && [options.serialA, options.serialB].some((serial) => adb(serial, ['shell', 'getprop', 'ro.kernel.qemu']).trim() !== '1')) {
+    throw new Error('--invite 仅可在隔离模拟器上执行');
+  }
   if (options.interruptCleanup && (!options.clear || adb(options.serialB, ['shell', 'getprop', 'ro.kernel.qemu']).trim() !== '1')) {
     throw new Error('--interrupt-cleanup 仅可在 --clear 的隔离模拟器上执行');
   }
@@ -1098,6 +1160,11 @@ async function main() {
 
     // 设备 A 预置一个本地计划；设备 B 保持干净的新手机空间。
     const seedTitle = `冒烟计划 ${suffix}`;
+    if (options.invite) {
+      await checkInvitation(server, deviceA, deviceB, email, password, seedTitle, record);
+      console.log(`双账号邀请全部通过：${results.length} 项检查`);
+      return;
+    }
     const boundTitle = `远端初始标题 ${suffix}`;
     const pulledTitle = `换机拉取标题 ${suffix}`;
     const offlineTitle = `断网修改标题 ${suffix}`;
@@ -1365,7 +1432,7 @@ async function main() {
     } catch {
       // 关闭调试连接失败可忽略。
     }
-    if (results.length === 0 || results.some((item) => !item.ok)) {
+    if (!options.invite && (results.length === 0 || results.some((item) => !item.ok))) {
       console.error('--- 最近测试代理请求 ---');
       console.error(JSON.stringify(server.requests.slice(-20)));
       console.error('--- 测试服务端最近日志 ---');
@@ -1377,7 +1444,7 @@ async function main() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
-    console.error(error?.stack || String(error));
+    console.error(String(error?.stack || error).replace(/(\/(?:invite|invitations)\/)[^\s/]+/g, '$1[已隐藏]'));
     process.exitCode = 1;
   });
 }
