@@ -82,6 +82,8 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [settlementOpen, setSettlementOpen] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [formDirty, setFormDirty] = useState(false);
+  const [formSession, setFormSession] = useState(0);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
   /** 账单保存进行中；同步 ref 保证双击/连续回车在重渲染前就短路。 */
@@ -321,6 +323,8 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   const handleOpenCreate = (): void => {
     setSaved(null);
     setEditing(null);
+    setFormDirty(false);
+    setFormSession((value) => value + 1);
     setFormOpen(true);
   };
 
@@ -328,6 +332,8 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   const handleOpenEdit = (expense: Expense): void => {
     setSaved(null);
     setEditing(expense);
+    setFormDirty(false);
+    setFormSession((value) => value + 1);
     setFormOpen(true);
   };
 
@@ -888,11 +894,14 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
       {isMobile ? (
         <ExpenseSheet
           open={formOpen}
+          dirty={formDirty}
           title={editing ? '编辑账单' : '记一笔'}
           busy={saving}
           onBack={closeExpenseForm}
         >
           <ExpenseForm
+            key={formSession}
+            onDirtyChange={setFormDirty}
             members={teamMembers}
             initial={editing}
             defaultPayerId={permissions.myMemberId}

@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useId, useState, type ReactNode, type Ref } from 'react';
 import { useSheetDrag } from '../hooks/useSheetDrag.js';
 import DialogContent from '@mui/material/DialogContent';
-import { BackDrawer } from './BackOverlays.js';
+import Button from '@mui/material/Button';
+import DialogTitle from '@mui/material/DialogTitle';
+import DialogActions from '@mui/material/DialogActions';
+import { BackDialog, BackDrawer } from './BackOverlays.js';
 import Icon from './Icon.js';
 import { getFloatingLayer } from './FloatingNotice.js';
 import { isTextEntry, isViewportShrunkByKeyboard } from '../lib/keyboard.js';
@@ -20,13 +23,20 @@ interface ExpenseSheetProps {
   backDisabled?: boolean;
   detail?: boolean;
   nested?: boolean;
+  dirty?: boolean;
 }
 
 /** 记账与行程共用手机抽屉。表单的 body 是唯一滚动区，操作栏与其平级。 */
 export function ExpenseSheet({
-  open, title, busy, onBack, children, context, panelId, backRef, backLabel, backDisabled = false, detail = false, nested = false,
+  open, title, busy, onBack, children, context, panelId, backRef, backLabel, backDisabled = false, detail = false, nested = false, dirty = false,
 }: ExpenseSheetProps): JSX.Element {
   const heading = useId();
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const needsConfirmation = dirty && !nested;
+  const resume = (): void => setConfirmDiscard(false);
+  useEffect(() => {
+    if (!open || !needsConfirmation || busy) setConfirmDiscard(false);
+  }, [open, needsConfirmation, busy]);
   const [sheet, setSheet] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (!sheet || !open) return;
@@ -79,10 +89,13 @@ export function ExpenseSheet({
       active.blur();
       return;
     }
-    if (!backDisabled) onBack();
+    if (backDisabled) return;
+    if (needsConfirmation) setConfirmDiscard(true);
+    else onBack();
   }
 
-  const suppressClick = useSheetDrag(sheet, open && !busy && !backDisabled, back, nested);
+  // 需要确认时下拉先回弹，不能让拖动动画提前隐藏整个抽屉。
+  const suppressClick = useSheetDrag(sheet, open && !busy && !backDisabled && !confirmDiscard, back, nested || dirty);
   return (
     <BackDrawer anchor="bottom" open={open} onClose={back}
       ModalProps={{
@@ -113,6 +126,16 @@ export function ExpenseSheet({
       </button>
       <h2 className="ta-sr-only" id={heading}>{title}{context && `：${context}`}</h2>
       <DialogContent className="ta-expense-dialog__content">{children}</DialogContent>
+      {open && confirmDiscard && needsConfirmation && !busy && (
+        <BackDialog open onClose={resume} maxWidth="xs" aria-labelledby={`${heading}-discard`}
+          PaperProps={{ role: 'alertdialog' }}>
+          <DialogTitle id={`${heading}-discard`}>放弃未保存的修改？</DialogTitle>
+          <DialogActions>
+            <Button autoFocus variant="contained" onClick={resume}>继续编辑</Button>
+            <Button color="error" onClick={() => { resume(); onBack(); }}>放弃修改</Button>
+          </DialogActions>
+        </BackDialog>
+      )}
     </BackDrawer>
   );
 }

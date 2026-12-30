@@ -2,6 +2,8 @@
  * 账单提交防重入：双击/连续回车只触发一次新增或更新，提交期间禁用保存，
  * 失败后恢复并可再次提交。
  */
+import { getHostPort, setHostPort } from '@tripatlas/ui/online';
+import { createBackHandlerController } from '../../../packages/ui/src/online/lib/backHandler';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +18,9 @@ import {
 } from '@tripatlas/ui/online';
 import { createStubServices } from '../../../packages/ui/test/support/serviceStubs';
 
+const defaultHost = getHostPort();
 afterEach(() => {
+  setHostPort(defaultHost);
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -184,13 +188,60 @@ function submitButton(): HTMLButtonElement {
   return screen.getByTestId('expense-submit') as HTMLButtonElement;
 }
 
+function stubNarrowViewport(): void {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    matches: media.includes('max-width'), media,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    addListener: vi.fn(), removeListener: vi.fn(),
+  }));
+}
+
 describe('账单提交防重入', () => {
+  it.each(['系统返回', '遮罩', '下拉'])('手机记账：%s 先确认，继续编辑保留输入，放弃后重开为空', async (method) => {
+    stubNarrowViewport();
+    const controller = createBackHandlerController({ getHistoryIdx: () => 1, go: vi.fn() });
+    setHostPort({ ...defaultHost, backHandler: controller });
+    renderExpenseTab(makeServices().services);
+    await screen.findByTestId('expense-card-e1');
+    const trigger = screen.getByTestId('add-expense');
+    fireEvent.click(trigger);
+    const sheet = await screen.findByRole('dialog', { name: '记一笔' });
+    const input = screen.getByTestId('expense-unit-price');
+    fireEvent.change(input, { target: { value: '42' } });
+    if (method === '系统返回') await act(() => controller.dispatchBack());
+    else if (method === '遮罩') fireEvent.click(sheet.parentElement!.querySelector('.MuiBackdrop-root')!);
+    else {
+      const animate = vi.fn(() => ({ cancel: vi.fn() }));
+      Object.assign(sheet, { animate });
+      Object.assign(sheet.parentElement!.querySelector('.MuiBackdrop-root')!, { animate: () => ({ cancel: vi.fn() }) });
+      const body = sheet.querySelector('.ta-expense-form__body')!;
+      fireEvent.touchStart(body, { touches: [{ clientX: 0, clientY: 0 }] });
+      fireEvent.touchEnd(body, { changedTouches: [{ clientX: 0, clientY: 180 }] });
+      expect(animate).toHaveBeenCalledWith([{ translate: '0 180px' }, { translate: '0 0px' }], expect.anything());
+    }
+    expect(screen.getByRole('alertdialog', { name: '放弃未保存的修改？' })).toBeTruthy();
+    expect(input.isConnected).toBe(true);
+    expect(document.activeElement).toBe(screen.getByText('继续编辑'));
+    if (method === '系统返回') await act(() => controller.dispatchBack());
+    else fireEvent.click(screen.getByText('继续编辑'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByTestId('expense-unit-price')).toHaveProperty('value', '42');
+    fireEvent.click(screen.getByTestId('expense-dialog-close'));
+    fireEvent.click(screen.getByText('放弃修改'));
+    await waitFor(() => expect(screen.queryByTestId('expense-unit-price')).toBeNull());
+    fireEvent.click(trigger);
+    expect(await screen.findByTestId('expense-unit-price')).toHaveProperty('value', '');
+    if (method === '遮罩') {
+      fillAmount();
+      fireEvent.click(screen.getByTestId('expense-cancel'));
+    } else {
+      fireEvent.click(screen.getByTestId('expense-dialog-close'));
+    }
+    await waitFor(() => expect(screen.queryByTestId('expense-unit-price')).toBeNull());
+  });
+
   it('手机抽屉保留拖动条、返回按钮和读屏标题，保存中返回和 Esc 都不会丢弃表单', async () => {
-    vi.stubGlobal('matchMedia', (media: string) => ({
-      matches: media.includes('max-width'), media,
-      addEventListener: vi.fn(), removeEventListener: vi.fn(),
-      addListener: vi.fn(), removeListener: vi.fn(),
-    }));
+    stubNarrowViewport();
     const { services, createExpense } = makeServices();
     const pending = deferred<Expense>();
     createExpense.mockImplementationOnce(() => pending.promise);
@@ -234,6 +285,7 @@ describe('账单提交防重入', () => {
     expect(back.disabled).toBe(false);
     pull();
     fireEvent.touchEnd(body, { changedTouches: [point(170)] });
+    fireEvent.click(screen.getByText('放弃修改'));
     await waitFor(() => expect(screen.queryByTestId('expense-form')).toBeNull());
   });
 

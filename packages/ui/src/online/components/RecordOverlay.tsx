@@ -224,6 +224,8 @@ export function RecordOverlay({
   const [panelHost, setPanelHost] = useState<HTMLElement | null>(null);
   /** 表单状态（按节点 key 切换时重置）。 */
   const [form, setForm] = useState<LiveRecordInput>(EMPTY_FORM);
+  // 只在新建草稿或保存成功时更新基准，停放后恢复仍需保护原输入。
+  const [originalForm, setOriginalForm] = useState<LiveRecordInput>(EMPTY_FORM);
   const [formTarget, setFormTarget] = useState<{ key: string; id: string; parked?: boolean } | null>(null);
   const [draftSession, setDraftSession] = useState(() => resetExpenseDraft);
   const [invalidKey, setInvalidKey] = useState('');
@@ -285,11 +287,13 @@ export function RecordOverlay({
     setConfirmNewDraft(null);
     setDetails(false);
     setRecordDate(openKey ? day?.date ?? todayIso() : todayIso());
-    setForm({
+    const defaults: LiveRecordInput = {
       ...EMPTY_FORM,
       category,
       budgetItemId: suggestBudgetItemId(trip, day?.day_no ?? 0, category, openNode?.key),
-    });
+    };
+    setForm(defaults);
+    setOriginalForm(defaults);
     setMessage(null);
   } else if (resume) {
     setFormTarget({ key: openKey, id: targetId });
@@ -677,11 +681,9 @@ export function RecordOverlay({
         resetExpenseDraft();
         setDetails(false);
         // 保留本次选的分类与预算项，只清空金额 / 数量 / 备注，方便继续记同类下一笔。
-        setForm((prev) => prev !== form ? prev : ({
-          ...EMPTY_FORM,
-          category: prev.category,
-          budgetItemId: prev.budgetItemId ?? '',
-        }));
+        const cleared = { ...EMPTY_FORM, category: form.category, budgetItemId: form.budgetItemId ?? '' };
+        setOriginalForm(cleared);
+        setForm((prev) => prev !== form ? prev : cleared);
       }
     } catch (cause) {
       if (activeContext.current?.panel === panelContext) {
@@ -1127,7 +1129,12 @@ export function RecordOverlay({
     if (!narrow) return <>{fields}{confirmation}</>;
     return (
       <ExpenseSheet
+        key={openKey}
         open
+        dirty={Boolean(form.amount.trim() || form.note.trim() || form.unitPrice.trim())
+          || form.qty.trim() !== originalForm.qty || form.category !== originalForm.category
+          || form.budgetItemId !== originalForm.budgetItemId || expensePayerId !== expenseSelfMemberId
+          || participantIds.length !== expenseMembers.length}
         title={viewingBill ? '账单详情' : details ? '付款与分摊' : '记一笔'}
         context={node ? node.text : `第 ${dayNo} 天`}
         panelId={node ? RECORD_PANEL_TESTID : 'record-day-panel'}

@@ -57,6 +57,7 @@ export interface ExpenseFormProps {
   onSubmit: (expense: Expense) => void | Promise<void>;
   /** 取消回调。 */
   onCancel?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   /** 提交中。 */
   busy?: boolean;
   /** 写入失败时保留表单，在操作区旁持续显示原因。 */
@@ -153,6 +154,7 @@ export function ExpenseForm({
   onSubmit,
   saveError,
   onCancel,
+  onDirtyChange,
   busy = false,
 }: ExpenseFormProps): JSX.Element {
   const [occurredOn, setOccurredOn] = useState(
@@ -179,6 +181,14 @@ export function ExpenseForm({
   const [ratios, setRatios] = useState<Record<string, string>>(() => initialRatioTexts(members, initial));
   const [note, setNote] = useState(initial?.note ?? '');
   const [budgetItemId, setBudgetItemId] = useState<string>(initial?.budget_item_id ?? '');
+  // 比较打开时的值，编辑已有账单或改回原值时不打扰。
+  const draft = onDirtyChange && JSON.stringify([
+    occurredOn, category, paymentMethod, payerId, basis, unitPriceYuan.trim(), quantity.trim(),
+    splitMode, [...excluded].sort(), amounts, ratios, note.trim(), budgetItemId,
+  ]);
+  const [originalDraft] = useState(draft);
+  const dirty = draft !== originalDraft;
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   const [submitted, setSubmitted] = useState(false);
   /** 同步提交锁：在父组件 busy 重渲染前挡住同一事件循环内的重复提交。 */
   const submitLockRef = useRef(false);

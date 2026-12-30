@@ -565,6 +565,19 @@ const PAGES = [
     ],
   },
   {
+    name: 'expenses-confirm-discard',
+    path: '/plans/p1/expenses',
+    ready: '[data-testid="plan-workspace-header"]',
+    steps: [
+      { waitFor: '[data-testid="add-expense"]', click: '[data-testid="add-expense"]' },
+      { fill: { selector: '[data-testid="expense-unit-price"]', value: '12.34' } },
+      { click: '[data-testid="expense-dialog-close"]' },
+    ],
+    readyAfter: '[role="alertdialog"]',
+    targets: MOBILE_TARGETS,
+    checks: [{ type: 'visible-within-viewport', selector: '[role="alertdialog"]' }],
+  },
+  {
     name: 'itinerary-record',
     path: '/plans/p1/itinerary',
     ready: '[data-testid="plan-workspace-header"]',
@@ -1649,7 +1662,7 @@ async function checkInteractions(page, scene, target) {
     }
   }
   if (!MOBILE_TARGETS.includes(target) ||
-      !['itinerary', 'draft-place-map-editing', 'expenses-create-with-undo'].includes(scene)) return;
+      !['itinerary', 'draft-place-map-editing', 'expenses-create-with-undo', 'expenses-confirm-discard'].includes(scene)) return;
   async function assertSelectedChipVisible(chip) {
     await chip.waitFor({ timeout: 2500 });
     const visible = await chip.evaluate((button) => {
@@ -1684,6 +1697,20 @@ async function checkInteractions(page, scene, target) {
     return;
   }
   const session = await page.context().newCDPSession(page);
+  // 从相邻按钮的内缘滑到另一项，既不能执行起点，也不能执行终点。
+  async function swipeAcross(from, to) {
+    const [a, b] = await Promise.all([from.boundingBox(), to.boundingBox()]);
+    if (!a || !b) throw new Error(`滑动目标不可见：${from} → ${to}`);
+    const x = a.x < b.x ? a.x + a.width - 3 : a.x + 3;
+    const y = a.y + a.height / 2;
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (const fraction of [0.5, 1]) {
+      await session.send('Input.dispatchTouchEvent', {
+        type: 'touchMove', touchPoints: [{ x: x + (b.x + b.width / 2 - x) * fraction, y }],
+      });
+    }
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
   async function tap(control, edge = 'center', scroll = true) {
     if (scroll) await control.scrollIntoViewIfNeeded();
     const box = await control.boundingBox();
@@ -1694,9 +1721,27 @@ async function checkInteractions(page, scene, target) {
     await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
   try {
+    if (scene === 'expenses-confirm-discard') {
+      const resume = page.getByRole('button', { name: '继续编辑' });
+      if (!await resume.evaluate(el => document.activeElement === el)) throw new Error('放弃确认未默认聚焦继续编辑');
+      await tap(resume);
+      await page.getByRole('alertdialog').waitFor({ state: 'hidden', timeout: 2500 });
+      if (await page.getByTestId('expense-unit-price').inputValue() !== '12.34') throw new Error('继续编辑后金额丢失');
+      return;
+    }
     if (scene === 'itinerary') {
       const map = page.getByTestId('itinerary-map-toggle');
       const overlay = page.getByTestId('trip-map-overlay');
+      const edit = page.getByTestId('itinerary-edit-toggle');
+      await swipeAcross(map, edit);
+      if (await overlay.isVisible() || !await page.getByRole('button', { name: '开启编辑' }).isVisible()) {
+        throw new Error('地图滑向编辑后误触操作');
+      }
+      const days = page.locator('#daybar button');
+      const selection = () => days.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-pressed')).join(','));
+      const initialDay = await selection();
+      await swipeAcross(days.nth(2), days.nth(1));
+      if (initialDay !== await selection()) throw new Error('横滑日期条误选日期');
       for (const edge of ['right', 'center', 'corner']) {
         await tap(map, edge);
         await overlay.waitFor({ timeout: 2500 });
@@ -1773,6 +1818,21 @@ async function checkInteractions(page, scene, target) {
       await tap(note);
       if (!await note.evaluate((node) => document.activeElement === node) ||
           !await undo.isVisible()) throw new Error('撤销提示与备注输入互相干扰');
+      await note.fill('撤销到期后继续记账');
+      await undo.waitFor({ state: 'hidden', timeout: 7000 });
+      if (!await note.evaluate(node => document.activeElement === node && node.value === '撤销到期后继续记账') ||
+          (await states()).some((checked, i) => checked !== before[i])) {
+        throw new Error('撤销到期后备注、焦点或分摊状态丢失');
+      }
+      await dialog.getByTestId('expense-unit-price').fill('125');
+      const submit = dialog.getByTestId('expense-submit');
+      const cancel = dialog.getByRole('button', { name: '取消' });
+      await swipeAcross(submit, cancel);
+      await swipeAcross(cancel, submit);
+      if (!await dialog.isVisible() || await page.getByRole('alertdialog').isVisible() ||
+          await note.inputValue() !== '撤销到期后继续记账' || !await submit.isEnabled()) {
+        throw new Error('记账底栏横滑触发取消或保存');
+      }
     }
   } finally {
     await session.detach();

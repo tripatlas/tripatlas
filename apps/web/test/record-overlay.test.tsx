@@ -1,6 +1,8 @@
 /**
  * 「记一笔」叠加层：筛选重画后仍可用、面板输入不丢、与 inlineEdit 点击不冲突。
  */
+import { getHostPort, setHostPort } from '@tripatlas/ui/online';
+import { createBackHandlerController } from '../../../packages/ui/src/online/lib/backHandler';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { createExpense, deleteExpense, listMembers } from '../src/services/http/onlineApi';
@@ -121,7 +123,9 @@ beforeEach(() => {
   vi.mocked(deleteExpense).mockReset();
 });
 
+const defaultHost = getHostPort();
 afterEach(() => {
+  setHostPort(defaultHost);
   vi.unstubAllGlobals();
 });
 
@@ -139,6 +143,39 @@ function stubNarrowViewport(): void {
 }
 
 describe('RecordOverlay · 筛选重画与面板', () => {
+  it.each(['系统返回', '遮罩', '下拉'])('手机快记：%s 先确认，继续编辑保留输入，放弃后重开为空', async (method) => {
+    stubNarrowViewport();
+    const controller = createBackHandlerController({ getHistoryIdx: () => 1, go: vi.fn() });
+    setHostPort({ ...defaultHost, backHandler: controller });
+    const view = render(<Harness trip={buildReferenceTrip()} />);
+    const trigger = (await view.findAllByTestId('record-day-button'))[0]!;
+    fireEvent.click(trigger);
+    const sheet = await view.findByTestId('record-day-panel');
+    const input = view.getByTestId('record-note');
+    fireEvent.change(input, { target: { value: '42' } });
+    if (method === '系统返回') await act(() => controller.dispatchBack());
+    else if (method === '遮罩') fireEvent.click(sheet.parentElement!.querySelector('.MuiBackdrop-root')!);
+    else {
+      const body = sheet.querySelector('.ta-expense-form__body')!;
+      fireEvent.touchStart(body, { touches: [{ clientX: 0, clientY: 0 }] });
+      fireEvent.touchEnd(body, { changedTouches: [{ clientX: 0, clientY: 180 }] });
+    }
+    expect(view.getByRole('alertdialog', { name: '放弃未保存的修改？' })).toBeTruthy();
+    expect(input.isConnected).toBe(true);
+    expect(document.activeElement).toBe(view.getByText('继续编辑'));
+    if (method === '系统返回') await act(() => controller.dispatchBack());
+    else fireEvent.click(view.getByText('继续编辑'));
+    expect(view.queryByRole('alertdialog')).toBeNull();
+    expect(view.getByTestId('record-note')).toHaveProperty('value', '42');
+    fireEvent.click(view.getByTestId('record-close'));
+    fireEvent.click(view.getByText('放弃修改'));
+    await waitFor(() => expect(view.queryByTestId('record-note')).toBeNull());
+    fireEvent.click(trigger);
+    expect(await view.findByTestId('record-note')).toHaveProperty('value', '');
+    fireEvent.click(view.getByTestId('record-close'));
+    await waitFor(() => expect(view.queryByTestId('record-note')).toBeNull());
+  });
+
   it('当天记账失败保留输入，重试按单价和数量保存，查看后继续同类录入', async () => {
     const view = render(<Harness trip={buildReferenceTrip()} />);
     const buttons = await view.findAllByTestId('record-day-button');
@@ -341,6 +378,9 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     const reopened = within(await view.findByTestId('record-day-panel'));
     expect(reopened.queryByText('刚记的账单')).toBeNull();
     expect((reopened.getByTestId('record-amount') as HTMLInputElement).value).toBe('34.');
+    fireEvent.click(reopened.getByTestId('record-close'));
+    fireEvent.click(view.getByText('继续编辑'));
+    expect(reopened.getByTestId('record-amount')).toHaveProperty('value', '34.');
   });
 
   it.each(['切计划', '切账号'])('%s后旧删除结果不串到相同当天的快记面板', async (kind) => {
@@ -477,6 +517,9 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     }]);
     await waitFor(() => expect(view.getAllByTestId('record-spend').some((spend) => spend.textContent?.includes('¥268'))).toBe(true));
     expect(panel.getByTestId('record-payment-summary').textContent).toBe('我付款 · 全员参与');
+    fireEvent.click(panel.getByTestId('record-close'));
+    expect(view.queryByRole('alertdialog')).toBeNull();
+    expect(view.queryByTestId('record-panel')).toBeNull();
   });
 
   it('桌面改绑跨日预算时保留原节点标题和入账日期，显示目标日和地点', async () => {
@@ -793,6 +836,7 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     expect(document.activeElement).toBe(sheet.getByTestId('record-amount'));
 
     fireEvent.click(panel.querySelector<HTMLButtonElement>('[data-testid="record-close"]')!);
+    fireEvent.click(within(document.body).getByText('放弃修改'));
     await waitFor(() => {
       expect(document.querySelector('[data-testid="record-panel"]')).toBeNull();
       expect(document.querySelector('[data-testid="record-backdrop"]')).toBeNull();
