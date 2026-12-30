@@ -296,6 +296,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
 
   const updateForm = (patch: Partial<AiFormValue>): void => {
     setForm((prev) => ({ ...prev, ...patch }));
+    setTestResult(null);
     setNotice(null);
     setError(null);
   };
@@ -471,6 +472,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
 
   const dirty = Boolean(selected) && snapshotOf(form, name, enabled) !== savedSnapshot;
   const hasDirtyForm = dirty || form.api_key.trim() !== '';
+  const showUnsaved = hasDirtyForm && scope === 'personal';
 
   if (loading && profiles.length === 0 && !loadError) {
     return <div className="ta-skeleton" style={{ height: 140, marginTop: 12 }} />;
@@ -713,9 +715,15 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
         <div
           className={testResult.ok ? 'ta-notice ta-notice--info' : 'ta-notice ta-notice--danger'}
           data-testid={`${prefix}-test-result`}
+          role="status"
         >
           {testResult.ok
-            ? `连接成功（${testResult.latency_ms} ms）`
+            ? (
+              <span>
+                连接成功（{testResult.latency_ms} ms）
+                {showUnsaved && <span data-testid={`${prefix}-dirty`}>，配置尚未保存。</span>}
+              </span>
+            )
             : `连接失败：${testResult.message}${testResult.code ? `（${testResult.code}）` : ''}`}
         </div>
       ) : null}
@@ -740,7 +748,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
         ) : null}
       </div>
 
-      {hasDirtyForm && scope === 'personal' ? (
+      {showUnsaved && !testResult?.ok ? (
         <p className="ta-generate-dirty ta-small ta-muted" data-testid={`${prefix}-dirty`}>
           有未保存的修改。
         </p>

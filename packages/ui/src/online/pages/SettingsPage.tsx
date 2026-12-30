@@ -355,7 +355,7 @@ export function SettingsPage(): JSX.Element {
               本地空间
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-              每个空间拥有独立的 SQLite 数据库、附件目录、备份与同步凭证命名空间；同一设备上同一账号同一时刻只允许一个空间处于绑定态。
+              各空间的数据、附件、备份和同步设置相互独立。在这台设备上，同一账号一次只能绑定一个空间。
             </Typography>
             <Stack spacing={1} sx={{ mb: 1.5 }}>
               {spaces.map((space) => (
@@ -438,7 +438,7 @@ export function SettingsPage(): JSX.Element {
                 <Typography fontWeight={600}>将删除的本地空间：{deleteTarget?.name}</Typography>
                 <Typography variant="body2" color="text.secondary">空间 ID：{deleteTarget?.id}</Typography>
                 <DialogContentText>
-                  将删除该空间的本地数据库与附件，且不可恢复。正在使用的空间或已绑定同步账号的空间不能删除。
+                  将删除该空间的本地数据与附件，且不可恢复。正在使用的空间或已绑定同步账号的空间不能删除。
                 </DialogContentText>
                 {deleteError ? <Alert severity="error">{deleteError}</Alert> : null}
               </DialogContent>
@@ -496,7 +496,7 @@ export function SettingsPage(): JSX.Element {
                 我的 AI 服务
               </div>
               <p className="ta-generate-block__hint">
-                可保存多组 AI 配置，同一时间最多启用一组；Key 加密保存，页面与接口都不会回传明文。
+                可保存多组 AI 配置，一次只能启用一组。API Key 加密保存，保存后不再显示完整密钥。
               </p>
             </div>
           </div>

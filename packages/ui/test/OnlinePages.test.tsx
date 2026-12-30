@@ -299,7 +299,8 @@ describe('在线共享页面通过注入服务完成用例', () => {
       </OnlineServicesProvider>,
     );
 
-    expect(await screen.findByTestId('plan-list-error')).toBeTruthy();
+    expect((await screen.findByTestId('plan-list-error')).textContent).toContain('网络暂不可用');
+    expect(screen.getAllByText(/重试/)).toEqual([screen.getByTestId('plan-list-retry')]);
     expect(screen.queryByText('还没有旅行计划')).toBeNull();
     expect(screen.queryByText('创建一个计划，开始规划旅程')).toBeNull();
     fireEvent.click(screen.getByTestId('plan-list-retry'));

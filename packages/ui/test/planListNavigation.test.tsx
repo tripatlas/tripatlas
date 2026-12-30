@@ -185,6 +185,7 @@ describe('PlanListPage 计划入口', () => {
     services.plans.listPlans = vi.fn(async () => []);
     renderList(services, enabled ? CLOUD_CAPABILITIES : { mode: 'local', features: new Set() });
     const empty = await screen.findByTestId('empty-state');
+    expect(empty.textContent).toContain('新建计划');
     expect(empty.textContent).toContain('先起个名字，接下来可粘贴行程');
     expect(empty.textContent?.includes('AI')).toBe(enabled);
     fireEvent.click(screen.getByRole('button', { name: '新建计划' }));

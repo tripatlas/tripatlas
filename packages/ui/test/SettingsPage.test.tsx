@@ -97,6 +97,9 @@ function makeServices(): { services: OnlineServices; saved: ReturnType<typeof vi
   const saved = vi.fn(async () => created);
   services.ai.getMyAiConfigs = vi.fn(async () => []);
   services.ai.createMyAiConfig = saved;
+  services.ai.testMyAiConfig = vi.fn(async () => ({
+    ok: true, code: null, message: 'ok', latency_ms: 120, tested_at: '2026-01-01T00:00:00.000Z',
+  }));
   services.ai.listMyAiModels = vi.fn(async () => []);
   const sync = {
     readConnection: vi.fn(async () => ({
@@ -167,6 +170,15 @@ describe('共享设置页（本地模式）', () => {
       fireEvent.change(await screen.findByTestId('settings-ai-base-url'), { target: { value: 'https://example.com/v1' } });
       fireEvent.change(screen.getByTestId('settings-ai-model'), { target: { value: 'test-model' } });
       fireEvent.change(screen.getByTestId('settings-ai-api-key'), { target: { value: 'sk-1234' } });
+      fireEvent.click(screen.getByTestId('settings-ai-test'));
+      const result = await screen.findByTestId('settings-ai-test-result');
+      expect(result.textContent).toContain('连接成功');
+      expect(within(result).getByTestId('settings-ai-dirty').textContent).toContain('尚未保存');
+      expect(saved).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByTestId('settings-ai-model'), { target: { value: 'other-model' } });
+      expect(screen.queryByTestId('settings-ai-test-result')).toBeNull();
+      expect(screen.getByTestId('settings-ai-dirty')).toBeTruthy();
+      fireEvent.change(screen.getByTestId('settings-ai-model'), { target: { value: 'test-model' } });
       fireEvent.click(screen.getByTestId('settings-ai-save'));
       await waitFor(() => expect(saved).toHaveBeenCalledWith({
         protocol: 'openai_chat',
@@ -180,6 +192,8 @@ describe('共享设置页（本地模式）', () => {
         timeout_seconds: null,
       }));
 
+      expect((await screen.findByTestId('settings-ai-notice')).textContent).toContain('已保存');
+      expect(screen.queryByTestId('settings-ai-dirty')).toBeNull();
       const syncPanel = await screen.findByTestId('sync-panel');
       expect(syncPanel.textContent).toContain('账号同步');
       expect(syncPanel.textContent).not.toContain('同步与备份');

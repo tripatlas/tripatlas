@@ -196,15 +196,11 @@ export function PlanListPage(): JSX.Element {
       <div className="ta-pagehead">
         <div>
           <h1 className="ta-pagehead__title">我的旅行计划</h1>
-          <p className="ta-pagehead__sub">
-            {loading && !data
-              ? '正在读取…'
-              : error && !data
-                ? '暂时无法读取计划，请重试'
-              : count > 0
-                ? `${count} 个计划 · 行程、记账、成员都在这里`
-                : '创建一个计划，开始规划旅程'}
-          </p>
+          {loading && !data ? (
+            <p className="ta-pagehead__sub">正在读取…</p>
+          ) : count > 0 ? (
+            <p className="ta-pagehead__sub">{count} 个计划 · 行程、记账、成员都在这里</p>
+          ) : null}
         </div>
         <div className="ta-pagehead__actions ta-planlist__actions">
           {count >= 2 && (
@@ -285,8 +281,8 @@ export function PlanListPage(): JSX.Element {
         <EmptyState
           title="还没有旅行计划"
           description={aiEnabled
-            ? '先起个名字，接下来可粘贴行程，也可让 AI 帮你起草。'
-            : '先起个名字，接下来可粘贴行程。'}
+            ? '点击「新建计划」，先起个名字，接下来可粘贴行程，也可让 AI 帮你起草。'
+            : '点击「新建计划」，先起个名字，接下来可粘贴行程。'}
           icon={<Icon name="compass" size={40} />}
         />
       ) : null}

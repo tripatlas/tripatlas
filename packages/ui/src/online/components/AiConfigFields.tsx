@@ -450,7 +450,7 @@ export function AiConfigFields({
           }}
           disabled={disabled}
           placeholder={hasSavedKey ? `已保存（${keyHint ?? '••••'}），留空沿用` : '填写 API Key'}
-          helperText={hasSavedKey ? '留空表示保留已保存的 Key，填写则替换' : '保存后只显示末四位，不会再回传明文'}
+          helperText={hasSavedKey ? '留空表示保留已保存的 Key，填写则替换' : '保存后只显示末四位，请妥善保管完整密钥'}
           sx={{ flex: '1 1 280px', minWidth: 0 }}
           inputProps={{ 'data-testid': `${testIdPrefix}-api-key`, autoComplete: 'new-password' } as InputHTMLAttributes<HTMLInputElement>}
         />

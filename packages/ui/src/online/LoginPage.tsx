@@ -235,7 +235,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
           >
             {banned
               ? bootstrapError.message
-              : `无法连接服务器，请稍后重试：${bootstrapError.message}`}
+              : `无法连接服务器：${bootstrapError.message}`}
           </div>
           {banned ? (
             <div className="ta-muted ta-small" style={{ marginTop: 12, lineHeight: 1.6 }}>
@@ -346,7 +346,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
     }
     const normalizedInvite = inviteToken.trim();
     if (policy.invite_required && !normalizedInvite) {
-      setError('当前仅限邀请注册，请填写邀请链接');
+      setError('请填写邀请码');
       return;
     }
     const normalizedCode = verificationCode.trim();
@@ -468,12 +468,13 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
           TripAtlas
         </div>
         <div className="ta-muted ta-small ta-auth-sub">
-          旅行计划 + 记账 · 同源渲染
+          规划行程，记录旅行开销
         </div>
 
         {/* 登录 / 注册切换 */}
         <SlidingTabList
           activeKey={tab}
+          variant="underline"
           role="tablist"
           aria-label="登录与注册"
           onKeyDown={(event) => handleHorizontalTabKeys(event, AUTH_TABS, tab, switchTab, tabIdPrefix)}
@@ -486,7 +487,8 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
             aria-selected={tab === 'login'}
             aria-controls={`${panelIdPrefix}-login`}
             tabIndex={tab === 'login' ? 0 : -1}
-            variant={tab === 'login' ? 'contained' : 'outlined'}
+            variant="text"
+            color={tab === 'login' ? 'primary' : 'inherit'}
             size="small"
             fullWidth
             onClick={() => switchTab('login')}
@@ -501,7 +503,8 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
             aria-selected={tab === 'register'}
             aria-controls={`${panelIdPrefix}-register`}
             tabIndex={tab === 'register' ? 0 : -1}
-            variant={tab === 'register' ? 'contained' : 'outlined'}
+            variant="text"
+            color={tab === 'register' ? 'primary' : 'inherit'}
             size="small"
             fullWidth
             onClick={() => switchTab('register')}
@@ -692,15 +695,15 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
               {showInviteField ? (
                 <>
                   <TextField
-                    label="邀请链接 / 邀请码"
+                    label="邀请码"
                     value={inviteToken}
                     onChange={(event) => setInviteToken(event.target.value)}
                     fullWidth
                     autoComplete="off"
                     helperText={
                       policy.mode === 'open' && !inviteToken.trim()
-                        ? '开放注册可不填；填写有效邀请链接会记录邀请来源'
-                        : '填写邀请链接中的 token，或直接打开完整邀请链接'
+                        ? '可选填，填写有效邀请码会记录邀请来源'
+                        : '填写邀请码，或直接打开邀请链接'
                     }
                     InputLabelProps={{ shrink: true }}
                     inputProps={{ 'data-testid': 'register-invite' }}
@@ -738,7 +741,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
                 注册并登录
               </Button>
               <div className="ta-muted ta-small">
-                新账号默认为普通用户；管理员权限只能由服务端授予（环境变量或平台治理页）。
+                新账号默认为普通用户。如需管理员权限，请联系管理员。
               </div>
             </div>
           ) : null}
@@ -746,7 +749,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
 
         <div className="ta-notice ta-notice--info ta-auth-tip">
           <div>
-            数据保存在服务端，登录后各设备同步可见。
+            计划保存在服务端，可在其他设备登录同一账号查看。
           </div>
         </div>
         <ClientDownloadLink />
