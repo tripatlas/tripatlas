@@ -42,6 +42,7 @@ function setup(options: SetupOptions = {}) {
   const syncNow = vi.fn(options.syncNow ?? (async () => ({}) as never));
   const sync = {
     readConnection: vi.fn(async () => options.connection ?? SIGNED_IN),
+    connect: vi.fn(async () => SIGNED_IN),
     syncNow,
   } as unknown as SyncPort;
   let online = options.online ?? true;
@@ -127,6 +128,46 @@ afterEach(() => {
 });
 
 describe('移动端同步触发时机', () => {
+  const unnegotiated = { ...SIGNED_IN, protocolVersion: null, mergeRulesVersion: null, minClientVersion: null, clientCompatible: false };
+
+  it('离线启动后恢复网络，先恢复原地址的协议协商再同步；协商失败留待回前台重试', async () => {
+    const h = setup({ connection: unnegotiated });
+    vi.mocked(h.sync.connect).mockRejectedValueOnce(new Error('offline'));
+    h.triggerNetwork(true);
+    await flush();
+    expect(h.sync.connect).toHaveBeenCalledWith(SIGNED_IN.serverUrl);
+    expect(h.syncNow).not.toHaveBeenCalled();
+    h.triggerApp(true);
+    await flush();
+    expect(h.sync.connect).toHaveBeenCalledTimes(2);
+    expect(h.syncNow).toHaveBeenCalledWith({ reason: 'foreground' });
+  });
+
+  it('没有可用设备凭证、要求重新登录或已经协商出不兼容时不自动重连', async () => {
+    for (const connection of [
+      { ...unnegotiated, deviceCredential: null },
+      { ...unnegotiated, requiresRelogin: true },
+      { ...SIGNED_IN, clientCompatible: false },
+      { ...unnegotiated, failure: { code: 'UNSUPPORTED_PROTOCOL_VERSION', message: '协议不兼容', retry: 'none' } },
+    ] satisfies SyncConnectionView[]) {
+      const h = setup({ connection });
+      h.triggerNetwork(true);
+      await flush();
+      expect(h.sync.connect).not.toHaveBeenCalled();
+      expect(h.syncNow).not.toHaveBeenCalled();
+      h.dispose();
+    }
+  });
+
+  it('重新协商后若已退出，不继续同步', async () => {
+    const h = setup({ connection: unnegotiated });
+    vi.mocked(h.sync.connect).mockResolvedValueOnce({ ...SIGNED_IN, phase: 'connected_signed_out', account: null, deviceCredential: null });
+    h.triggerNetwork(true);
+    await flush();
+    expect(h.sync.connect).toHaveBeenCalledOnce();
+    expect(h.syncNow).not.toHaveBeenCalled();
+  });
+
   it('触发同步前先通知外部刷新（网络恢复/回前台）', async () => {
     const harness = setup();
     harness.triggerApp(true);

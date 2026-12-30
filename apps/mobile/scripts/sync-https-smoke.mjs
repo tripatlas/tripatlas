@@ -488,7 +488,7 @@ function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
     );
   }
 
-  async function editPlanTitle(oldTitle, newTitle) {
+  async function openPlanProfile(oldTitle) {
     await gotoPlans();
     const dialog = '[data-testid="profile-dialog"]';
     const opened = await evaluate(`(() => {
@@ -506,6 +506,11 @@ function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
       `document.querySelector(${js(`${dialog} ${SEL.profileTitle}`)})?.value === ${js(oldTitle)}`,
       '列表中的计划资料弹窗',
     );
+    return dialog;
+  }
+
+  async function editPlanTitle(oldTitle, newTitle) {
+    const dialog = await openPlanProfile(oldTitle);
     await fill(`${dialog} ${SEL.profileTitle}`, newTitle);
     await clickSelector(`${dialog} ${SEL.profileSave}`);
     await waitFor(
@@ -943,6 +948,7 @@ function createDeviceDriver(serial, port, cdp, name, allowRealDevice = false) {
     waitPlanTitle,
     createPlan,
     openPlan,
+    openPlanProfile,
     editPlanTitle,
     connectAndLogin,
     beginBindPreview,
@@ -1190,15 +1196,47 @@ async function main() {
 
     console.log('[6/9] 断网收敛：A 本地修改不丢，网络恢复后同步到服务端与设备 B');
     server.setEnabled(false);
-    await deviceA.editPlanTitle(pulledTitle, offlineTitle);
+    const pendingTitle = `离线待发 ${suffix}`;
+    await deviceA.editPlanTitle(pulledTitle, pendingTitle);
+    record('离线写入立即可见', (await deviceA.openPlanListAndRead()).includes(pendingTitle));
+    proxyB.setEnabled(false);
+    async function restartOffline(device, title) {
+      const { serial, port, name } = device;
+      device.cdp.close();
+      const { cdp } = await launchApp(serial, port, { ...options, clear: false, install: false });
+      const cold = createDeviceDriver(serial, port, cdp, name, options.allowRealDevice === true);
+      try {
+        await cold.waitText('TripAtlas', 120000);
+        await cold.waitPlanTitle(title);
+        const dialog = await cold.openPlanProfile(title);
+        await cold.clickSelector(`${dialog} [data-testid="profile-skip"]`);
+        await cold.waitFor(`!document.querySelector(${js(dialog)})`, '关闭离线计划资料');
+        await cold.openPlan(title);
+        await cold.waitFor(
+          `document.querySelector(${js(SEL.workspaceHeader)})?.textContent.includes(${js(title)}) &&
+            Boolean(document.querySelector('[data-testid="empty-generate-button"], article.daycard'))`,
+          '离线行程显示本地计划标题及行程内容或可编辑空态',
+        );
+        record(`设备 ${name} 离线冷启动可进入资料和行程`, !(await cold.bodyText()).includes('不是有效成员'));
+        return cold;
+      } catch (error) {
+        cdp.close();
+        throw error;
+      }
+    }
+    deviceA = await restartOffline(deviceA, pendingTitle);
+    cdpA = deviceA.cdp;
+    deviceB = await restartOffline(deviceB, pulledTitle);
+    cdpB = deviceB.cdp;
+    await deviceA.editPlanTitle(pendingTitle, offlineTitle);
     record('断网时设备 A 本地修改立即可见', (await deviceA.openPlanListAndRead()).includes(offlineTitle), offlineTitle);
     record('断网期间服务端仍为旧值', (await serverName()) === pulledTitle, String(await serverName()));
     server.setEnabled(true);
     await deviceA.foregroundRefresh();
-    await deviceA.syncNowAndWait();
     await waitServerName(offlineTitle);
     record('网络恢复后设备 A 待发修改推送到服务端', (await serverName()) === offlineTitle, offlineTitle);
-    await deviceB.syncNowAndWait();
+    proxyB.setEnabled(true);
+    await deviceB.foregroundRefresh();
     await deviceB.waitPlanTitle(offlineTitle, 45000);
     record('设备 B 同步后收敛到断网修改', (await deviceB.openPlanListAndRead()).includes(offlineTitle), offlineTitle);
     record('双端再次一致', JSON.stringify(await deviceA.openPlanListAndRead()) === JSON.stringify(await deviceB.openPlanListAndRead()));

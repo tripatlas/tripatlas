@@ -1,7 +1,8 @@
 /**
  * 移动宿主在线能力与会话运行时。
  *
- * - 未绑定（或离线/服务端清单不可用）时使用本地静态能力档案与本地所有者会话；
+ * - 未绑定时使用本地静态能力档案与本地所有者会话；
+ * - 已绑定离线冷启动时凭本机设备凭证恢复 UI 账号身份，仍使用本地能力与数据；
  * - 已绑定且连接已登录时用设备凭证读取服务端能力清单并兑换普通账号会话；
  * - 订阅 SyncPort 事件刷新；解绑、退出登录或连接失效时回退到本地档案。
  */
@@ -10,7 +11,9 @@ import {
   withServerCapabilities,
   type AppFeature,
   type CapabilityProfile,
+  type OperatorBindingProvider,
   type ServerCapabilityManifest,
+  type SyncConnectionAccountView,
   type SyncConnectionView,
   type SyncPort,
   type SyncStatusView,
@@ -33,6 +36,7 @@ export interface MobileOnlineMeta {
 /** 在线运行时依赖。 */
 export interface MobileOnlineRuntimeDeps {
   readonly sync: SyncPort;
+  readonly operatorBinding: OperatorBindingProvider;
   readonly transport: SyncTransport & { setBaseUrl?(url: string): void };
   readonly baseCapabilities: CapabilityProfile;
   readonly meta: MobileOnlineMeta;
@@ -54,7 +58,7 @@ export interface MobileOnlineRuntime {
   readonly auth: AuthPort;
   start(): Promise<void>;
   refresh(): Promise<void>;
-  /** 用设备凭证强制续期账号会话；并发调用共用一次兑换，失败时回退本地档案。 */
+  /** 用设备凭证强制续期在线账号会话；并发调用共用一次兑换。 */
   renewSession(): Promise<OnlineSession>;
   subscribe(listener: () => void): () => void;
   getSnapshot(): MobileOnlineSnapshot;
@@ -113,8 +117,16 @@ function responseError(response: SyncTransportResponse): string {
   return `服务器返回 HTTP ${response.status}`;
 }
 
+class InvalidRemoteIdentityError extends Error {}
+
 function isAuthFailure(message: string): boolean {
-  return /HTTP (401|403)|DEVICE_REVOKED|设备凭证已撤销|登录.*(过期|失效)/.test(message);
+  return /HTTP (401|403)|DEVICE_REVOKED|ACCOUNT_BANNED|SESSION_EXPIRED|FORBIDDEN|设备凭证已撤销|登录.*(过期|失效)/.test(message);
+}
+
+interface DeviceIdentity {
+  readonly account: SyncConnectionAccountView;
+  readonly credentialKey: string;
+  readonly locallyBound: boolean;
 }
 
 /** 当前能力档案下需要校正的 hash 路由；无需校正时返回 null。 */
@@ -147,7 +159,7 @@ export function capabilityProfileKey(profile: CapabilityProfile): string {
 
 /** 创建移动端在线运行时。 */
 export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): MobileOnlineRuntime {
-  const { sync, transport, baseCapabilities, meta, log } = deps;
+  const { sync, operatorBinding, transport, baseCapabilities, meta, log } = deps;
   const listeners = new Set<() => void>();
 
   let disposed = false;
@@ -155,6 +167,9 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
   let refreshRunning: Promise<void> | null = null;
   let refreshQueued = false;
   let activeSession: OnlineSession | null = null;
+  let activeIdentity: DeviceIdentity | null = null;
+  // 账号端点拒绝的设备凭证可能尚未被同步端口标记失效；不得在下次离线刷新时恢复它。
+  const rejectedCredentials = new Set<string>();
   let exchangeInFlight: Promise<OnlineSession> | null = null;
   let snapshot: MobileOnlineSnapshot = {
     capabilities: baseCapabilities,
@@ -193,15 +208,61 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
     }
   }
 
-  function fallbackSnapshot(bound: boolean, error: string | null): MobileOnlineSnapshot {
+  function fallbackSnapshot(
+    bound: boolean,
+    error: string | null,
+    account?: SyncConnectionAccountView,
+  ): MobileOnlineSnapshot {
+    let session = LOCAL_SESSION;
+    if (account) {
+      const current = snapshot.session;
+      const displayName = account.displayName || LOCAL_OWNER_USER.display_name;
+      if (current.token === 'local' && current.user.id === account.accountId &&
+        current.user.display_name === displayName && current.user.email === account.email) {
+        session = current;
+      } else {
+        session = {
+          token: 'local',
+          user: { ...LOCAL_OWNER_USER, id: account.accountId, display_name: displayName, email: account.email },
+        };
+      }
+    }
     return {
       capabilities: baseCapabilities,
       manifest: null,
-      session: LOCAL_SESSION,
+      session,
       bound,
       remoteActive: false,
       error,
     };
+  }
+
+  async function readDeviceIdentity(
+    connection: SyncConnectionView | null,
+    status: SyncStatusView | null,
+  ): Promise<DeviceIdentity | null> {
+    const account = connection?.account;
+    const device = connection?.deviceCredential;
+    if (
+      !connection || !status || !account?.accountId || account.accountId === LOCAL_OWNER_USER.id ||
+      device?.state !== 'active' || connection.requiresRelogin || status.runtime?.state === 'needs_relogin' ||
+      (connection.phase !== 'connected_signed_in' && connection.phase !== 'disconnected') ||
+      isAuthFailure(connection.failure?.code ?? '') || isAuthFailure(status.failure?.code ?? '')
+    ) return null;
+
+    // readConnection 的凭证按账号及空间读取；仍须对照持久绑定，不能使用仅在内存中登录的另一账号。
+    try {
+      const binding = await operatorBinding();
+      if (binding.state !== status.binding || binding.accountId !== account.accountId) return null;
+      return {
+        account,
+        credentialKey: JSON.stringify([connection.instanceId, account.accountId, device.deviceId, device.issuedAt]),
+        locallyBound: binding.state === 'bound',
+      };
+    } catch (cause) {
+      log?.(`online.operatorBinding.read.failed=${errorMessage(cause)}`);
+      return null;
+    }
   }
 
   async function fetchCapabilities(): Promise<ServerCapabilityManifest> {
@@ -241,16 +302,28 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
 
   async function renewSession(): Promise<OnlineSession> {
     if (disposed) throw new Error('在线运行时已释放');
+    const identity = activeIdentity;
+    if (!identity || !snapshot.remoteActive) throw new Error('当前没有在线账号会话');
     try {
       const session = await exchangeSession();
-      if (!disposed && snapshot.remoteActive) {
+      if (session.user.id !== identity.account.accountId || session.user.status !== 'active') {
+        throw new InvalidRemoteIdentityError('服务端账号不匹配或已失效');
+      }
+      if (!disposed && activeIdentity?.credentialKey === identity.credentialKey && snapshot.remoteActive) {
         activeSession = session;
         setSnapshot({ ...snapshot, session, error: null });
+        return session;
       }
-      return session;
+      throw new Error('在线账号会话已切换');
     } catch (cause) {
-      activeSession = null;
-      if (!disposed) setSnapshot(fallbackSnapshot(snapshot.bound, errorMessage(cause)));
+      const message = errorMessage(cause);
+      const authFailure = cause instanceof InvalidRemoteIdentityError || isAuthFailure(message);
+      if (authFailure) rejectedCredentials.add(identity.credentialKey);
+      if (!disposed && activeIdentity?.credentialKey === identity.credentialKey) {
+        activeSession = null;
+        activeIdentity = null;
+        setSnapshot(fallbackSnapshot(snapshot.bound, message, !authFailure && identity.locallyBound ? identity.account : undefined));
+      }
       throw cause;
     }
   }
@@ -272,48 +345,51 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
 
     const bound =
       status?.binding === 'bound' || (status?.sharedPlanIds?.length ?? 0) > 0;
-    const active =
-      Boolean(connection && status) &&
-      connection!.serverUrl !== null &&
-      connection!.phase === 'connected_signed_in' &&
-      connection!.clientCompatible &&
-      !connection!.requiresRelogin &&
-      bound;
+    const identity = bound ? await readDeviceIdentity(connection, status) : null;
+    const localAccount = (): SyncConnectionAccountView | undefined =>
+      identity?.locallyBound && !rejectedCredentials.has(identity.credentialKey)
+        ? identity.account
+        : undefined;
+    const retainedRemoteIdentity =
+      identity !== null && identity.credentialKey === activeIdentity?.credentialKey &&
+      !rejectedCredentials.has(identity.credentialKey) && snapshot.manifest !== null;
+    const serverUrl = connection?.serverUrl;
 
-    if (!active) {
-      const previous = snapshot;
-      const retainedRemoteIdentity =
-        previous.manifest !== null && previous.session.user.id !== LOCAL_OWNER_USER.id;
+    if (!identity || !connection || !serverUrl || connection.phase !== 'connected_signed_in' || !connection.clientCompatible) {
       const transientConnection =
-        bound &&
         connection !== null &&
         connection.serverUrl !== null &&
-        connection.phase === 'connected_signed_in' &&
-        !connection.requiresRelogin &&
-        !isAuthFailure(connection.failure?.message ?? connection.failure?.code ?? '');
+        connection.phase === 'connected_signed_in';
       if (retainedRemoteIdentity && transientConnection) {
         setSnapshot({
-          ...previous,
+          ...snapshot,
           bound: true,
           remoteActive: false,
-          error: connection?.failure?.message ?? previous.error,
+          error: connection?.failure?.message ?? snapshot.error,
         });
         return;
       }
       activeSession = null;
-      setSnapshot(fallbackSnapshot(bound, null));
+      activeIdentity = null;
+      setSnapshot(fallbackSnapshot(bound, null, localAccount()));
       return;
     }
 
     try {
-      const serverUrl = connection!.serverUrl!;
       if (transport.setBaseUrl && transport.baseUrl !== serverUrl) transport.setBaseUrl(serverUrl);
       const manifest = await fetchCapabilities();
-      let session = activeSession;
-      if (!session || session.user.id !== manifest.account.id) {
-        session = await exchangeSession();
-        activeSession = session;
+      if (manifest.account.id !== identity.account.accountId) {
+        throw new InvalidRemoteIdentityError('服务端账号与本地绑定不匹配');
       }
+      const session = identity.credentialKey === activeIdentity?.credentialKey && activeSession
+        ? activeSession
+        : await exchangeSession();
+      if (session.user.id !== identity.account.accountId || session.user.status !== 'active') {
+        throw new InvalidRemoteIdentityError('服务端账号不匹配或已失效');
+      }
+      activeSession = session;
+      activeIdentity = identity;
+      rejectedCredentials.delete(identity.credentialKey);
       setSnapshot({
         capabilities: withServerCapabilities(baseCapabilities, manifest),
         manifest,
@@ -327,16 +403,14 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
       // 已在线登录且已绑定后遇到网络/服务端临时故障：保留账号会话与服务端能力档案，
       // 仅把数据面降级回本地服务（remoteActive=false），避免离线时账号成员身份丢失变无权限；
       // 真正的登录失效（401/403/设备撤销）仍回退本地会话。
-      const previous = snapshot;
-      const canKeepOfflineIdentity =
-        previous.manifest !== null &&
-        previous.session.user.id !== LOCAL_OWNER_USER.id &&
-        !isAuthFailure(message);
-      if (canKeepOfflineIdentity) {
-        setSnapshot({ ...previous, remoteActive: false, error: message });
+      const authFailure = cause instanceof InvalidRemoteIdentityError || isAuthFailure(message);
+      if (authFailure) rejectedCredentials.add(identity.credentialKey);
+      if (retainedRemoteIdentity && !authFailure) {
+        setSnapshot({ ...snapshot, remoteActive: false, error: message });
       } else {
         activeSession = null;
-        setSnapshot(fallbackSnapshot(bound, message));
+        activeIdentity = null;
+        setSnapshot(fallbackSnapshot(bound, message, localAccount()));
       }
     }
   }
@@ -403,6 +477,7 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
     async signOut(): Promise<void> {
       await sync.signOut();
       activeSession = null;
+      activeIdentity = null;
       await refresh();
     },
   };

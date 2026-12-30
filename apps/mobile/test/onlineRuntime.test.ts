@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   createCapabilityProfile,
+  createWorkspaceApp,
   hasFeature,
   type AppFeature,
   type ServerCapabilityManifest,
@@ -8,10 +9,25 @@ import {
   type SyncConnectionView,
   type SyncPort,
   type SyncStatusView,
+  type SyncTransport,
   type SyncTransportRequest,
   type SyncTransportResponse,
+  type WorkspaceOperatorBinding,
 } from '@tripatlas/core';
-import { LOCAL_OWNER_USER, type OnlineUser } from '@tripatlas/ui/online';
+import {
+  createMemoryAttachmentFileStore,
+  createSqliteBackupPort,
+  createSqliteBoundCommandRunner,
+  createSqliteMaintenanceCoordinator,
+  createSqliteOperatorBindingProvider,
+  createSqliteWorkspaceStore,
+  createSyncCoordinator,
+  createSyncPort,
+  LOCAL_MIGRATIONS,
+  migrate,
+} from '@tripatlas/local-data';
+import { createNodeSqliteDriver } from '@tripatlas/local-data/node';
+import { LOCAL_OWNER_USER, resolveRole, type OnlineUser } from '@tripatlas/ui/online';
 
 import {
   capabilityProfileKey,
@@ -20,6 +36,8 @@ import {
   normalizeCapabilityHash,
   type MobileOnlineRuntimeDeps,
 } from '../src/onlineRuntime.js';
+import { createMobileSyncCredentialStore } from '../src/adapters/syncCredentialStore.js';
+import { createLocalUiServices } from '../src/sharedServices.js';
 
 const BASE = createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true });
 const SERVER_URL = 'https://sync.example.test';
@@ -61,6 +79,15 @@ const SIGNED_OUT: SyncConnectionView = {
   protocolVersion: 1,
   mergeRulesVersion: 1,
   minClientVersion: '0.1.0',
+};
+
+const OFFLINE_WITH_CREDENTIAL: SyncConnectionView = {
+  ...SIGNED_IN,
+  protocolVersion: null,
+  mergeRulesVersion: null,
+  minClientVersion: null,
+  clientCompatible: false,
+  account: { accountId: 'u1', displayName: '', email: '' },
 };
 
 const UNBOUND: SyncStatusView = {
@@ -131,6 +158,7 @@ function harness(initial?: {
   connection?: SyncConnectionView;
   status?: SyncStatusView;
   savedUrl?: string;
+  bindingAccountId?: string | null;
 }) {
   let connection = initial?.connection ?? DISCONNECTED;
   let status = initial?.status ?? UNBOUND;
@@ -156,8 +184,7 @@ function harness(initial?: {
       return connection;
     }),
     signOut: vi.fn(async () => {
-      connection = { ...DISCONNECTED, serverUrl: connection.serverUrl };
-      status = UNBOUND;
+      connection = { ...SIGNED_OUT, serverUrl: connection.serverUrl };
       return connection;
     }),
     disconnect: vi.fn(async () => {
@@ -198,6 +225,10 @@ function harness(initial?: {
 
   const runtime = createMobileOnlineRuntime({
     sync,
+    operatorBinding: (): WorkspaceOperatorBinding => ({
+      state: status.binding,
+      accountId: initial?.bindingAccountId === undefined ? 'u1' : initial.bindingAccountId,
+    }),
     transport,
     baseCapabilities: BASE,
     meta,
@@ -217,6 +248,115 @@ function harness(initial?: {
 }
 
 describe('移动在线能力运行时', () => {
+  it('飞行模式冷启动凭持久绑定和安全存储设备凭证打开本地计划，仍拒绝已失效成员', async () => {
+    const driver = createNodeSqliteDriver(':memory:');
+    await driver.open();
+    try {
+      await migrate(driver, LOCAL_MIGRATIONS);
+      const now = '2026-05-01T00:00:00.000Z';
+      const clock = { nowIso: () => now };
+      const files = createMemoryAttachmentFileStore();
+      const store = createSqliteWorkspaceStore(driver);
+      const operatorBinding = createSqliteOperatorBindingProvider(driver);
+      const maintenance = createSqliteMaintenanceCoordinator(driver);
+      const boundCommands = createSqliteBoundCommandRunner(driver, { now: clock.nowIso });
+      const entries = new Map<string, string>();
+      const secrets = {
+        get: async (key: string) => entries.get(key) ?? null,
+        set: async (key: string, value: string) => { entries.set(key, value); },
+        remove: async (key: string) => { entries.delete(key); },
+        listKeys: async () => [...entries.keys()],
+      };
+      const credentials = createMobileSyncCredentialStore(secrets);
+      await credentials.write({
+        scope: { accountId: 'u1', instanceId: 'inst-1', spaceId: 'space-test' },
+        deviceId: 'dev-1', token: 'test-device-credential', label: '本机', issuedAt: now, state: 'active',
+      });
+      await driver.execute(
+        `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
+            replica_id, bound_at, updated_at, read_only)
+         VALUES (1, 'bound', 'lib-1', 'u1', 'inst-1', 1, 1, 'replica-test', ?, ?, 0)`, [now, now],
+      );
+      for (const [planId, role, state] of [['p1', 'participant', 'active'], ['p2', 'owner', 'left']] as const) {
+        await driver.execute(
+          `INSERT INTO plans (id, title, origin, destinations_json, travelers, preferences_json, member_roles_json,
+             owner_user_id, revision, created_at, updated_at) VALUES (?, '离线计划', '', '[]', 2, '{}', '[]', ?, 0, ?, ?)`,
+          [planId, role === 'owner' ? 'u1' : 'another-user', now, now],
+        );
+        await store.members.insert({
+          planId, id: 'm1', userId: 'u1', role, displayName: '小林', joinedAt: now,
+          seq: 1, status: state, contactType: 'none',
+        });
+        await driver.execute(
+          `INSERT INTO sync_member_links (plan_id, member_id, account_id) VALUES (?, 'm1', 'u1')`, [planId],
+        );
+      }
+
+      const send = vi.fn(async (_request: SyncTransportRequest): Promise<SyncTransportResponse> => {
+        throw new Error('网络不可达');
+      });
+      const transport: SyncTransport = { baseUrl: SERVER_URL, send, download: vi.fn() };
+      const clientVersion = '1.2.4';
+      const coordinator = createSyncCoordinator({ driver, maintenance, transport, boundCommands, clock, clientVersion });
+      const sync = createSyncPort({
+        driver, coordinator, boundCommands, transport, credentials, maintenance, clock, clientVersion,
+        attachmentFiles: files, store, operatorBinding, instanceId: 'inst-1', spaceId: 'space-test',
+      });
+      const app = createWorkspaceApp({
+        store, operatorBinding, files, secrets, clock, ids: { newId: () => 'unused' },
+        backup: createSqliteBackupPort(driver, clock.nowIso, files),
+        transport: { send: vi.fn() },
+      });
+      const local = createLocalUiServices({ app, store, sync });
+      await store.meta.set(MOBILE_SERVER_URL_META_KEY, SERVER_URL);
+      const runtime = createMobileOnlineRuntime({
+        sync, operatorBinding, transport, baseCapabilities: BASE, meta: {
+          get: (key) => store.meta.get(key),
+          set: (key, value) => store.meta.set(key, value ?? ''),
+        },
+      });
+      try {
+        await runtime.start();
+        const session = await runtime.auth.restoreSession();
+        expect(session).toMatchObject({ token: 'local', user: { id: 'u1', platform_role: 'user' } });
+        expect(runtime.getSnapshot()).toMatchObject({ bound: true, remoteActive: false, manifest: null, capabilities: BASE });
+        expect(send.mock.calls.map(([request]) => request.path)).toEqual(['/api/sync/v1/protocol']);
+        const members = await local.members.listMembers('p1');
+        expect(resolveRole(members, 'another-user', session!.user.id)).toBe('participant');
+        await expect(local.plans.updatePlan('p1', { title: '不应改写' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+        await expect(local.members.listMembers('p2')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      } finally {
+        runtime.dispose();
+      }
+    } finally {
+      await driver.close();
+    }
+  });
+
+  it.each([
+    ['未绑定', OFFLINE_WITH_CREDENTIAL, UNBOUND, 'u1'],
+    ['仅共享副本且自有库未绑定', OFFLINE_WITH_CREDENTIAL, { ...UNBOUND, sharedPlanIds: ['p1'] }, 'u1'],
+    ['已注销', { ...OFFLINE_WITH_CREDENTIAL, phase: 'connected_signed_out' }, BOUND, 'u1'],
+    ['无凭证', { ...OFFLINE_WITH_CREDENTIAL, deviceCredential: null }, BOUND, 'u1'],
+    ['凭证已撤销', { ...OFFLINE_WITH_CREDENTIAL, deviceCredential: { ...SIGNED_IN.deviceCredential!, state: 'revoked' } }, BOUND, 'u1'],
+    ['要求重新登录', { ...OFFLINE_WITH_CREDENTIAL, requiresRelogin: true }, BOUND, 'u1'],
+    ['同步状态要求重新登录', OFFLINE_WITH_CREDENTIAL, { ...BOUND, runtime: { ...BOUND.runtime!, state: 'needs_relogin' } }, 'u1'],
+    ['持久绑定缺账号', OFFLINE_WITH_CREDENTIAL, BOUND, null],
+    ['账号与持久绑定错配', { ...SIGNED_IN, account: { ...SIGNED_IN.account!, accountId: 'u2' } }, BOUND, 'u1'],
+  ] satisfies ReadonlyArray<readonly [string, SyncConnectionView, SyncStatusView, string | null]>)(
+    '冷启动不恢复账号：%s', async (_, connection, status, bindingAccountId) => {
+      const h = harness({ connection, status, bindingAccountId, savedUrl: SERVER_URL });
+      try {
+        await h.runtime.start();
+        expect(h.runtime.getSnapshot().session.user).toBe(LOCAL_OWNER_USER);
+        expect(h.runtime.getSnapshot()).toMatchObject({ remoteActive: false, manifest: null });
+        expect(h.send).not.toHaveBeenCalled();
+      } finally {
+        h.runtime.dispose();
+      }
+    },
+  );
+
   it('断开服务器后清除持久化的服务端地址，下次启动不再自动重连', async () => {
     const h = harness({ connection: SIGNED_IN, status: BOUND, savedUrl: SERVER_URL });
     try {
@@ -317,7 +457,7 @@ describe('移动在线能力运行时', () => {
     }
   });
 
-  it('清单拉取失败时回退本地档案并保留错误', async () => {
+  it('清单拉取暂时失败时使用本地能力与已绑定账号身份并保留错误', async () => {
     const { runtime, send } = harness({ connection: SIGNED_IN, status: BOUND });
     send.mockResolvedValueOnce({
       status: 503,
@@ -329,7 +469,7 @@ describe('移动在线能力运行时', () => {
       expect(snapshot.bound).toBe(true);
       expect(snapshot.remoteActive).toBe(false);
       expect(snapshot.manifest).toBeNull();
-      expect(snapshot.session.user).toBe(LOCAL_OWNER_USER);
+      expect(snapshot.session).toMatchObject({ token: 'local', user: { id: 'u1', platform_role: 'user' } });
       expect(capabilityProfileKey(snapshot.capabilities)).toBe(capabilityProfileKey(BASE));
       expect(snapshot.error).toContain('服务暂不可用');
       expect(snapshot.error).toContain('503');
@@ -338,6 +478,30 @@ describe('移动在线能力运行时', () => {
       runtime.dispose();
     }
   });
+
+  it.each([
+    ['服务器拒绝设备凭证', { status: 403, json: { error: { code: 'DEVICE_REVOKED' } } }],
+    ['服务器返回另一账号的清单', { status: 200, json: { ...MANIFEST, account: { ...MANIFEST.account, id: 'u2' } } }],
+  ] satisfies ReadonlyArray<readonly [string, SyncTransportResponse]>)(
+    '%s后，即使安全存储未及时更新，离线刷新也不恢复旧身份', async (_, response) => {
+      const h = harness({ connection: OFFLINE_WITH_CREDENTIAL, status: BOUND });
+      try {
+        await h.runtime.start();
+        expect(h.runtime.getSnapshot().session.user.id).toBe('u1');
+        h.setState(SIGNED_IN, BOUND);
+        h.send.mockResolvedValueOnce(response);
+        await h.runtime.refresh();
+        expect(h.runtime.getSnapshot()).toMatchObject({ bound: true, remoteActive: false, manifest: null });
+        expect(h.runtime.getSnapshot().session.user).toBe(LOCAL_OWNER_USER);
+        h.setState(OFFLINE_WITH_CREDENTIAL, BOUND);
+        await h.runtime.refresh();
+        expect(h.runtime.getSnapshot().session.user).toBe(LOCAL_OWNER_USER);
+        expect(h.send).toHaveBeenCalledTimes(1);
+      } finally {
+        h.runtime.dispose();
+      }
+    },
+  );
 
   it('已激活后遇到临时服务不可用保留账号会话与能力，恢复后重新激活在线能力', async () => {
     const h = harness({ connection: SIGNED_IN, status: BOUND });
@@ -399,6 +563,7 @@ describe('移动在线能力运行时', () => {
       expect(h.runtime.getSnapshot().remoteActive).toBe(true);
       await h.runtime.auth.signOut();
       expect(h.sync.signOut).toHaveBeenCalledTimes(1);
+      expect(h.runtime.getSnapshot().bound).toBe(true);
       expect(h.runtime.getSnapshot().remoteActive).toBe(false);
       expect(h.runtime.getSnapshot().session.user).toBe(LOCAL_OWNER_USER);
     } finally {

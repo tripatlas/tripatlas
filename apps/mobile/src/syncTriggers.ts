@@ -83,7 +83,17 @@ export function installSyncTriggers(options: InstallSyncTriggersOptions): () => 
     try {
       if (!(await probeOnline())) return;
       if (!canAutoSync()) return;
-      const connection = await activeSync.readConnection();
+      let connection = await activeSync.readConnection();
+      // 离线冷启动可能只恢复了地址和设备凭证。经 connect 同时恢复传输地址与协议，
+      // 不重试明确拒绝的版本，也不在每次本地写入时发起协商。
+      if (
+        canAutoSync() && reason !== 'local-change' &&
+        connection.phase === 'connected_signed_in' && !connection.requiresRelogin &&
+        connection.deviceCredential?.state === 'active' && connection.serverUrl &&
+        !connection.clientCompatible && connection.protocolVersion === null && !connection.failure
+      ) {
+        connection = await activeSync.connect(connection.serverUrl);
+      }
       if (
         !canAutoSync() ||
         connection.phase !== 'connected_signed_in' ||

@@ -455,6 +455,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
   });
   const runtime = createMobileOnlineRuntime({
     sync,
+    operatorBinding,
     transport: syncTransport,
     baseCapabilities,
     meta: {
