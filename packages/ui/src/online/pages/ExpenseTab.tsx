@@ -610,7 +610,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
       : `我承担 ${billMoney(savedShare)}`;
     return (
       <span className="ta-ledger__amount">
-        <b>{personal ? share : total}</b>
+        <b className="ta-ledger__primary">{personal ? share : total}</b>
         {readable && <span className="ta-small ta-muted">{personal ? `整笔 ${total}` : share}</span>}
       </span>
     );

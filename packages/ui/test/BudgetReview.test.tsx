@@ -14,13 +14,14 @@ const bill: Expense = {
   participants: ['m'], shares: { m: 72000 }, budget_item_id: 'car', note: '机场接驳',
 };
 
-function mount(rows: Expense[], { bound = false, hasBudget = true } = {}) {
+function mount(rows: Expense[], { bound = false, hasBudget = true, multiple = false } = {}) {
   const services = createStubServices(async () => { throw new Error('unexpected request'); });
   const list = vi.fn(async () => rows);
   services.expenses.listExpensesAll = list;
   const data = buildEmptyTrip();
   data.days = [{ day_no: 1, title: '出发', date: '2026-01-02', place_keys: [], slots: { morning: '', afternoon: '', evening: '' } }];
   data.budget_items = hasBudget ? [{ id: 'car', item: '包车', category: '当地交通', day_no: 1, low: 500, high: 700 }] : [];
+  if (multiple) data.budget_items.push({ id: 'bus', item: '公交', category: '当地交通', day_no: 1, low: 20, high: 20 });
   const host = document.createElement('div');
   host.innerHTML = '<section id="costpanel"><div class="ovcard"></div></section>';
   document.body.append(host);
@@ -39,9 +40,13 @@ describe('行程预算复盘', () => {
     expect(list).not.toHaveBeenCalled();
     open();
     const phase = await screen.findByText('海口');
+    const summary = within(phase.closest('summary')!);
+    expect(summary.getByText('超出预算 ¥120')).toBeTruthy();
     fireEvent.click(phase);
     expect(screen.getByText(/包车/)).toBeTruthy();
-    expect(screen.getAllByText('超出预算 ¥120')).toHaveLength(2);
+    expect(screen.getByText('预算 ¥600')).toBeTruthy();
+    expect(screen.getByText('¥720')).toBeTruthy();
+    expect(screen.getByText('超出预算 ¥120')).toBe(summary.getByText('超出预算 ¥120'));
     expect(screen.getByText(/未关联支出/).textContent).toContain('¥38');
     fireEvent.click(screen.getByRole('button', { name: /机场接驳/ }));
     const detail = await screen.findByTestId('expense-detail');
@@ -52,11 +57,26 @@ describe('行程预算复盘', () => {
   it.each([
     [58600, '低于预算 ¥14'],
     [60000, '与预算持平'],
-  ] as const)('已关联 %i 分时，阶段和项目均显示「%s」', async (amount, result) => {
+  ] as const)('已关联 %i 分时，单项阶段展开后只显示一次「%s」', async (amount, result) => {
     mount([{ ...bill, amount, shares: { m: amount } }]).open();
     fireEvent.click(await screen.findByText('海口'));
-    expect(screen.getAllByText(result)).toHaveLength(2);
+    expect(screen.getByText(result)).toBeTruthy();
     expect(document.body.textContent).not.toContain('相差');
+  });
+
+  it('多项阶段保留汇总和各项目的预算、差额与原单入口', async () => {
+    mount([bill, { ...bill, id: 'fare', note: '车票', budget_item_id: 'bus', amount: 1500, shares: { m: 1500 } }], { multiple: true }).open();
+    const phase = await screen.findByText('海口');
+    fireEvent.click(phase);
+    const summary = within(phase.closest('summary')!);
+    expect(summary.getByText('预算 ¥620')).toBeTruthy();
+    expect(summary.getByText('超出预算 ¥115')).toBeTruthy();
+    expect(screen.getByText('预算 ¥600')).toBeTruthy();
+    expect(screen.getByText('超出预算 ¥120')).toBeTruthy();
+    expect(screen.getByText('预算 ¥20')).toBeTruthy();
+    expect(screen.getByText('低于预算 ¥5')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /机场接驳.*¥720/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /车票.*¥15/ })).toBeTruthy();
   });
 
   it('未设预算时账单仍列入未关联支出，不显示差额', async () => {
@@ -69,14 +89,14 @@ describe('行程预算复盘', () => {
   it('没有账单时不把整个预算当成节省金额', async () => {
     mount([]).open();
     fireEvent.click(await screen.findByText('海口'));
-    expect(screen.getAllByText('尚无关联账单')).toHaveLength(2);
+    expect(screen.getByText('尚无关联账单')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(comparison);
   });
 
   it('多币种按原币列出，阶段和项目分别说明不可比原因', async () => {
     mount([bill, { ...bill, id: 'usd', currency: 'USD', amount: 1400, shares: { m: 1400 } }]).open();
     fireEvent.click(await screen.findByText('海口'));
-    expect(screen.getAllByText(/¥720 .* USD 14/)).toHaveLength(2);
+    expect(screen.getByText(/¥720 .* USD 14/)).toBeTruthy();
     expect(screen.getByText('范围或币种不同')).toBeTruthy();
     expect(screen.getByText('币种不同')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(comparison);

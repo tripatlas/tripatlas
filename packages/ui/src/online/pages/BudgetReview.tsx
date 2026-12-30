@@ -102,7 +102,9 @@ function ReviewContent({ planId, bound, data, phases, permissions, liveExpenses 
         </summary>
         {items.map(row => <div className="ta-review__item" key={row.item.id}>
           <b>D{row.item.day_no} · {row.item.category} · {row.item.item}</b>
-          <Amounts row={row} />
+          {items.length > 1 ? <Amounts row={row} /> : row.reason && row.reason !== group.reason && (
+            <span className="ta-review__item-reason">{row.reason}</span>
+          )}
           {ledger(row.bills)}
         </div>)}
       </details>

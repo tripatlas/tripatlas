@@ -38,5 +38,6 @@
 .ta-review summary::marker, .ta-review__amounts strong { color: var(--accent); }
 .ta-review__amounts { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; }
 .ta-review__item { border-left: 2px solid var(--line); padding-left: 10px; margin-bottom: 12px; }
+.ta-review__item-reason { display: block; color: var(--sub); margin-top: 4px; }
 #costpanel .ovcard :is(button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ta-review :is(button, summary):hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }

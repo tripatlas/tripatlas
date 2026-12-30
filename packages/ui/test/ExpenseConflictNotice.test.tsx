@@ -189,7 +189,8 @@ describe('账单范围与筛选', () => {
     expect(screen.getByText('全部阶段 · 住宿 · 2 笔')).toBeTruthy();
     expect(screen.getByText('筛选小计').textContent).toContain('¥536.00');
     const row = screen.getByTestId(prefix + 'paid');
-    fireEvent.click(within(row).getByText('我承担 ¥89.34'));
+    const open = within(row).getByText('¥268.00').closest('button')!;
+    fireEvent.click(within(open).getByText('我承担 ¥89.34'));
     const detail = await screen.findByTestId('expense-detail');
     expect(detail.textContent).toContain('青川老街午餐');
     expect(detail.textContent).toContain('付款人本笔净垫付¥178.66');
