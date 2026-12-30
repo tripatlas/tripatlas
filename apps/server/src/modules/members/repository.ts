@@ -112,10 +112,13 @@ export class MemberRepository {
    *
    * SQLite 由 `BEGIN IMMEDIATE` 串行化；PostgreSQL 用无副作用的 `UPDATE` 获取行锁。
    *
-   * @returns 计划是否存在。
+   * @returns 计划是否存在且不在回收站。
    */
   async lockPlan(planId: string): Promise<boolean> {
-    const changed = await this.db.exec('UPDATE plans SET revision = revision WHERE id = ?', [planId]);
+    const changed = await this.db.exec(
+      'UPDATE plans SET revision = revision WHERE id = ? AND deleted_at IS NULL',
+      [planId],
+    );
     return changed > 0;
   }
 
@@ -212,6 +215,28 @@ export class InvitationRepository {
   /** 按 token 哈希查邀请。 */
   async findByTokenHash(tokenHash: string): Promise<InvitationRow | undefined> {
     const { rows } = await this.db.query<InvitationRow>('SELECT * FROM invitations WHERE token_hash = ?', [tokenHash]);
+    return rows[0];
+  }
+
+  /** 在同一次读取中检查计划和成员状态，不锁定或修改任何记录。 */
+  async findPreviewByTokenHash(tokenHash: string, userId: string) {
+    const { rows } = await this.db.query<
+      Pick<InvitationRow, 'role' | 'expires_at' | 'max_uses' | 'use_count'> & {
+        plan_title: string;
+        already_member: boolean | number;
+      }
+    >(
+      `SELECT i.role, i.expires_at, i.max_uses, i.use_count, p.name AS plan_title,
+              EXISTS (
+                SELECT 1 FROM plan_members m
+                JOIN plan_member_accounts a ON a.plan_id = m.plan_id AND a.member_id = m.member_id
+                WHERE m.plan_id = i.plan_id AND a.user_id = ? AND m.status = 'active'
+              ) AS already_member
+         FROM invitations i
+         JOIN plans p ON p.id = i.plan_id AND p.deleted_at IS NULL
+        WHERE i.token_hash = ?`,
+      [userId, tokenHash],
+    );
     return rows[0];
   }
 

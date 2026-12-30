@@ -5,6 +5,7 @@
  * | --- | --- | --- |
  * | GET | `/api/plans/:planId/members` | 计划成员（participant 只见昵称与自己的角色） |
  * | POST | `/api/plans/:planId/members/invitations` | member:manage |
+ * | GET | `/api/invitations/:token/preview` | 登录（仅有效邀请） |
  * | POST | `/api/invitations/:token/accept` | 登录（受 max_uses 限制） |
  * | PATCH | `/api/plans/:planId/members/:memberId` | member:manage（owner 不可被改角色/移除） |
  * | DELETE | `/api/plans/:planId/members/:memberId` | member:manage（有未结清余额需 `?confirm=true`） |
@@ -25,6 +26,7 @@ import {
   createInvitation,
   leavePlan,
   listMembers,
+  previewInvitation,
   removeMember,
   unlinkAccountMember,
   updateMemberRole,
@@ -215,7 +217,7 @@ export function createMembersRouter(deps: MemberRouteDeps, rbac: RbacDeps): Rout
 }
 
 /**
- * 创建邀请接受路由—— 独立 mount 于 `/api/invitations`。
+ * 创建邀请预览和接受路由，独立挂载于 `/api/invitations`。
  *
  * @param deps 依赖。
  * @param rbac RBAC 依赖。
@@ -223,6 +225,20 @@ export function createMembersRouter(deps: MemberRouteDeps, rbac: RbacDeps): Rout
  */
 export function createInvitationsRouter(deps: MemberRouteDeps, rbac: RbacDeps): Router {
   const router = Router();
+
+  router.get(
+    '/:token/preview',
+    (_req, res, next) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      next();
+    },
+    requireAuth(rbac),
+    async (req: Request, res: Response) => {
+      const preview = await previewInvitation(deps, String(req.params['token']), req.user!.id);
+      res.status(200).json(preview);
+    },
+  );
 
   router.post(
     '/:token/accept',

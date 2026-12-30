@@ -24,7 +24,7 @@ import { getMemberBalance, type MemberBalance } from '../expenses/service.js';
 import type { PlanRepository } from '../plans/repository.js';
 import { revokePrivateDrafts } from '../drafts/privateSync.js';
 import { executeBoundCommand } from '../syncLibrary/commandRunner.js';
-import { InvitationRepository, MemberRepository, type MemberRow } from './repository.js';
+import { InvitationRepository, MemberRepository, type InvitationRow, type MemberRow } from './repository.js';
 
 /** 成员域服务依赖。 */
 export interface MemberServiceDeps {
@@ -210,6 +210,38 @@ export async function createInvitation(
   return { id, token, url: `/invite/${token}`, expires_at: expiresAt };
 }
 
+function maxInvitationUsesReached(): AppError {
+  return AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
+}
+
+function assertInvitationUsable(invitation: Pick<InvitationRow, 'expires_at' | 'use_count' | 'max_uses'>): void {
+  if (new Date(invitation.expires_at).getTime() <= Date.now()) {
+    throw new AppError(410, 'LINK_EXPIRED', {}, '邀请链接已过期');
+  }
+  if (invitation.use_count >= invitation.max_uses) {
+    throw maxInvitationUsesReached();
+  }
+}
+
+function alreadyPlanMember(): AppError {
+  return AppError.conflict({ reason: 'already_member' }, '你已经是该旅行的成员');
+}
+
+/** 登录后只读查看邀请，不保留名额。 */
+export async function previewInvitation(
+  deps: Pick<MemberServiceDeps, 'invitations'>,
+  token: string,
+  userId: string,
+): Promise<{ plan_title: string; role: 'admin' | 'participant' }> {
+  const invitation = await deps.invitations.findPreviewByTokenHash(sha256(token), userId);
+  if (!invitation || (invitation.role !== 'admin' && invitation.role !== 'participant')) {
+    throw new AppError(410, 'LINK_EXPIRED', {}, '邀请链接不存在或已失效');
+  }
+  assertInvitationUsable(invitation);
+  if (invitation.already_member) throw alreadyPlanMember();
+  return { plan_title: invitation.plan_title, role: invitation.role };
+}
+
 /**
  * 接受邀请。
  *
@@ -256,20 +288,17 @@ export async function acceptInvitation(
         baseline: { skip: true },
       },
       async (ctx) => {
+        // 库行锁内复核计划状态；同时锁住计划行，与软删除串行。
+        if (!(await deps.members.lockPlan(ctx.planId))) {
+          throw AppError.notFound('邀请链接不存在或已失效');
+        }
         const invitation = await deps.invitations.findByTokenHash(tokenHash);
         if (!invitation || invitation.plan_id !== ctx.planId) {
           throw AppError.notFound('邀请链接不存在或已失效');
         }
-        if (new Date(invitation.expires_at).getTime() <= Date.now()) {
-          throw new AppError(410, 'LINK_EXPIRED', {}, '邀请链接已过期');
-        }
-        if (invitation.use_count >= invitation.max_uses) {
-          throw AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
-        }
+        assertInvitationUsable(invitation);
         const existing = await deps.members.findByPlanAndUser(invitation.plan_id, userId);
-        if (existing) {
-          throw AppError.conflict({ reason: 'already_member' }, '你已经是该旅行的成员');
-        }
+        if (existing) throw alreadyPlanMember();
 
         const seqRows = await ctx.tx.query<{ next_seq: number }>(
           'SELECT COALESCE(MAX(seq), -1) + 1 AS next_seq FROM plan_members WHERE plan_id = ?',
@@ -280,9 +309,7 @@ export async function acceptInvitation(
           'UPDATE invitations SET use_count = use_count + 1 WHERE id = ? AND use_count < max_uses',
           [invitation.id],
         );
-        if (used === 0) {
-          throw AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
-        }
+        if (used === 0) throw maxInvitationUsesReached();
         const memberRole = invitation.role;
         await writeAudit(ctx.tx, {
           actorUserId: userId,
@@ -329,18 +356,13 @@ export async function acceptInvitation(
 
     // 拿到计划行锁后重读邀请：use_count 以锁内最新值为准。
     const invitation = await deps.invitations.findByTokenHash(tokenHash);
-    if (!invitation) throw AppError.notFound('邀请链接不存在或已失效');
-    if (new Date(invitation.expires_at).getTime() <= Date.now()) {
-      throw new AppError(410, 'LINK_EXPIRED', {}, '邀请链接已过期');
+    if (!invitation || invitation.plan_id !== planId) {
+      throw AppError.notFound('邀请链接不存在或已失效');
     }
-    if (invitation.use_count >= invitation.max_uses) {
-      throw AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
-    }
+    assertInvitationUsable(invitation);
 
     const existing = await deps.members.findByPlanAndUser(invitation.plan_id, userId);
-    if (existing) {
-      throw AppError.conflict({ reason: 'already_member' }, '你已经是该旅行的成员');
-    }
+    if (existing) throw alreadyPlanMember();
 
     const seq = await deps.members.nextSeq(invitation.plan_id);
     joinedSeq = seq;
@@ -356,9 +378,7 @@ export async function acceptInvitation(
       seq,
     });
     const used = await deps.invitations.incrementUse(invitation.id);
-    if (used === 0) {
-      throw AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
-    }
+    if (used === 0) throw maxInvitationUsesReached();
     await tx.exec('UPDATE plans SET revision = revision + 1, updated_at = ? WHERE id = ?', [joinedAt, invitation.plan_id]);
     await writeAudit(tx, {
       actorUserId: userId,
