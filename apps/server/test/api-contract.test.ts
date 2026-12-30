@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { expenseScenario } from '../../../tools/fixtures/expenseScenario.mjs';
 import { createHarness, createPlan, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 import { buildTripV1 } from './helpers/tripV1.js';
 
@@ -364,6 +365,84 @@ describe('接口契约（服务端接口清单）', () => {
   });
 
   describe('记账域 ', () => {
+    async function joinExpensePlan(
+      base: string, auth: { Authorization: string }, role: 'participant' | 'admin', displayName: string,
+    ): Promise<string> {
+      const invitation = await harness.request().post(`${base}/members/invitations`)
+        .set('Authorization', `Bearer ${ownerToken}`).send({ role }).expect(201);
+      const member = await harness.request().post(`/api/invitations/${invitation.body.token}/accept`)
+        .set(auth).send({ display_name: displayName }).expect(200);
+      return String(member.body.id);
+    }
+
+    it('三成员两笔人民币账单经 HTTP 写入后可按权限重读逐笔份额与结算', async () => {
+      const { members, bills, expected } = expenseScenario;
+      const plan = await createPlan(harness, ownerToken, '三成员人民币账单');
+      const base = `/api/plans/${plan.planId}`;
+      const owner = { Authorization: `Bearer ${ownerToken}` };
+      const adminUser = await registerUser(harness, 'expense-scenario-admin@example.com');
+      const admin = { Authorization: `Bearer ${adminUser.token}` };
+      const participant = { Authorization: `Bearer ${memberToken}` };
+      const memberIds = new Map([['owner', plan.ownerMemberId]]);
+      for (const { role, display_name } of members) {
+        if (role === 'owner') continue;
+        const id = await joinExpensePlan(base, role === 'admin' ? admin : participant, role, display_name);
+        memberIds.set(role, id);
+      }
+      const participants = members.map(({ role }) => memberIds.get(role)!);
+      const roster = await harness.request().get(`${base}/members`).set(admin).expect(200);
+      expect(roster.body).toEqual(members.map(({ role }, index) => expect.objectContaining({
+        id: memberIds.get(role), role, seq: index + 1,
+      })));
+
+      const expenseIds = new Map<string, string>();
+      for (const { key, payerRole, input } of bills) {
+        const created = await harness.request().post(`${base}/expenses`).set(owner).send({
+          ...input, payer_id: memberIds.get(payerRole), participants,
+        }).expect(201);
+        expenseIds.set(key, String(created.body.id));
+        expect(created.body.amount_cny, key).toBe(expected.bills[key].amountCents);
+      }
+
+      const list = await harness.request().get(`${base}/expenses`).set(admin).expect(200);
+      const visible = await harness.request().get(`${base}/expenses`).set(participant).expect(200);
+      expect(list.body).toHaveLength(bills.length);
+      expect(visible.body).toHaveLength(bills.length);
+      const participantId = memberIds.get('participant')!;
+      for (const { key, payerRole } of bills) {
+        const id = expenseIds.get(key);
+        const { amountCents, shares } = expected.bills[key];
+        const expense = (list.body as { id: string; shares: Record<string, number> }[]).find((row) => row.id === id);
+        expect(expense, key).toMatchObject({
+          payer_id: memberIds.get(payerRole), amount: amountCents, amount_cny: amountCents, participants,
+        });
+        expect(expense?.shares, key).toEqual(Object.fromEntries(
+          members.map(({ role }) => [memberIds.get(role), shares[role]]),
+        ));
+        const ownShare = (visible.body as { id: string; shares: Record<string, number> }[]).find((row) => row.id === id);
+        expect(ownShare, key).toMatchObject({ amount_cny: shares.participant, participants: [participantId] });
+        expect(ownShare?.shares, key).toEqual({ [participantId]: shares.participant });
+      }
+
+      const team = await harness.request().get(`${base}/settlement`).set(admin).expect(200);
+      const balances = members.map(({ role }) => ({
+        member_id: memberIds.get(role), due: expected.due[role], paid: expected.paid[role], net: expected.net[role],
+      }));
+      expect(team.body).toMatchObject({
+        complete: true, balanced: true, team_total: expected.totalCents,
+        team_per_capita: expected.averageCents, share_per_capita: expected.averageCents,
+      });
+      expect(team.body.balances).toHaveLength(members.length);
+      expect(team.body.balances).toEqual(expect.arrayContaining(balances));
+      expect(team.body.transfers).toEqual(expected.transfers.map(({ from, to, amount }) => ({
+        from: memberIds.get(from), to: memberIds.get(to), amount,
+      })));
+      const self = await harness.request().get(`${base}/settlement`).set(participant).expect(200);
+      expect(self.body).not.toHaveProperty('team_total');
+      expect(self.body.transfers).toEqual([]);
+      expect(self.body.balances).toEqual(balances.filter(({ member_id }) => member_id === participantId));
+    });
+
     it('新增账单 → 201，份额总和 === 金额', async () => {
       const response = await harness
         .request()
@@ -634,14 +713,8 @@ describe('接口契约（服务端接口清单）', () => {
       const participant = { Authorization: `Bearer ${memberToken}` };
       const adminUser = await registerUser(harness, 'split-admin@example.com');
       const admin = { Authorization: `Bearer ${adminUser.token}` };
-      async function join(auth: { Authorization: string }, role: 'participant' | 'admin', displayName: string) {
-        const invitation = await harness.request().post(`${base}/members/invitations`).set(owner).send({ role }).expect(201);
-        const member = await harness.request().post(`/api/invitations/${invitation.body.token}/accept`)
-          .set(auth).send({ display_name: displayName }).expect(200);
-        return String(member.body.id);
-      }
-      const b = await join(participant, 'participant', '乙');
-      const c = await join(admin, 'admin', '丙');
+      const b = await joinExpensePlan(base, participant, 'participant', '乙');
+      const c = await joinExpensePlan(base, admin, 'admin', '丙');
 
       const created = await harness.request().post(`${base}/expenses`).set(owner).send({
         occurred_on: '2027-02-01', category: '餐饮', payment_method: '现金',

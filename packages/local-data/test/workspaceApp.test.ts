@@ -17,6 +17,7 @@ import {
 } from '@tripatlas/core';
 import { sha256Bytes } from '@tripatlas/core/contract';
 
+import { expenseScenario } from '../../../tools/fixtures/expenseScenario.mjs';
 import {
   collectAttachmentGarbage,
   createSqliteBackupPort,
@@ -50,6 +51,10 @@ function memorySecrets(): SecretStore & { values: Map<string, string> } {
 async function setup(transport?: AiTransport) {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-ws-'));
   tempDirs.push(dir);
+  return { dir, ...await openWorkspace(dir, transport) };
+}
+
+async function openWorkspace(dir: string, transport?: AiTransport) {
   const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
   drivers.push(driver);
   await driver.open();
@@ -79,7 +84,7 @@ async function setup(transport?: AiTransport) {
     async count() { return 301; },
   };
   const probe = createProbeService({ store: probeStore, clock, ids });
-  return { dir, driver, store, app, secrets, probe, files, backup, capabilities: createCapabilityProfile('local') };
+  return { driver, store, app, secrets, probe, files, backup, capabilities: createCapabilityProfile('local') };
 }
 
 describe('local workspace app', () => {
@@ -184,16 +189,7 @@ describe('local workspace app', () => {
     });
 
     await driver.close();
-    const reopened = createNodeSqliteDriver(join(dir, 'workspace.db'));
-    drivers.push(reopened);
-    await reopened.open();
-    const reopenedStore = createSqliteWorkspaceStore(reopened);
-    const reopenedApp = createWorkspaceApp({
-      store: reopenedStore, clock: { nowIso: () => '2026-06-01T00:00:00.000Z' },
-      ids: { newId: () => 'reopen-1' }, secrets: memorySecrets(),
-      transport: { async send() { return { status: 200, bodyText: '{}' }; } },
-      backup: createSqliteBackupPort(reopened, undefined, createMemoryAttachmentFileStore()),
-    });
+    const { app: reopenedApp } = await openWorkspace(dir);
     const summaries = await reopenedApp.plans.list();
     expect(summaries).toHaveLength(1);
     expect(summaries[0]?.itinerary_version_count).toBe(1);
@@ -201,7 +197,68 @@ describe('local workspace app', () => {
     // 预算估算口径：去程高铁 73–100/人 ×2（146–200）+ 3 晚 100–200/组（300–600）
     // + 第 1 天晚餐 50–100/人 ×2（100–200）= 546–1000，估算取 avg(546, 1000) = 773。
     expect(summaries[0]?.budget_estimate_yuan).toBe(773);
-    await reopened.close();
+  });
+
+  it('三成员两笔人民币账单的逐笔份额与结算在重开 SQLite 后保持正确', async () => {
+    const { members, bills, expected } = expenseScenario;
+    const { app, dir, driver } = await setup();
+    const plan = await app.plans.create({
+      title: '三成员人民币账单', origin: '上海', destinations: ['成都'], travelers: members.length, preferences: {},
+    });
+    const [owner] = await app.members.list(plan.id);
+    expect(owner?.role).toBe('owner');
+    const memberIds = new Map([['owner', owner!.id]]);
+    for (const { role, display_name } of members) {
+      if (role === 'owner') continue;
+      const member = await app.members.add(plan.id, { displayName: display_name, role });
+      memberIds.set(role, member.id);
+    }
+    const participants = members.map(({ role }) => memberIds.get(role)!);
+
+    const expenseIds = new Map<string, string>();
+    for (const { key, payerRole, input } of bills) {
+      const expense = await app.expenses.create(plan.id, {
+        ...input, payer_id: memberIds.get(payerRole)!, participants,
+      });
+      expenseIds.set(key, expense.id);
+      expect(expense.amount_cny, key).toBe(expected.bills[key].amountCents);
+    }
+
+    await driver.close();
+    const { app: reopened } = await openWorkspace(dir);
+    expect((await reopened.members.list(plan.id)).map(({ id, role, seq }) => ({ id, role, seq }))).toEqual(
+      members.map(({ role }, index) => ({ id: memberIds.get(role), role, seq: index + 1 })),
+    );
+    const persisted = await reopened.expenses.list(plan.id);
+    expect(persisted).toHaveLength(bills.length);
+    for (const { key, payerRole } of bills) {
+      const expense = persisted.find(({ id }) => id === expenseIds.get(key));
+      const { amountCents, shares } = expected.bills[key];
+      expect(expense, key).toMatchObject({
+        payer_id: memberIds.get(payerRole), amount: amountCents, amount_cny: amountCents, participants,
+      });
+      expect(expense?.shares, key).toEqual(Object.fromEntries(
+        members.map(({ role }) => [memberIds.get(role), shares[role]]),
+      ));
+    }
+
+    const totals = await reopened.expenses.settlement(plan.id);
+    expect(totals).toMatchObject({
+      total_cents: expected.totalCents,
+      settlement_total_cents: expected.totalCents,
+      personal: { team_per_capita: expected.averageCents, share_per_capita: expected.averageCents },
+    });
+    const snapshot = await reopened.expenses.settlementSnapshot(plan.id);
+    expect(snapshot).toEqual({
+      complete: true,
+      balanced: true,
+      balances: members.map(({ role }) => ({
+        member_id: memberIds.get(role), due: expected.due[role], paid: expected.paid[role], net: expected.net[role],
+      })),
+      transfers: expected.transfers.map(({ from, to, amount }) => ({
+        from: memberIds.get(from), to: memberIds.get(to), amount,
+      })),
+    });
   });
 
   it('本地记账分摊与共享规则一致并拒绝非法自定义分摊', async () => {
