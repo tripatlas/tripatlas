@@ -161,6 +161,13 @@ async function confirmImport(): Promise<void> {
 describe('共享在线页面 · 行程 JSON 导入', () => {
   it('长 JSON 校验失败不打断输入，主动查看才定位错误，修正后恢复导入和保存', async () => {
     const services = makeServices();
+    // 成员权限与行程版本独立加载，明确覆盖权限晚于预览到达的顺序。
+    const permissions = deferred<void>();
+    const listMembers = services.members.listMembers;
+    services.members.listMembers = async (planId) => {
+      await permissions.promise;
+      return listMembers(planId);
+    };
     renderImport(services);
     await screen.findByText(/当前计划尚无行程/);
     const textarea = screen.getByRole('textbox', { name: '行程 JSON' });
@@ -185,7 +192,11 @@ describe('共享在线页面 · 行程 JSON 导入', () => {
     expect(textarea.getAttribute('aria-invalid')).toBe('false');
     expect(screen.queryByRole('button', { name: '查看错误' })).toBeNull();
     expect(screen.getByTestId('import-preview-title').textContent).toBe('大理三日');
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: '先存草稿' }).disabled).toBe(false);
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: '先存草稿' });
+    expect(save.disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '确认导入' }).disabled).toBe(true);
+    permissions.resolve();
+    await waitFor(() => expect(save.disabled).toBe(false));
     await confirmImport();
     expect(await screen.findByText('行程页落点')).toBeTruthy();
   });
@@ -201,9 +212,7 @@ describe('共享在线页面 · 行程 JSON 导入', () => {
     expect(result.textContent).toContain('行程校验通过：3 天 · 3 个地点');
     await waitFor(() => expect(screen.getByText(/当前计划尚无行程/)).toBeTruthy());
 
-    const adoptButton = screen.getByRole('button', { name: '确认导入' }) as HTMLButtonElement;
-    expect(adoptButton.disabled).toBe(false);
-    fireEvent.click(adoptButton);
+    await confirmImport();
 
     await waitFor(() => expect(services.plans.getPlan).toHaveBeenCalledWith('plan-1'));
     await waitFor(() => expect(services.drafts.adoptDraft).toHaveBeenCalledWith('draft-1'));

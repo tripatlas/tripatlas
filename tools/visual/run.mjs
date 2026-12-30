@@ -1967,7 +1967,7 @@ async function checkInteractions(page, scene, target) {
   }
   const session = await page.context().newCDPSession(page);
   // 从相邻按钮的内缘滑到另一项，既不能执行起点，也不能执行终点。
-  async function swipeAcross(from, to) {
+  async function swipeAcross(from, to, holdBeforeReleaseMs = 0) {
     const [a, b] = await Promise.all([from.boundingBox(), to.boundingBox()]);
     if (!a || !b) throw new Error(`滑动目标不可见：${from} → ${to}`);
     const x = a.x < b.x ? a.x + a.width - 3 : a.x + 3;
@@ -1978,6 +1978,7 @@ async function checkInteractions(page, scene, target) {
         type: 'touchMove', touchPoints: [{ x: x + (b.x + b.width / 2 - x) * fraction, y }],
       });
     }
+    if (holdBeforeReleaseMs) await page.waitForTimeout(holdBeforeReleaseMs);
     await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
   async function tap(control, edge = 'center', scroll = true) {
@@ -2009,7 +2010,8 @@ async function checkInteractions(page, scene, target) {
       const days = page.locator('#daybar button');
       const selection = () => days.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-pressed')).join(','));
       const initialDay = await selection();
-      await swipeAcross(days.nth(2), days.nth(1));
+      // 拖到相邻日期后停指再抬起，避免甩动把选中日滑出视口，或让 Chromium 吞掉下一次地图轻触来停止惯性滚动。
+      await swipeAcross(days.nth(2), days.nth(1), 100);
       if (initialDay !== await selection()) throw new Error('横滑日期条误选日期');
       for (const edge of ['right', 'center', 'corner']) {
         await tap(map, edge);
