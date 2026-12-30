@@ -4,7 +4,7 @@
  * - 分享缓存有界可清扫，撤销清理公开缓存与该链接查看凭证，计划修改不残留旧缓存；
  * - 公开分享 JSON/预览禁止缓存，HTTPS/生产下查看凭证 Cookie 带 Secure。
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { TtlCache, SHARE_CACHE_PREFIX, SHARE_VIEW_CACHE_PREFIX } from '../src/lib/cache.js';
 import { loadOrCreateShareTokenSalt } from '../src/lib/shareTokens.js';
@@ -115,13 +115,19 @@ describe('分享密码并发尝试与锁定', () => {
     expect((correct.body as { error: { code: string } }).error.code).toBe('PASSWORD_LOCKED');
   });
 
-  it('锁定到期后重新计数并允许正确密码访问', async () => {
+  it('锁定到期后重新计数并允许正确密码访问', async ({ onTestFinished }) => {
+    const lockMs = 60_000;
     const harness = await setup({
-      config: { shareRateMax: 1000, sharePasswordMaxErrors: 2, sharePasswordLockMs: 80 },
+      config: { shareRateMax: 1000, sharePasswordMaxErrors: 2, sharePasswordLockMs: lockMs },
     });
     const owner = await registerUser(harness, 'expiry-owner@example.com', 'password-123', '拥有者');
     const { planId } = await createPlan(harness, owner.token, '锁定到期计划');
     const link = await createShare(harness, planId, owner.token, { password: '4321' });
+
+    // 只控制业务时间，HTTP 和数据库的异步调度仍使用真实计时器。
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const start = Date.now();
 
     const first = await harness
       .request()
@@ -134,7 +140,12 @@ describe('分享密码并发尝试与锁定', () => {
       .set('x-share-password', '0000');
     expect((second.body as { error: { code: string } }).error.code).toBe('PASSWORD_LOCKED');
 
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    vi.setSystemTime(start + lockMs - 1);
+    const locked = await harness.request().get(`/api/public/plans/${link.token}`).set('x-share-password', '4321');
+    expect(locked.status).toBe(423);
+    expect(locked.body.error.code).toBe('PASSWORD_LOCKED');
+
+    vi.setSystemTime(start + lockMs);
     const correct = await harness
       .request()
       .get(`/api/public/plans/${link.token}`)
