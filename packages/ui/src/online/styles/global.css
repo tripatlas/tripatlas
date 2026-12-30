@@ -1379,7 +1379,15 @@ article.daycard > .ta-rec__panel{
     font-size: 11.5px;
   }
 
-  /* 窄屏节点级「记一笔」：同为节点行最后一个弹性列，30px 圆形视觉 + 透明热区（见文末热区段）。 */
+  /* 记账列借用日卡右内边距，不缩小按钮、透明热区或与地点按钮之间的间隔。 */
+  .trip-render-host #daylist .noderow > .ta-rec__act.ta-rec__node-act{
+    margin-right: -8px;
+  }
+
+  .trip-render-host #daylist .slots:has(.ta-rec__node-act){
+    margin-left: -6px;
+  }
+
   .trip-render-host .noderow:has(.nodebody, .mini) > .ta-rec__act.ta-rec__node-act{
     margin-top: 5px;
   }
@@ -2035,6 +2043,31 @@ article.daycard > .ta-rec__panel{
 
 .ta-map-sheet.is-collapsed{
   height: calc(46px + env(safe-area-inset-bottom));
+}
+
+/* 行程目录按内容占高，超出半屏只滚动列表；选点工作台保留独立布局。 */
+.ta-map-overlay:not(.ta-map-overlay--side, .is-picking){
+  display: flex;
+  flex-direction: column;
+}
+
+.ta-map-overlay:not(.ta-map-overlay--side, .is-picking) .ta-map-overlay__stage{
+  position: relative;
+  inset: auto;
+  margin-top: env(safe-area-inset-top, 0px);
+  flex: 1;
+  min-height: 0;
+}
+
+.ta-map-overlay:not(.ta-map-overlay--side, .is-picking) .ta-map-sheet{
+  position: relative;
+  flex: none;
+  height: auto;
+  max-height: 50%;
+}
+
+.ta-map-overlay:not(.ta-map-overlay--side, .is-picking) .ta-map-sheet__body{
+  flex: auto;
 }
 
 .ta-map-sheet__handle{

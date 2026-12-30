@@ -155,17 +155,29 @@ describe('全屏地图浮层', () => {
     expect(captured.filter).toEqual({ day_no: 1 });
   });
 
-  it('悬浮面板可收起并恢复，不关闭地图浮层', async () => {
+  it('单日目录收起再展开保留筛选，切回全部能恢复完整目录，不关闭地图浮层', async () => {
     const onClose = vi.fn();
     renderOverlay(onClose);
 
     const body = await screen.findByTestId('trip-map-directory');
     expect(body.hasAttribute('hidden')).toBe(false);
+    const total = screen.getAllByTestId('map-directory-item').length;
+    const dayButton = (day: number) => screen.getByTestId('trip-map-days')
+      .querySelector<HTMLButtonElement>(`[data-day-no="${day}"]`)!;
+    fireEvent.click(dayButton(1));
+    const filtered = screen.getAllByTestId('map-directory-item').length;
+    expect(filtered).toBeLessThan(total);
     const toggle = screen.getByTestId('trip-map-sheet-toggle');
     fireEvent.click(toggle);
     expect(body.hasAttribute('hidden')).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(toggle);
     expect(body.hasAttribute('hidden')).toBe(false);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(dayButton(1).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getAllByTestId('map-directory-item')).toHaveLength(filtered);
+    fireEvent.click(dayButton(0));
+    expect(screen.getAllByTestId('map-directory-item')).toHaveLength(total);
     expect(screen.getByTestId('trip-map-overlay').getAttribute('data-collapsed')).toBe('false');
     expect(onClose).not.toHaveBeenCalled();
   });
