@@ -66,11 +66,12 @@ const FIXTURE_PLAN: Omit<OnlinePlanSummary, 'expense_total_cents'> = {
   budget_estimate_yuan: 4380,
 };
 
-export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'draft-review-walk' | 'budget-review' | 'settings-ai-test' | 'receipt-long' | 'conflicts-long' | 'conflicts-loading' | 'conflicts-denied' | 'offline-missing';
+export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'plans-opening' | 'profile-participant' | 'profile-saving' | 'draft-review-walk' | 'draft-note' | 'budget-review' | 'settings-ai-test' | 'receipt-long' | 'conflicts-long' | 'conflicts-loading' | 'conflicts-denied' | 'offline-missing';
 
 export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
+  if (value === 'profile-saving') return value;
   if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading' || value === 'plans-opening') return value;
-  if (value === 'profile-participant' || value === 'draft-review-walk' || value === 'budget-review') return value;
+  if (value === 'profile-participant' || value === 'draft-review-walk' || value === 'draft-note' || value === 'budget-review') return value;
   if (value === 'settings-ai-test' || value === 'receipt-long' || value === 'conflicts-long') return value;
   if (value === 'conflicts-loading' || value === 'conflicts-denied' || value === 'offline-missing') return value;
   return 'default';
@@ -274,6 +275,10 @@ export function createFixtureServices(
     const moved = rawAfter.days[2]!.steps.shift()!;
     rawAfter.days[8]!.steps.unshift(moved);
     rawAfter.days[8]!.title = '山顶日落';
+  }
+  if (mode === 'draft-note') {
+    rawAfter.title = rawTrip.title;
+    rawAfter.days[0]!.note = '傍晚去望云台看日落。\n次日返程。';
   }
   const afterTripData = compileStoredTrip(rawAfter, planDetail).view;
   const draft: DraftView = {
@@ -505,7 +510,7 @@ export function createFixtureServices(
       createFromRoute: unsupported,
       getPlan: async () => planDetail,
       getPlanRecord: async () => planRecord,
-      updatePlan: unsupported,
+      updatePlan: mode === 'profile-saving' ? () => new Promise<never>(() => undefined) : unsupported,
       deletePlan: unsupported,
       restorePlan: unsupported,
       transferOwnership: unsupported,

@@ -601,6 +601,7 @@ const PAGES = [
   {
     name: 'profile',
     path: '/plans/p1/profile',
+    fixture: 'profile-saving',
     ready: '[data-testid="profile-back"]',
     readyAfter: '[data-testid="profile-save"]',
     settle: { ms: 300 },
@@ -1517,7 +1518,64 @@ async function runLayoutChecks(page, pageDef, targetName) {
 }
 
 // 截图后才改变页面状态；直接发送触点，不让 locator 自动改选无遮挡的落点。
+async function checkReverseFocus(page, scene) {
+  const control = scene === 'itinerary'
+    ? page.getByTestId('record-day-button').last()
+    : page.locator('.ta-review summary').first();
+  await control.focus();
+  await page.keyboard.press('Tab');
+  // 保持焦点在下一项，模拟向下阅读，再用键盘回到吸顶栏上方的控件。
+  await control.evaluate(el => {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (p.scrollHeight > p.clientHeight && /auto|scroll/.test(getComputedStyle(p).overflowY)) {
+        p.scrollTop = p.scrollHeight;
+        return;
+      }
+    }
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  });
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForFunction(el => {
+    const r = el.getBoundingClientRect();
+    return document.activeElement === el && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }, await control.elementHandle(), { timeout: 2500 }).catch(async error => {
+    const position = await control.evaluate(el => ({ focused: el === document.activeElement, top: el.getBoundingClientRect().top }));
+    throw new Error(`反向键盘焦点未露出：${JSON.stringify(position)}，${error.message}`);
+  });
+  await page.keyboard.press('Tab');
+  await control.evaluate(el => {
+    for (let p = el.parentElement; p; p = p.parentElement) p.scrollTop = 0;
+  });
+}
+
 async function checkInteractions(page, scene, target) {
+  if (MOBILE_TARGETS.includes(target) && ['itinerary-place-map', 'draft-place-map'].includes(scene)) {
+    const directory = page.getByTestId('trip-map-directory');
+    const toggle = page.getByTestId('trip-map-sheet-toggle');
+    const short = await directory.evaluate(el => ({
+      height: el.clientHeight,
+      gap: el.getBoundingClientRect().bottom - el.lastElementChild.getBoundingClientRect().bottom,
+    }));
+    if (short.gap > 44) throw new Error(`单日地图目录留白过大：${short.gap}px`);
+    await toggle.click();
+    if (await directory.isVisible()) throw new Error('地图目录未收起');
+    await toggle.click();
+    await page.getByTestId('trip-map-days').locator('[data-day-no="0"]').click();
+    const long = await directory.evaluate(el => {
+      el.scrollTop = el.scrollHeight;
+      return { height: el.clientHeight, scroll: el.scrollTop };
+    });
+    if (long.height < short.height || !long.scroll) throw new Error(`全部日期目录未扩展或不能滚动：${JSON.stringify(long)}`);
+  }
+  if (scene === 'profile') {
+    const title = page.getByTestId('profile-title');
+    await title.fill('正在保存 A');
+    await page.getByTestId('profile-save-stay').click({ timeout: 3000 });
+    await title.evaluate(input => input.focus());
+    await page.keyboard.type('B');
+    if (!await title.isDisabled() || await title.inputValue() !== '正在保存 A' ||
+        await page.getByTestId('profile-saved-notice').count()) throw new Error('资料提交期间仍可修改或提前提示成功');
+  }
   if (scene === 'invite') {
     const title = page.getByText('云岭九日行程 · 大理、丽江与香格里拉家庭自驾旅行计划', { exact: true });
     const accept = page.getByTestId('invite-accept');
@@ -1665,6 +1723,19 @@ async function checkInteractions(page, scene, target) {
     });
     if (!fits) throw new Error('草稿决策按钮在 320 宽、150% 文字下被裁切');
   }
+  if (scene === 'draft-compare') {
+    const url = new URL(page.url());
+    url.searchParams.set('fixture', 'draft-note');
+    await page.goto(url.href);
+    await page.getByTestId('draft-mode-compare').click();
+    await page.getByRole('button', { name: /在完整行程中定位/ }).click();
+    await page.waitForFunction(() => {
+      const note = document.querySelector('[data-day-note].ta-draft-changed');
+      if (!note?.checkVisibility() || !note.textContent.includes('次日返程')) return false;
+      const r = note.getBoundingClientRect();
+      return note.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }, null, { timeout: 3000 });
+  }
   if (scene === 'receipt-long') {
     const fits = await page.getByTestId('receipt-item-r1').evaluate((item, primaryMobile) => {
       const body = item.closest('.MuiDialogContent-root');
@@ -1698,6 +1769,7 @@ async function checkInteractions(page, scene, target) {
     });
     if (metrics.gap > 16 || !metrics.hit) throw new Error(`预算筛选行间距或热区异常：${JSON.stringify(metrics)}`);
   }
+  if (scene === 'itinerary' || scene === 'budget-review') await checkReverseFocus(page, scene);
   if (target === 'desktop' && scene === 'draft') {
     const offset = await page.locator('.ta-workspace__dock .ta-decision-bar__buttons').evaluate(el => {
       const r = el.getBoundingClientRect();

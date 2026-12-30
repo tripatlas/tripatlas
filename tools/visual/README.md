@@ -48,6 +48,9 @@ npm run visual:docker:update -- --target=mobile --page=plans-delete-confirm
 
 ## 新增或修改场景
 
+- 截图后用挂起的资料保存验证标题不可继续输入，切换到单日多行备注夹具验证清单定位确实可见；行程记账与预算阶段用 Shift+Tab 检查焦点命中，避免吸顶栏遮挡。手机行程与草稿地图另验证单日目录按内容占高、手动收放以及全部日期可滚动。
+- 单项预算阶段的金额与差额只在摘要展示，展开后保留项目、原单和不同的不可比原因。桌面账单主金额突出、次金额弱化，两者共用详情入口。
+
 - 新增页面、弹层、表单、空态、错误态、加载态或其它影响视觉/布局的交互时，在 `tools/visual/run.mjs` 增加场景，在 `tools/visual/src/fixtureData.ts` 提供确定性数据；等待业务就绪使用稳定 `data-testid` 或明确结构选择器，固定延迟只允许用于字体与动画收尾，不能用来掩盖业务状态未就绪。
 - 场景可声明 `fixture`、多步 `steps`（`waitFor` / `click` / `press` / `scrollTo` / `fill`，可按 `targets` 区分桌面与移动端）与额外的 `checks`（见上文可用检查）。
 - `plans` 与 `expenses` 在截图前核对可见金额；账单详情和手机结算展开在独立页面检查，不改变截图状态。可从仓库根目录用 `npm exec --workspace=@tripatlas/ui -- vitest run ../../tools/visual/expenseScenario.test.mjs --root ../..` 单独核对真实分摊、结算和摘要是否符合共享的手算期望。
