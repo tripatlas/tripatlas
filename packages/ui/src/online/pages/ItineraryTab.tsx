@@ -174,6 +174,8 @@ export function ItineraryTab({
   const [leavePromptOpen, setLeavePromptOpen] = useState(false);
   const [leaveSaving, setLeaveSaving] = useState(false);
   const leaveSavingRef = useRef(false);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const focusRetryOnClose = useRef(false);
   const leaveResolverRef = useRef<((ok: boolean) => void) | null>(null);
   const openLeavePrompt = useCallback((): Promise<boolean> => {
     return new Promise<boolean>((resolve) => {
@@ -193,6 +195,21 @@ export function ItineraryTab({
   const cancelLeavePrompt = useCallback((): void => {
     if (!leaveSavingRef.current) settleLeavePrompt(false);
   }, [settleLeavePrompt]);
+
+  useEffect(() => {
+    if (leavePromptOpen || !focusRetryOnClose.current) return;
+    focusRetryOnClose.current = false;
+    // 等 MUI 释放焦点；仅普通失败渲染重试按钮，已有焦点（含用户主动移动）不覆盖。
+    const retry = retryRef.current;
+    if (!retry) return;
+    const frame = requestAnimationFrame(() => {
+      const doc = retry.ownerDocument;
+      if (retry.isConnected && (!doc.activeElement || doc.activeElement === doc.body)) {
+        retry.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [leavePromptOpen]);
 
   useEffect(() => {
     if (!registerLeaveGuard) return undefined;
@@ -261,7 +278,10 @@ export function ItineraryTab({
       leaveSavingRef.current = false;
       setLeaveSaving(false);
       // 保存失败或进入冲突：留在当前页，由保存提示展示原因与后续动作。
-      if (leaveResolverRef.current === resolve) settleLeavePrompt(ok);
+      if (leaveResolverRef.current === resolve) {
+        focusRetryOnClose.current = !ok;
+        settleLeavePrompt(ok);
+      }
     }
   }, [settleLeavePrompt]);
 
@@ -458,6 +478,7 @@ export function ItineraryTab({
             </>
           ) : editing.status === 'error' && editing.canRetry ? (
             <Button
+              ref={retryRef}
               size="small"
               variant="text"
               color="inherit"
@@ -635,8 +656,10 @@ export function ItineraryTab({
         </DialogActions>
       </Dialog>
 
+      {/* BackDialog 的即时过渡不触发 onExited，关闭时直接解除背景的 aria-hidden。 */}
       <Dialog
         open={leavePromptOpen}
+        closeAfterTransition={false}
         onClose={cancelLeavePrompt}
         maxWidth="xs"
         data-testid="itinerary-leave-dialog"

@@ -25,6 +25,11 @@ vi.mock('../src/services/http/onlineApi', () => {
     createExpense: vi.fn(async () => undefined),
     sharesToRecord: vi.fn(() => ({})),
     listVersions: vi.fn(async () => []),
+    getItineraryBundle: vi.fn(async () => {
+      const { makeVersion, buildEditTrip } = await import('./support/editHarness');
+      const latest = makeVersion(buildEditTrip(), 5);
+      return { versions: [], active: { id: latest.id }, activeDetail: latest };
+    }),
     listMembers: vi.fn(async () => []),
     saveItineraryVersion: vi.fn(
       async (input: {
@@ -219,8 +224,46 @@ describe('显式保存：取消编辑与离开确认', () => {
     await expect(decision).resolves.toBe(false);
     await waitFor(() => expect(screen.queryByTestId('itinerary-leave-dialog')).toBeNull());
     expect(screen.getByTestId('itinerary-edit-error').textContent).toContain(EDIT_SNAPSHOT_ERROR);
-    expect(screen.getByTestId('itinerary-edit-retry')).toBeTruthy();
+    const retry = screen.getByTestId('itinerary-edit-retry');
+    await waitFor(() => expect(document.activeElement === retry).toBe(true));
+    expect(retry.closest('[aria-hidden="true"]')).toBeNull();
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('保存失败也不能丢');
     expect(guardRef.current!.hasUnsaved()).toBe(true);
+    await act(async () => { fireEvent.click(retry); });
+    await waitFor(() => expect(guardRef.current!.hasUnsaved()).toBe(false));
+    expect(saveMock).toHaveBeenCalledTimes(2);
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('保存并离开失败后，用户已移到其他控件的焦点不被重试抢走', async () => {
+    const { container, guardRef } = renderTab();
+    editMorning(container, '继续修改');
+    await flushAsync();
+    saveMock.mockRejectedValueOnce(new Error('网络断了'));
+    act(() => { void guardRef.current!.flush(); });
+    await act(async () => { fireEvent.click(screen.getByTestId('itinerary-leave-save')); });
+    expect(screen.queryByTestId('itinerary-leave-dialog')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-retry')).toBeTruthy();
+    const cancel = screen.getByTestId('itinerary-edit-cancel');
+    cancel.focus();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(document.activeElement === cancel).toBe(true);
+  });
+
+  it('保存并离开遇到冲突时保留冲突选择，不显示重试或自动放行', async () => {
+    const { container, guardRef } = renderTab();
+    editMorning(container, '冲突中的修改');
+    await flushAsync();
+    saveMock.mockRejectedValueOnce(Object.assign(new Error('行程已更新'), { code: 'CONFLICT' }));
+    let decision!: Promise<boolean>;
+    act(() => { decision = guardRef.current!.flush(); });
+    await act(async () => { fireEvent.click(screen.getByTestId('itinerary-leave-save')); });
+    await expect(decision).resolves.toBe(false);
+    expect(guardRef.current!.hasConflict()).toBe(true);
+    expect(screen.queryByTestId('itinerary-leave-dialog')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-retry')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-use-remote')).toBeTruthy();
+    expect(screen.getByTestId('itinerary-edit-keep-local')).toBeTruthy();
+    expect(saveMock).toHaveBeenCalledTimes(1);
   });
 });
