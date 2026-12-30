@@ -9,8 +9,8 @@
  * 【本文件负责】
  * 1. 维护设备本地 UI 态（定位 / 出行方式 / 跳过 / 其他说明），
  * 存储键为 `tripatlas.live.<planId>`；
- * 2. 把账单按 `Expense.node_key` 归集到节点，按 `occurred_on` 归集到当天
- * （未绑定节点的手写账单只进当天合计，不塞给节点）；
+ * 2. 按有效归属归集节点账单，优先按 `occurred_on` 归集当天账单；日期未命中时，
+ * 仅允许有效节点唯一定位到无日期的行程日（无节点的账单不推断日期）；
  * 3. 写新账单（与「记账」Tab 同一份 `Expense`，`createExpense`），写后重新拉取。
  */
 
@@ -113,9 +113,9 @@ export function writeLiveBoardState(
 
 /** 账单归集索引（按节点 / 按天的小计）。 */
 export interface LiveSpendIndex {
-  /** 节点 key → 小计（仅有效归属命中该节点且类别匹配）。 */
+  /** 节点 key → 有效归属命中该节点的账单小计。 */
   byNode: Record<string, Spend>;
-  /** 行程日 → 小计（按 `occurred_on` 归集，含未关联节点的手写账单）。 */
+  /** 行程日 → 小计（与当天账单明细同口径）。 */
   byDay: Record<string, Spend>;
 }
 
@@ -123,7 +123,7 @@ export interface LiveSpendIndex {
 export interface LiveBillIndex {
   /** 节点 key → 有效归属到该节点的账单。 */
   byNode: Record<string, Expense[]>;
-  /** 行程日 → 当天账单（按 `occurred_on`）。 */
+  /** 行程日 → 当天账单（优先按 `occurred_on`，否则仅由无日期行程日的唯一有效节点定位）。 */
   byDay: Record<string, Expense[]>;
 }
 
@@ -142,10 +142,10 @@ function isPersonalShareOnly(expense: Expense): boolean {
  * 把账单按「有效归属」归集成节点 / 当天两级明细。
  *
  * 有效归属由 {@link resolveExpenseAttribution} 给出：
- * - 挂了预算项 → 预算项的类别 + 绑定节点（改挂别的预算项，账单就跟着移走）；
- * - 没挂预算项 → 账单自身类别 + node_key；
+ * - 有效预算项的绑定节点优先，否则取账单自身的 `node_key`；
  * - 有效节点指向该节点时即计入节点小计，不因类别与节点默认类别不同而丢弃
  *   （节点默认类别只用于新账单预填，用户可改记账类别）。
+ * - 日期匹配时当天按日期归集，节点仍按有效归属；日期未匹配时仅在唯一有效节点所在日无日期的情况下归集。
  */
 export function buildBillIndex(
   expenses: readonly Expense[] | null | undefined,
@@ -153,29 +153,33 @@ export function buildBillIndex(
 ): LiveBillIndex {
   const byNode: Record<string, Expense[]> = {};
   const byDay: Record<string, Expense[]> = {};
-  const dayNoOfDate: Record<string, number> = {};
+  const dayNoOfDate = new Map<string, number>();
+  const undatedDays = new Set<number>();
   for (const day of trip.days) {
-    if (day.date) dayNoOfDate[day.date] = day.day_no;
+    if (day.date) dayNoOfDate.set(day.date, day.day_no);
+    else undatedDays.add(day.day_no);
   }
   const nodeByKey = new Map<string, LiveNode>();
-  for (const node of buildLiveNodes(trip)) nodeByKey.set(node.key, node);
+  const duplicateNodeKeys = new Set<string>();
+  for (const node of buildLiveNodes(trip)) {
+    if (nodeByKey.has(node.key)) duplicateNodeKeys.add(node.key);
+    nodeByKey.set(node.key, node);
+  }
   for (const expense of expenses ?? []) {
     if (isPersonalShareOnly(expense)) continue;
-    const dayNo = dayNoOfDate[expense.occurred_on ?? ''];
-    if (dayNo === undefined) continue;
-    const dayKey = String(dayNo);
-    if (!byDay[dayKey]) byDay[dayKey] = [];
-    byDay[dayKey]?.push(expense);
     const attr = resolveExpenseAttribution(trip.budget_items, {
       category: expense.category,
       budget_item_id: expense.budget_item_id ?? null,
       node_key: expenseNodeKey(expense),
     });
-    if (!attr.nodeKey) continue;
-    const node = nodeByKey.get(attr.nodeKey);
-    if (!node) continue;
-    if (!byNode[node.key]) byNode[node.key] = [];
-    byNode[node.key]?.push(expense);
+    const node = attr.nodeKey ? nodeByKey.get(attr.nodeKey) : undefined;
+    let dayNo = dayNoOfDate.get(expense.occurred_on ?? '');
+    if (dayNo === undefined) {
+      if (!node || !undatedDays.has(node.day_no) || duplicateNodeKeys.has(node.key)) continue;
+      dayNo = node.day_no;
+    }
+    (byDay[String(dayNo)] ??= []).push(expense);
+    if (node) (byNode[node.key] ??= []).push(expense);
   }
   return { byNode, byDay };
 }
@@ -184,7 +188,7 @@ export function buildBillIndex(
  * 把账单归集成节点 / 当天两级小计。
  *
  * @param expenses 账单集合（服务端已按角色裁剪）
- * @param trip 行程数据（提供 day_no ↔ date）
+ * @param trip 行程数据（提供日期及节点归属）
  */
 export function buildSpendIndex(
   expenses: readonly Expense[] | null | undefined,
@@ -319,7 +323,7 @@ export interface LiveRecord {
   spend: LiveSpendIndex;
   /** 某节点小计。 */
   spendOfNode: (key: string) => Spend;
-  /** 某天小计（按 occurred_on）。 */
+  /** 某天小计（与 `billsOfDay` 同口径）。 */
   spendOfDay: (dayNo: number) => Spend;
   /** 某天某时段小计（时段内各节点之和；`undefined` = 当天其他）。 */
   spendOfGroup: (dayNo: number, slot: LiveSlot | undefined) => Spend;
@@ -333,7 +337,7 @@ export interface LiveRecord {
   recordDay: (dayNo: number, input: LiveRecordInput) => Promise<LiveRecordResult>;
   /** 某节点下已记账单（按有效归属，与节点小计同一口径）。 */
   billsOfNode: (key: string) => Expense[];
-  /** 某天已记账单（按 occurred_on）。 */
+  /** 某天已记账单（与 `LiveBillIndex.byDay` 同口径）。 */
   billsOfDay: (dayNo: number) => Expense[];
   /** 修改已有账单的类别 / 关联预算项（改后归属随之迁移）。 */
   updateBill: (
@@ -541,7 +545,7 @@ export function useLiveRecord(
 
   /**
    * 某天某时段的小计 = 时段内节点小计之和。
-   * 手写账单没有前缀，不摊到具体时段，只进当天小计（见 `spendOfDay`）。
+   * 无有效节点的账单不摊到具体时段（有日期命中时只进当天小计）。
    */
   const spendOfGroup = useCallback(
     (dayNo: number, slot: LiveSlot | undefined): Spend => {

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createEmptyTrip } from '@tripatlas/core/contract';
 import type { Expense, Member, TripData } from '@tripatlas/core/types';
 import referenceFixture from '../../core/src/__fixtures__/reference-sample.json';
-import { liveRecordAmountCents, useLiveRecord, type LiveRecordInput, type UseLiveRecordOptions } from '../src/online/hooks/useLiveRecord.js';
+import { buildBillIndex, liveRecordAmountCents, useLiveRecord, type LiveRecordInput, type UseLiveRecordOptions } from '../src/online/hooks/useLiveRecord.js';
 import { OnlineApiError, type OnlineServices } from '../src/online/services.js';
 import { createStubServices } from './support/serviceStubs.js';
 
@@ -51,6 +52,37 @@ function setup() {
   return { services, trip, saved, listMembers, create, options };
 }
 
+function billingTrip(dates: readonly (string | undefined)[] = [undefined, undefined]): TripData {
+  const trip = createEmptyTrip();
+  trip.days = dates.map((date, index) => ({
+    day_no: index + 1,
+    date,
+    title: `第 ${index + 1} 天`,
+    place_keys: [],
+    slots: { morning: '上午行程', afternoon: '', evening: '' },
+    timeline: [{ key: `d${index + 1}-slot-morning`, kind: 'slot', ref: 'slot:morning' }],
+  }));
+  return trip;
+}
+
+function bill(id: string, overrides: Partial<Expense> = {}): Expense {
+  return {
+    id,
+    occurred_on: '2031-04-29',
+    phase_auto: true,
+    category: '餐饮',
+    payment_method: '未指定',
+    payer_id: 'self',
+    amount: 1200,
+    currency: 'CNY',
+    unit_basis: 'per_group',
+    split_mode: 'equal',
+    participants: ['self'],
+    shares: { self: 1200 },
+    ...overrides,
+  };
+}
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -94,6 +126,65 @@ it('选择小林付款和两位参与者后提交金额原文、日期、节点�
   });
   expect(result.current.expenses?.map((item) => item.id)).toEqual([expense.id]);
   expect(result.current.billsOfNode(node.key).map((item) => item.id)).toEqual([expense.id]);
+});
+
+it('无日期行程的节点快记在重新拉取后只进当天和该节点各一次，保持账单发生日期', async () => {
+  const { services, options, saved } = setup();
+  const trip = billingTrip();
+  const { result } = renderHook(() => useLiveRecord({ ...options, trip }, services));
+  await waitFor(() => expect(result.current.expensePayerId).toBe('self'));
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2031, 3, 29, 12));
+  const node = result.current.nodes.find((item) => item.key === 'd1-slot-morning')!;
+  await act(async () => {
+    await expect(result.current.record(node, { ...input, amount: '37.62', budgetItemId: '' })).resolves.toMatchObject({ ok: true });
+  });
+  const [expense] = saved;
+  expect(expense).toMatchObject({ occurred_on: '2031-04-29', amount: 3762 });
+  expect(result.current.billsOfDay(1)).toEqual([expense]);
+  expect(result.current.billsOfNode('d1-slot-morning')).toEqual([expense]);
+  expect(result.current.spendOfDay(1)).toEqual({ count: 1, cents: 3762 });
+  expect(result.current.spendOfNode('d1-slot-morning')).toEqual({ count: 1, cents: 3762 });
+  expect(result.current.spendOfDay(2)).toEqual({ count: 0, cents: 0 });
+});
+
+it('无日期时仍以有效预算节点为准，已删除的预算项按账单自身节点归集', () => {
+  const trip = billingTrip();
+  trip.budget_items = [{ id: 'ticket', day_no: 2, category: '门票', item: '门票', low: 12, high: 12, node_key: 'd2-slot-morning' }];
+  const reassigned = bill('reassigned', { budget_item_id: 'ticket', node_key: 'd1-slot-morning' });
+  const removedBudget = bill('removed-budget', { budget_item_id: 'removed', node_key: 'd1-slot-morning' });
+  expect(buildBillIndex([reassigned, removedBudget], trip)).toEqual({
+    byDay: { 1: [removedBudget], 2: [reassigned] },
+    byNode: { 'd1-slot-morning': [removedBudget], 'd2-slot-morning': [reassigned] },
+  });
+});
+
+it('无日期时不归集无节点、失效节点、重复节点键或个人份额', () => {
+  const trip = billingTrip([undefined, undefined, undefined]);
+  trip.days[2]!.timeline![0]!.key = 'd2-slot-morning';
+  trip.budget_items = [{ id: 'ticket', day_no: 2, category: '门票', item: '门票', low: 12, high: 12, node_key: 'd2-slot-removed' }];
+  const expenses = [
+    bill('no-node', { note: 'D1 当天' }),
+    bill('removed-node', { node_key: 'd1-slot-removed' }),
+    bill('removed-budget-node', { budget_item_id: 'ticket', node_key: 'd1-slot-morning' }),
+    bill('ambiguous-node', { node_key: 'd2-slot-morning' }),
+    bill('share-only', { payer_id: '', node_key: 'd1-slot-morning' }),
+  ];
+  expect(buildBillIndex(expenses, trip)).toEqual({ byDay: {}, byNode: {} });
+});
+
+it('有日期命中时当天按日期、节点按有效归属；日期未命中不回填有日期的节点日', () => {
+  const trip = billingTrip(['2031-05-01', '2031-05-02', undefined]);
+  const crossDay = bill('cross-day', { occurred_on: '2031-05-01', node_key: 'd2-slot-morning' });
+  const crossToUndated = bill('cross-to-undated', { occurred_on: '2031-05-02', node_key: 'd3-slot-morning' });
+  const datedNoNode = bill('dated-without-node', { occurred_on: '2031-05-01' });
+  const datedStaleNode = bill('dated-stale-node', { occurred_on: '2031-05-02', node_key: 'd2-slot-removed' });
+  const outOfTrip = bill('out-of-trip', { node_key: 'd1-slot-morning' });
+  const undatedDay = bill('undated-day', { node_key: 'd3-slot-morning' });
+  expect(buildBillIndex([crossDay, crossToUndated, datedNoNode, datedStaleNode, outOfTrip, undatedDay], trip)).toEqual({
+    byDay: { 1: [crossDay, datedNoNode], 2: [crossToUndated, datedStaleNode], 3: [undatedDay] },
+    byNode: { 'd2-slot-morning': [crossDay], 'd3-slot-morning': [crossToUndated, undatedDay] },
+  });
 });
 
 it('受限参与者替他人记账时以提交总额确认，不把脱敏份额或原始草稿变成可查看的账单', async () => {
