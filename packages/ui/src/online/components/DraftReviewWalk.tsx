@@ -2,6 +2,7 @@ import Button from '@mui/material/Button';
 import { createPortal } from 'react-dom';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { DiffTargets, DraftReviewModel } from '@tripatlas/core/edit';
+import { initialReviewSession, moveReview, reviewPosition } from './draftReviewSession.js';
 
 interface Props {
   entryHost?: HTMLElement | null;
@@ -14,9 +15,8 @@ interface Props {
 }
 
 export function DraftReviewWalk({ model, started, onStart, inDetails, onInspect, onReturn, entryHost }: Props): JSX.Element | null {
-  const [day, setDay] = useState('');
-  const [index, setIndex] = useState(0);
-  const [seen, setSeen] = useState<Set<string>>(() => new Set());
+  const [session, setSession] = useState(initialReviewSession);
+  const { seen } = session;
   const [inspecting, setInspecting] = useState(false);
   const nav = useRef<HTMLButtonElement>(null);
   const range = useRef<HTMLSelectElement>(null);
@@ -38,8 +38,7 @@ export function DraftReviewWalk({ model, started, onStart, inDetails, onInspect,
     if (!inDetails) setInspecting(false);
   }, [inspecting, inDetails]);
 
-  const filtered = model.entries.filter(entry => !day || entry.days.includes(Number(day)));
-  const current = filtered[index];
+  const { day, filtered, index, current } = reviewPosition(session, model);
   if (!current) return null;
   if (inDetails) return inspecting ? (
     <div className="ta-review-walk__return">
@@ -61,7 +60,10 @@ export function DraftReviewWalk({ model, started, onStart, inDetails, onInspect,
     <section className="ta-change-group" aria-label="逐处审阅">
       <div className="ta-review-walk">
         <div className="ta-review-walk__header">
-          <label>审阅范围 <select ref={range} value={day} onChange={event => { setDay(event.target.value); setIndex(0); }}>
+          <label>审阅范围 <select ref={range} value={day} onChange={event => {
+            const value = event.target.value;
+            setSession(state => moveReview(state, model, { day: value }));
+          }}>
             <option value="">全部变化</option>
             {model.days.map(no => <option key={no} value={no}>第 {no} 天 {model.dates.get(no)}</option>)}
           </select></label>
@@ -80,11 +82,10 @@ export function DraftReviewWalk({ model, started, onStart, inDetails, onInspect,
             setInspecting(true);
             onInspect(selectedDay, current.id, targets);
           }}>{selectedDay !== null ? '查看这一天' : '查看位置'}</Button>}
-          <Button type="button" variant="outlined" size="small" disabled={!index} onClick={() => setIndex(index - 1)}>上一处</Button>
+          <Button type="button" variant="outlined" size="small" disabled={!index} onClick={() => setSession(state => moveReview(state, model, 'previous'))}>上一处</Button>
           <Button type="button" variant="contained" size="small" aria-disabled={complete} onClick={() => {
             if (complete) return;
-            setSeen(previous => new Set(previous).add(current.id));
-            if (!last) setIndex(index + 1);
+            setSession(state => moveReview(state, model, 'next'));
           }}>{complete ? '已看完' : last ? '标记最后一处已看' : '下一处'}</Button>
         </div>
       </div>

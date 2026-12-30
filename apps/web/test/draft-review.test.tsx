@@ -622,6 +622,21 @@ describe('草稿工作台 · 对比', () => {
     expect(group.classList.contains('ta-change-group--active')).toBe(true);
   });
 
+  it('逐处审阅按基准隔离：重复选择保留进度，切换到相同内容的另一版本仍重算', async () => {
+    vi.mocked(getActiveItinerary).mockResolvedValue(makeVersion('iv_7', 7, makeTrip()));
+    renderWorkspace();
+    await screen.findByTestId('draft-apply-open');
+    fireEvent.click(screen.getByTestId('draft-mode-compare'));
+    fireEvent.click(await screen.findByRole('button', { name: '逐处审阅' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一处' }));
+    fireEvent.click(screen.getByTestId('draft-compare-base'));
+    expect(screen.getByText(/第 2 \/ .*已看 1 处/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('draft-compare-current'));
+    expect(await screen.findByText('对比内容已更新，审阅进度已重新计算。')).toBeTruthy();
+    expect(screen.getByText(/第 1 \/ .*已看 0 处/)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: /审阅范围/ }));
+  });
+
   it('切换到当前行程对比：差异按当前行程计算，无差异时提示一致', async () => {
     renderWorkspace();
     await screen.findByTestId('draft-workspace');

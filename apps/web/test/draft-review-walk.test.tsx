@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { buildDraftReview, diffTrips } from '@tripatlas/core/edit';
 import { DraftReviewWalk } from '../../../packages/ui/src/online/components/DraftReviewWalk';
+import { initialReviewSession, moveReview, reviewPosition } from '../../../packages/ui/src/online/components/draftReviewSession';
 
 const days = Array.from({ length: 9 }, (_, i) => ({
   day_no: i + 1, title: '', place_keys: i === 2 ? ['east'] : i === 8 ? ['west'] : [],
@@ -13,6 +14,15 @@ after.days[2]!.place_keys = [];
 after.days[8]!.place_keys.push('east');
 after.days[8]!.title = '山顶日落';
 const model = buildDraftReview(before, after, diffTrips(before, after));
+
+it('重排按条目标识定位，当前条目消失则回到范围内第一处，空范围不产生虚假进度', () => {
+  const state = moveReview(initialReviewSession, model, 'next');
+  const reversed = { ...model, entries: [...model.entries].reverse() };
+  expect(reviewPosition(state, reversed).current?.id).toBe(model.entries[1]!.id);
+  const remaining = { ...model, entries: model.entries.slice(0, 1) };
+  expect(reviewPosition(state, remaining).current?.id).toBe(model.entries[0]!.id);
+  expect(moveReview(state, { ...model, entries: [] }, 'next').seen.size).toBe(1);
+});
 function Review({ basis }: { basis: string }) {
   const [detail, setDetail] = useState(false);
   const [started, onStart] = useState(false);
