@@ -1,7 +1,7 @@
 /**
  * AI 模型目录：在线刷新、本地缓存、失败保留、自动更新配置与维护接口。
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -32,6 +32,17 @@ const CUSTOM_MODELS_DEV = {
   },
 };
 
+const REASONING_DEFAULTS = {
+  v: 1,
+  providers: [{
+    owners: ['openai'],
+    protocol: 'openai_chat',
+    endpoint: 'https://api.openai.com/v1',
+    sources: ['https://docs.example/'],
+    models: { 'gpt-5.2': { level: 'high' } },
+  }],
+};
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -48,6 +59,7 @@ function makeService(overrides: Partial<AiCatalogServiceOptions> = {}): {
   dir: string;
   config: ReturnType<typeof testConfig>;
   cachePath: string;
+  defaultsPath: string;
   settingsPath: string;
 } {
   const dir = mkdtempSync(path.join(tmpdir(), 'tripatlas-catalog-'));
@@ -60,6 +72,7 @@ function makeService(overrides: Partial<AiCatalogServiceOptions> = {}): {
     dir,
     config,
     cachePath: path.join(dir, 'ai-catalog.json'),
+    defaultsPath: path.join(dir, 'ai-reasoning-defaults.json'),
     settingsPath: path.join(dir, 'ai-catalog-settings.json'),
   };
 }
@@ -81,19 +94,107 @@ describe('模型目录运行时服务', () => {
     expect(view.meta.nextRefreshAt).not.toBeNull();
     expect(view.meta.lastError).toBeNull();
     expect(view.meta.refreshing).toBe(false);
+    expect(view.catalog.reasoningDefaults?.v).toBe(1);
+    expect(view.catalog.reasoningDefaults?.providers.length).toBeGreaterThan(0);
     expect(service.current.lookup({ baseUrl: 'https://api.custom-gw.test/v1', model: 'custom-model' }).status).toBe(
       'unknown_provider',
     );
   });
 
+  it('同一实例按文件状态热读默认值，原子替换不合并，删除后回到内置值', () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(CUSTOM_MODELS_DEV));
+    const { service, defaultsPath } = makeService({ fetchImpl });
+    const initial = service.getView();
+    const active = service.current;
+    const mtime = new Date('2026-12-24T00:00:00.000Z');
+    writeFileSync(defaultsPath, JSON.stringify(REASONING_DEFAULTS));
+    utimesSync(defaultsPath, mtime, mtime);
+    const first = service.getView().catalog.reasoningDefaults;
+    expect(first).toEqual(REASONING_DEFAULTS);
+    expect(service.getView().catalog.reasoningDefaults).toBe(first);
+
+    // 相同的大小和修改时间也不能掩盖原子替换。
+    const next = {
+      ...REASONING_DEFAULTS,
+      providers: [{ ...REASONING_DEFAULTS.providers[0]!, models: { 'gpt-5.1': { level: 'high' } } }],
+    };
+    const tempPath = `${defaultsPath}.tmp`;
+    writeFileSync(tempPath, JSON.stringify(next));
+    utimesSync(tempPath, mtime, mtime);
+    renameSync(tempPath, defaultsPath);
+    const updated = service.getView();
+    expect(updated.catalog.reasoningDefaults).toEqual(next);
+    expect(updated.catalog.providers).toBe(initial.catalog.providers);
+    expect(updated.meta).toMatchObject({
+      origin: initial.meta.origin,
+      source: initial.meta.source,
+      fetchedAt: initial.meta.fetchedAt,
+      lastAttemptAt: null,
+      lastError: null,
+    });
+    expect(service.current).toBe(active);
+    expect(service.current.payload).not.toHaveProperty('reasoningDefaults');
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    rmSync(defaultsPath);
+    expect(service.getView().catalog.reasoningDefaults).toEqual(initial.catalog.reasoningDefaults);
+  });
+
+  it('损坏的默认值保留上次有效内容，同一坏文件状态只告警一次且不输出内容或路径', () => {
+    const warn = vi.fn();
+    const { service, defaultsPath } = makeService({ logger: { ...logger, warn } });
+    writeFileSync(defaultsPath, JSON.stringify(REASONING_DEFAULTS));
+    expect(service.getView().catalog.reasoningDefaults).toEqual(REASONING_DEFAULTS);
+
+    const marker = 'DO_NOT_LOG_DEFAULTS_FIXTURE';
+    for (const [index, invalid] of [marker, JSON.stringify({ v: marker, providers: [] })].entries()) {
+      writeFileSync(defaultsPath, invalid);
+      expect(service.getView().catalog.reasoningDefaults).toEqual(REASONING_DEFAULTS);
+      expect(service.getView().catalog.reasoningDefaults).toEqual(REASONING_DEFAULTS);
+      expect(service.getView().meta.lastError).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(index + 1);
+    }
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).not.toContain(marker);
+    expect(logged).not.toContain(JSON.stringify(defaultsPath).slice(1, -1));
+
+    const repaired = {
+      ...REASONING_DEFAULTS,
+      providers: [{ ...REASONING_DEFAULTS.providers[0]!, sources: ['https://docs.example/repaired'] }],
+    };
+    writeFileSync(defaultsPath, JSON.stringify(repaired));
+    expect(service.getView().catalog.reasoningDefaults).toEqual(repaired);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('本地默认值文件至多 256 KiB，超限即使内容有效也不替换', () => {
+    const warn = vi.fn();
+    const { service, defaultsPath } = makeService({ logger: { ...logger, warn } });
+    const maxBytes = 256 * 1024;
+    const text = JSON.stringify(REASONING_DEFAULTS);
+    writeFileSync(defaultsPath, text + ' '.repeat(maxBytes - Buffer.byteLength(text)));
+    expect(service.getView().catalog.reasoningDefaults).toEqual(REASONING_DEFAULTS);
+    expect(warn).not.toHaveBeenCalled();
+
+    const next = {
+      ...REASONING_DEFAULTS,
+      providers: [{ ...REASONING_DEFAULTS.providers[0]!, sources: ['https://docs.example/oversized'] }],
+    };
+    const nextText = JSON.stringify(next);
+    writeFileSync(defaultsPath, nextText + ' '.repeat(maxBytes + 1 - Buffer.byteLength(nextText)));
+    expect(service.getView().catalog.reasoningDefaults).toEqual(REASONING_DEFAULTS);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it('刷新成功后替换生效目录并落盘缓存，重启优先加载缓存', async () => {
     const fetched: string[] = [];
-    const { service, config, cachePath } = makeService({
+    const { service, config, cachePath, defaultsPath } = makeService({
       fetchImpl: async (input) => {
         fetched.push(input);
         return jsonResponse(CUSTOM_MODELS_DEV);
       },
     });
+    writeFileSync(defaultsPath, JSON.stringify(REASONING_DEFAULTS));
     const view = await service.refresh();
     expect(fetched).toEqual(['https://models.dev/api.json']);
     expect(view.meta.origin).toBe('remote');
@@ -103,6 +204,8 @@ describe('模型目录运行时服务', () => {
     expect(view.meta.lastError).toBeNull();
     expect(view.meta.lastAttemptAt).not.toBeNull();
     expect(view.catalog.providers[0]?.models['custom-model']?.slice(1)).toEqual([50000]);
+    expect(view.catalog.reasoningDefaults).toEqual(REASONING_DEFAULTS);
+    expect(service.current.payload).not.toHaveProperty('reasoningDefaults');
     expect(service.current.lookup({ baseUrl: 'https://api.custom-gw.test/v1', model: 'custom-model' }).status).toBe(
       'found',
     );
@@ -110,16 +213,28 @@ describe('模型目录运行时服务', () => {
     const cached = JSON.parse(readFileSync(cachePath, 'utf8')) as { v: number; providers: unknown[] };
     expect(cached.v).toBe(1);
     expect(cached.providers).toHaveLength(1);
+    expect(cached).not.toHaveProperty('reasoningDefaults');
 
     // 新实例不联网，直接读取缓存目录。
     const reloaded = createAiCatalogService({ config, logger });
     const reloadedView = reloaded.getView();
     expect(reloadedView.meta.origin).toBe('cache');
     expect(reloadedView.meta.providers).toBe(1);
+    expect(reloadedView.catalog.reasoningDefaults).toEqual(REASONING_DEFAULTS);
     expect(fetched).toHaveLength(1);
     expect(
       reloaded.current.lookup({ baseUrl: 'https://api.custom-gw.test/v1', model: 'custom-model' }).status,
     ).toBe('found');
+
+    // 即使缓存文件出现同名字段，视图也不从能力缓存加载默认值。
+    rmSync(defaultsPath);
+    writeFileSync(cachePath, JSON.stringify({ ...cached, reasoningDefaults: REASONING_DEFAULTS }));
+    const cacheOnlyService = createAiCatalogService({ config, logger });
+    const cacheOnly = cacheOnlyService.getView();
+    expect(cacheOnly.meta.origin).toBe('cache');
+    expect(cacheOnly.catalog.reasoningDefaults).toEqual(service.getView().catalog.reasoningDefaults);
+    expect(cacheOnly.catalog.reasoningDefaults).not.toEqual(REASONING_DEFAULTS);
+    expect(cacheOnlyService.current.payload).not.toHaveProperty('reasoningDefaults');
   });
 
   it('刷新失败保留已有目录并记录错误状态，按失败原因返回错误码', async () => {
@@ -275,9 +390,21 @@ describe('模型目录维护接口', () => {
         .get('/api/ai-catalog')
         .set('Authorization', `Bearer ${user.token}`);
       expect(initial.status).toBe(200);
+      expect(initial.headers['cache-control']).toBe('private, no-store');
       expect(initial.body.meta.origin).toBe('bundled');
       expect(initial.body.catalog.v).toBe(1);
+      expect(initial.body.catalog.reasoningDefaults).toMatchObject({ v: 1, providers: expect.any(Array) });
       expect(initial.body.meta.autoRefresh).toEqual({ enabled: true, intervalHours: 24 });
+
+      writeFileSync(path.join(dir, 'ai-reasoning-defaults.json'), JSON.stringify(REASONING_DEFAULTS));
+      const withOverride = await harness
+        .request()
+        .get('/api/ai-catalog')
+        .set('Authorization', `Bearer ${user.token}`);
+      expect(withOverride.status).toBe(200);
+      expect(withOverride.headers['cache-control']).toBe('private, no-store');
+      expect(withOverride.body.catalog.reasoningDefaults).toEqual(REASONING_DEFAULTS);
+      expect(fetchCount).toBe(0);
 
       // 更新前目录未收录自定义模型，保存更不被接受。
       const before = await harness

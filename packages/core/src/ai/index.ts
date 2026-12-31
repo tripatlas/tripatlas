@@ -11,6 +11,9 @@ export const AI_PROTOCOLS = ['openai_chat', 'anthropic_messages', 'gemini_genera
 /** 协议标识。 */
 export type AiProtocol = (typeof AI_PROTOCOLS)[number];
 
+export type { AiReasoningDefaults } from '../contracts/ai.js';
+export { getBundledReasoningDefaults, parseReasoningDefaults } from '../services/aiDefaultData.js';
+
 /** 协议展示名（给用户看）。 */
 export const AI_PROTOCOL_LABELS: Readonly<Record<AiProtocol, string>> = {
   openai_chat: 'OpenAI 兼容',

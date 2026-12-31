@@ -290,6 +290,7 @@ export function createAiSettingsRouter(deps: AiSettingsRouteDeps): Router {
   /* ── 模型目录维护 ─────────────────────────────────────── */
 
   router.get('/ai-catalog', auth, async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     res.status(200).json(deps.catalog.getView());
   });
 

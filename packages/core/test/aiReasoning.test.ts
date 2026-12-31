@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseReasoningDefaults } from '../src/ai/index.js';
 import {
   aiReasoningDefaultLabel,
   aiReasoningEffortLabel,
@@ -14,6 +15,35 @@ import {
 
 describe('省略思考参数时的展示', () => {
   const openai = { protocol: 'openai_chat', baseUrl: 'https://api.openai.com/v1/', model: 'gpt-5.2' } as const;
+  it('独立知识按完整快照替换，不覆盖站点声明，不放宽档位，也不接收无来源或冲突数据', () => {
+    const source = {
+      owners: ['demo'], protocol: 'openai_chat', endpoint: 'https://demo.test/v1',
+      sources: ['https://docs.demo.test/'], models: { sample: { level: 'low' } },
+    };
+    const input = { ...openai, model: 'alias', baseUrl: 'https://relay.test/v1' };
+    const catalog = (provider: unknown) => createAiCatalog({
+      v: 1, source: 'https://catalog.test', fetchedAt: '2026-12-29T00:00:00.000Z',
+      signatures: ['effort:low,high'], reasoningDefaults: { v: 1, providers: [provider] },
+      providers: [{ id: 'relay', api: input.baseUrl, models: { alias: [0, 2048, 'demo/sample'] } }],
+    });
+    expect(aiReasoningDefaultLabel(input, undefined, catalog(source))).toBe('默认（原厂参考：低）');
+    expect(aiReasoningDefaultLabel(input, 'high', catalog(source))).toBe('默认（高）');
+    expect(aiReasoningDefaultLabel(openai, undefined, catalog(source))).toBe('默认（由服务商决定）');
+    expect(aiReasoningDefaultLabel(input, undefined, catalog({ ...source, models: { sample: { level: 'max' } } })))
+      .toBe('默认（由服务商决定）');
+    for (const patch of [{ sources: [] }, { sources: ['file:///docs'] }, { models: { sample: { level: 'invalid' } } },
+      { owners: ['demo', 'demo'] }, { rule: { prefix: '.*', level: 'high' } }, { unexpected: true }]) {
+      const invalid = { ...source, ...patch };
+      expect(() => parseReasoningDefaults({ v: 1, providers: [invalid] })).toThrow();
+      expect(aiReasoningDefaultLabel(openai, undefined, catalog(invalid))).toBe('默认（关闭）');
+    }
+  });
+
+  it('明确归属的托管 OSS 模型只展示 Harmony 参考值', () => {
+    expect(aiReasoningDefaultLabel({ ...openai, baseUrl: 'https://routellm.abacus.ai/v1', model: 'openai/gpt-oss-120b' }))
+      .toBe('默认（原厂参考：中）');
+  });
+
   it('按确切型号展示官方默认值，不推测未知变体或相似域名', () => {
     expect(aiReasoningDefaultLabel(openai)).toBe('默认（关闭）');
     expect(aiReasoningDefaultLabel({ ...openai, model: 'gpt-5.5' })).toBe('默认（中）');
@@ -68,7 +98,11 @@ describe('省略思考参数时的展示', () => {
   it.each([
     ['auto/deepseek-v4-pro', '原厂参考：高'], ['glm-5.4', '原厂参考：投入最高'],
     ['claude-fable-5-2', '原厂参考：投入高'], ['gemini-3.7-flash', '推测：中'],
-    ['qwen3.8-max', '由服务商决定'], ['private/gpt-6.2-sol', '由服务商决定'],
+    ['qwen3.8-max', '原厂参考：较高'], ['qwen4-max', '原厂参考：高'],
+    ['kimi-k3', '原厂参考：最高'], ['minimax-m4', '原厂参考：最高'],
+    ['grok-4.3', '原厂参考：低'], ['grok-4.7', '原厂参考：高'],
+    ['gpt-5.4-pro', '原厂参考：中'], ['gpt-5.5-pro', '原厂参考：高'],
+    ['gpt-5.3-codex', '由服务商决定'], ['private/gpt-6.2-sol', '由服务商决定'],
     ['a6api/gpt-5.2', '由服务商决定'], ['auto/default/gpt-5.2', '由服务商决定'],
   ])('兼容地址根据原厂证据区分投入、推测和未知：%s', (model, expected) => {
     expect(aiReasoningDefaultLabel({ ...openai, baseUrl: 'https://relay.example/v1', model })).toBe(`默认（${expected}）`);

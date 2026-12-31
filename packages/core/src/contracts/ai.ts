@@ -46,8 +46,27 @@ export interface AiCatalogProvider {
   models: Record<string, AiCatalogModelTuple>;
 }
 
+export interface AiPublishedDefault {
+  level: string;
+  mode?: 'off' | 'adaptive' | 'effort';
+}
+
+/** 独立于模型能力，仅描述省略参数的原厂行为。 */
+export interface AiReasoningDefaults {
+  v: 1;
+  providers: readonly {
+    owners: readonly string[];
+    protocol: AiProtocol;
+    endpoint: string;
+    sources: readonly string[];
+    models: Record<string, AiPublishedDefault>;
+    rule?: AiPublishedDefault & { prefix: string; minMinor?: number };
+  }[];
+}
+
 /** 运行时模型目录载荷（服务端存储、传输与各端解析共用的同一份结构）。 */
 export interface AiCatalogPayload {
+  reasoningDefaults?: AiReasoningDefaults;
   v: number;
   source: string;
   fetchedAt: string;

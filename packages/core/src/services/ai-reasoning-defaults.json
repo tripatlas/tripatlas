@@ -1,0 +1,212 @@
+{
+  "v": 1,
+  "providers": [
+    {
+      "owners": [
+        "openai"
+      ],
+      "protocol": "openai_chat",
+      "endpoint": "https://api.openai.com/v1",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5",
+        "https://developers.openai.com/api/docs/models/gpt-5.1",
+        "https://developers.openai.com/api/docs/models/gpt-5.2",
+        "https://developers.openai.com/api/docs/models/gpt-5.4",
+        "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
+        "https://developers.openai.com/api/docs/models/gpt-5.4-nano",
+        "https://developers.openai.com/api/docs/models/gpt-5.5",
+        "https://developers.openai.com/api/docs/models/gpt-5.6",
+        "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
+        "https://developers.openai.com/api/docs/models/gpt-5.6-terra",
+        "https://developers.openai.com/api/docs/models/gpt-5.6-luna",
+        "https://developers.openai.com/api/docs/models/gpt-6-sol",
+        "https://developers.openai.com/api/docs/models/gpt-6-luna",
+        "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
+        "https://developers.openai.com/api/docs/models/gpt-6.1-terra",
+        "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+        "https://developers.openai.com/api/docs/models/gpt-5-pro",
+        "https://developers.openai.com/api/docs/models/gpt-5.4-pro",
+        "https://developers.openai.com/api/docs/models/gpt-5.5-pro",
+        "https://developers.openai.com/cookbook/examples/harmony_response_format/readme#reasoning"
+      ],
+      "models": {
+        "gpt-oss-20b": {"level":"medium"},
+        "gpt-oss-120b": {"level":"medium"},
+        "gpt-5": {"level":"medium"},
+        "gpt-5.1": {"level":"none"},
+        "gpt-5.2": {"level":"none"},
+        "gpt-5.4": {"level":"none"},
+        "gpt-5.4-mini": {"level":"none"},
+        "gpt-5.4-nano": {"level":"none"},
+        "gpt-5.5": {"level":"medium"},
+        "gpt-5.6": {"level":"medium"},
+        "gpt-5.6-sol": {"level":"medium"},
+        "gpt-5.6-terra": {"level":"medium"},
+        "gpt-5.6-luna": {"level":"medium"},
+        "gpt-6-sol": {"level":"medium"},
+        "gpt-6-luna": {"level":"medium"},
+        "gpt-6.1-sol": {"level":"medium"},
+        "gpt-6.1-terra": {"level":"medium"},
+        "gpt-6.3-astra": {"level":"medium"},
+        "gpt-5-pro": {"level":"high"},
+        "gpt-5.4-pro": {"level":"medium"},
+        "gpt-5.5-pro": {"level":"high"}
+      }
+    },
+    {
+      "owners": [
+        "google"
+      ],
+      "protocol": "gemini_generate",
+      "endpoint": "https://generativelanguage.googleapis.com/v1beta",
+      "sources": [
+        "https://aistudio.google.com/docs/thinking#thinking-levels"
+      ],
+      "models": {
+        "gemini-2.5-flash-lite": {"level":"none"},
+        "gemini-3-flash-preview": {"level":"high"},
+        "gemini-3-pro-preview": {"level":"high"},
+        "gemini-3.1-pro-preview": {"level":"high"},
+        "gemini-3.1-flash-lite": {"level":"minimal"},
+        "gemini-3.5-flash-lite": {"level":"minimal"},
+        "gemini-3.6-flash": {"level":"medium"},
+        "gemini-3.8-flash": {"level":"medium"},
+        "gemini-4-carbon": {"level":"medium"},
+        "gemini-4-neon": {"level":"high"},
+        "gemini-4-hydrogen": {"level":"high"},
+        "gemini-helium": {"level":"high"}
+      }
+    },
+    {
+      "owners": [
+        "anthropic"
+      ],
+      "protocol": "anthropic_messages",
+      "endpoint": "https://api.anthropic.com/v1",
+      "sources": [
+        "https://platform.claude.com/docs/en/build-with-claude/effort",
+        "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration"
+      ],
+      "models": {
+        "claude-opus-4-5": {"mode":"off","level":"high"},
+        "claude-opus-4-6": {"mode":"off","level":"high"},
+        "claude-opus-4-7": {"mode":"off","level":"high"},
+        "claude-opus-4-8": {"mode":"off","level":"high"},
+        "claude-sonnet-4-6": {"mode":"off","level":"high"},
+        "claude-haiku-4-5": {"level":"none"},
+        "claude-opus-5": {"mode":"adaptive","level":"high"},
+        "claude-sonnet-5": {"mode":"adaptive","level":"high"},
+        "claude-sonnet-5-5": {"mode":"adaptive","level":"high"},
+        "claude-opus-5-5": {"mode":"adaptive","level":"medium"},
+        "claude-opus-5-6": {"mode":"adaptive","level":"medium"},
+        "claude-sonnet-5-6": {"mode":"adaptive","level":"medium"},
+        "claude-haiku-5-5": {"mode":"adaptive","level":"medium"}
+      },
+      "rule": {
+        "prefix": "claude-",
+        "level": "high",
+        "mode": "effort"
+      }
+    },
+    {
+      "owners": [
+        "deepseek"
+      ],
+      "protocol": "openai_chat",
+      "endpoint": "https://api.deepseek.com",
+      "sources": [
+        "https://api-docs.deepseek.com/guides/thinking_mode"
+      ],
+      "models": {},
+      "rule": {
+        "prefix": "deepseek-v4",
+        "level": "high"
+      }
+    },
+    {
+      "owners": [
+        "zhipuai",
+        "zai"
+      ],
+      "protocol": "openai_chat",
+      "endpoint": "https://api.z.ai/api/paas/v4",
+      "sources": [
+        "https://docs.z.ai/api-reference/llm/chat-completion"
+      ],
+      "models": {},
+      "rule": {
+        "prefix": "glm-5.",
+        "minMinor": 2,
+        "level": "max",
+        "mode": "effort"
+      }
+    },
+    {
+      "owners": [
+        "moonshotai"
+      ],
+      "protocol": "openai_chat",
+      "endpoint": "https://api.moonshot.ai/v1",
+      "sources": [
+        "https://platform.kimi.ai/docs/guide/use-reasoning-effort"
+      ],
+      "models": {
+        "kimi-k3": {"level":"max"},
+        "kimi-k3.1-pro": {"level":"max"},
+        "kimi-k3.1-pro-highspeed": {"level":"max"},
+        "kimi-k3.2-flash": {"level":"max"}
+      }
+    },
+    {
+      "owners": [
+        "alibaba"
+      ],
+      "protocol": "openai_chat",
+      "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "sources": [
+        "https://docs.bailian.console.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions.md"
+      ],
+      "models": {
+        "qwen4-max": {"level":"high"},
+        "qwen4-35b-a3b": {"level":"high"},
+        "qwen3.8-max": {"level":"xhigh"},
+        "qwen3.8-max-0902": {"level":"xhigh"},
+        "qwen3.8-flash": {"level":"xhigh"},
+        "qwen3.8-2.4t-a95b": {"level":"xhigh"},
+        "qwen3.8-27b": {"level":"xhigh"},
+        "qwen3.8-omni-flash": {"level":"xhigh"}
+      }
+    },
+    {
+      "owners": [
+        "xai"
+      ],
+      "protocol": "openai_chat",
+      "endpoint": "https://api.x.ai/v1",
+      "sources": [
+        "https://docs.x.ai/developers/model-capabilities/text/reasoning"
+      ],
+      "models": {
+        "grok-4.3": {"level":"low"},
+        "grok-4.5": {"level":"high"},
+        "grok-4.6": {"level":"high"},
+        "grok-4.7": {"level":"high"}
+      }
+    },
+    {
+      "owners": [
+        "minimax"
+      ],
+      "protocol": "anthropic_messages",
+      "endpoint": "https://api.minimax.io/anthropic/v1",
+      "sources": [
+        "https://platform.minimax.io/docs/guides/text-models-matrix"
+      ],
+      "models": {
+        "minimax-m4": {"level":"max"},
+        "minimax-m4-highspeed": {"level":"max"},
+        "minimax-m3.1-flash": {"level":"max"}
+      }
+    }
+  ]
+}

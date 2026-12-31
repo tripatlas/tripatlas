@@ -219,6 +219,27 @@ describe('AI 配置 · 使用模型目录解析思考强度', () => {
 });
 
 describe('AI 配置 · 模型目录维护', () => {
+  it('只更换默认值知识时更新提示，不改用户保存的默认选择', async () => {
+    function withDefault(level: string) {
+      const next = view();
+      next.catalog.reasoningDefaults = { v: 1, providers: [{
+        owners: ['demo'], protocol: 'openai_chat', endpoint: 'https://api.demo.test/v1',
+        sources: ['https://docs.demo.test/defaults'], models: { 'demo-model': { level } },
+      }] };
+      return next;
+    }
+    const { list, update } = profileStub(PROFILE);
+    const adapter = makeAdapter({ list, update, getCatalog: async () => withDefault('low'),
+      refreshCatalog: async () => withDefault('high') });
+    render(<AiConfigProfiles adapter={adapter} scope="platform" testIdPrefix="ai" />);
+    await screen.findByText('思考强度：默认（低）');
+    fireEvent.click(screen.getByTestId('ai-catalog-refresh'));
+    await screen.findByText('思考强度：默认（高）');
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('ai-save'));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('cfg', expect.objectContaining({ reasoning_effort: 'provider_default' })));
+  });
+
   it('展示目录来源、更新时间、规模与自动更新状态；立即更新后刷新状态并提示结果', async () => {
     const refreshed = view(
       {

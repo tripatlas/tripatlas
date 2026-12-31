@@ -4,8 +4,21 @@
  * 【数据流】随包内置目录（离线兜底）→ 数据目录缓存（上次在线更新）→ 远端 models.dev。
  * 在线更新成功后原子替换内存目录并落盘缓存；失败保留当前目录，只记录错误状态。
  * 自动更新开关与间隔由超管在 AI 配置界面维护，持久化在 `DATA_DIR/ai-catalog-settings.json`。
+ * 推理默认值独立于能力目录，仅在组装对外视图时检查数据目录中的覆盖文件。
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+  type BigIntStats,
+} from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -15,10 +28,13 @@ import {
   buildAiCatalogSnapshot,
   createAiCatalog,
   getBundledAiCatalog,
+  getBundledReasoningDefaults,
+  parseReasoningDefaults,
   type AiCatalog,
   type AiCatalogAutoRefreshSettings,
   type AiCatalogOrigin,
   type AiCatalogView,
+  type AiReasoningDefaults,
 } from '@tripatlas/core/ai';
 
 import type { Config } from '../../config.js';
@@ -26,6 +42,8 @@ import { AppError } from '../../lib/errors.js';
 import type { Logger } from '../../logger.js';
 
 const CATALOG_CACHE_FILE = 'ai-catalog.json';
+const REASONING_DEFAULTS_FILE = 'ai-reasoning-defaults.json';
+const REASONING_DEFAULTS_MAX_BYTES = 256 * 1024;
 const SETTINGS_FILE = 'ai-catalog-settings.json';
 const DEFAULT_INTERVAL_HOURS = 24;
 
@@ -144,6 +162,66 @@ function writeJsonAtomic(filePath: string, value: unknown): void {
   renameSync(tempPath, filePath);
 }
 
+function reasoningDefaultsFileState(stat: BigIntStats): string {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
+function createReasoningDefaultsReader(filePath: string, logger: Logger): () => AiReasoningDefaults {
+  let lastState: string | undefined;
+  let lastValid: AiReasoningDefaults | undefined;
+
+  function warnInvalid(state: string, reason: 'read_failed' | 'not_file' | 'too_large' | 'invalid'): void {
+    if (state !== lastState) logger.warn('ai_catalog.reasoning_defaults_invalid', { reason });
+    lastState = state;
+  }
+
+  function loadIfChanged(): void {
+    let state = 'stat_error';
+    try {
+      const stat = statSync(filePath, { bigint: true });
+      state = reasoningDefaultsFileState(stat);
+      if (state === lastState) return;
+      if (!stat.isFile()) return warnInvalid(state, 'not_file');
+      if (stat.size > REASONING_DEFAULTS_MAX_BYTES) return warnInvalid(state, 'too_large');
+
+      // 多读一个字节探测增长；即使检查后文件被替换或继续写入，也不会无界读取。
+      const size = Number(stat.size);
+      const buffer = Buffer.alloc(size + 1);
+      let length = 0;
+      const fd = openSync(filePath, constants.O_RDONLY | constants.O_NONBLOCK);
+      try {
+        if (reasoningDefaultsFileState(fstatSync(fd, { bigint: true })) !== state) return;
+        while (length < buffer.length) {
+          const count = readSync(fd, buffer, length, buffer.length - length, null);
+          if (count === 0) break;
+          length += count;
+        }
+        // 不解析读取期间变动的版本；下次请求重新检查。
+        if (reasoningDefaultsFileState(fstatSync(fd, { bigint: true })) !== state) return;
+      } finally {
+        closeSync(fd);
+      }
+      if (length !== size) return warnInvalid(state, length > REASONING_DEFAULTS_MAX_BYTES ? 'too_large' : 'read_failed');
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length));
+        lastValid = parseReasoningDefaults(JSON.parse(text));
+      } catch {
+        return warnInvalid(state, 'invalid');
+      }
+      lastState = state;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return warnInvalid(state, 'read_failed');
+      lastState = undefined;
+      lastValid = undefined;
+    }
+  }
+
+  return () => {
+    loadIfChanged();
+    return lastValid ?? getBundledReasoningDefaults();
+  };
+}
+
 function parseIsoMs(value: string): number {
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : 0;
@@ -172,6 +250,7 @@ export function createAiCatalogService(options: AiCatalogServiceOptions): AiCata
   const fetchImpl = options.fetchImpl ?? ((input: string, init?: RequestInit) => fetch(input, init));
   const cachePath = path.join(config.dataDir, CATALOG_CACHE_FILE);
   const settingsPath = path.join(config.dataDir, SETTINGS_FILE);
+  const readReasoningDefaults = createReasoningDefaultsReader(path.join(config.dataDir, REASONING_DEFAULTS_FILE), logger);
 
   let active: AiCatalog = getBundledAiCatalog();
   let origin: AiCatalogOrigin = 'bundled';
@@ -184,6 +263,8 @@ export function createAiCatalogService(options: AiCatalogServiceOptions): AiCata
   try {
     const cached: unknown = JSON.parse(readFileSync(cachePath, 'utf8'));
     const catalog = createAiCatalog(cached);
+    // 能力缓存不是推理默认值的数据源，即使缓存出现同名字段也忽略。
+    delete catalog.payload.reasoningDefaults;
     active = catalog;
     origin = 'cache';
   } catch (error) {
@@ -245,7 +326,7 @@ export function createAiCatalogService(options: AiCatalogServiceOptions): AiCata
 
   function getView(): AiCatalogView {
     return {
-      catalog: active.payload,
+      catalog: { ...active.payload, reasoningDefaults: readReasoningDefaults() },
       meta: {
         origin,
         source: active.payload.source,
