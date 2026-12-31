@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useMemo } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useRoutes } from 'react-router-dom';
 
 import { buildReferenceTrip } from './support/data/referenceTrip';
@@ -16,9 +16,7 @@ import {
   OnlineServicesProvider,
   SessionProvider,
   createOnlineRoutes,
-  getPlanUiSnapshot,
   pushPlanNotice,
-  subscribePlanUiStore,
   type AuthPort,
   type ItineraryVersionDetail,
   type ItineraryVersionSummary,
@@ -111,6 +109,15 @@ const AUTO = makeSummary({
   created_at: '2031-05-03T10:00:00.000Z',
 });
 
+const BEFORE_RESTORE = makeSummary({
+  id: 'arc_before_restore',
+  version_no: 0,
+  kind: 'snapshot',
+  archive_kind: 'auto',
+  archive_trigger: 'archive_restore',
+  created_at: '2031-05-04T10:00:00.000Z',
+});
+
 function deferVersionDetail(version: ItineraryVersionSummary) {
   let resolveDetail!: (detail: ItineraryVersionDetail) => void;
   let rejectDetail!: (error: Error) => void;
@@ -131,12 +138,14 @@ function makeServices() {
   });
   const base = createStubServices(fail);
   const getPlanRecord = vi.fn(async () => PLAN);
+  let active = makeDetail(makeSummary({ id: 'current', is_active: true }));
+  const archives = [NAMED, AUTO];
   const getItineraryBundle = vi.fn(async () => ({
-    versions: [],
-    active: null,
-    activeDetail: null,
+    versions: [active],
+    active,
+    activeDetail: active,
   }));
-  const listArchives = vi.fn(async () => [NAMED, AUTO]);
+  const listArchives = vi.fn(async () => [...archives]);
   const createArchive = vi.fn(
     async (_planId: string, input: { name: string; note?: string }): Promise<ItineraryVersionDetail> => ({
       ...makeDetail(NAMED),
@@ -158,10 +167,21 @@ function makeServices() {
   const getVersionDetail = vi.fn(async (_planId: string, archiveId: string) =>
     makeDetail(archiveId === AUTO.id ? AUTO : NAMED),
   );
-  const restoreArchive = vi.fn(async (_planId: string, archiveId: string) => ({
-    version: makeDetail(NAMED),
-    auto_archive_id: archiveId === 'arc_named' ? 'arc_before_restore' : null,
-  }));
+  const restoreArchive = vi.fn(async (_planId: string, archiveId: string) => {
+    if (archiveId === AUTO.id || (archiveId === NAMED.id && active.id === 'restored-named')) {
+      return { version: active, auto_archive_id: null };
+    }
+    if (archiveId === NAMED.id) {
+      archives.push(BEFORE_RESTORE);
+      active = makeDetail(makeSummary({ id: 'restored-named', source: 'restore', is_active: true }));
+      return { version: active, auto_archive_id: BEFORE_RESTORE.id };
+    }
+    if (archiveId === BEFORE_RESTORE.id && archives.includes(BEFORE_RESTORE)) {
+      active = makeDetail(makeSummary({ id: 'restored-original', source: 'restore', is_active: true }));
+      return { version: active, auto_archive_id: 'arc_before_second_restore' };
+    }
+    throw new Error('存档不存在');
+  });
   const services: OnlineServices = {
     ...base,
     plans: { ...base.plans, getPlanRecord },
@@ -238,34 +258,11 @@ function setMobileViewport(): () => void {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
 describe('计划详情页 · 存档入口（替代旧版本切换器）', () => {
-  it('同一计划按次替换无需更新提示，发布新版本时一次通知订阅方，保留其他计划和分享提示', () => {
-    const publish = (id: string, versionChange: 'apply' | 'restore' | 'unchanged', planId = PLAN.id) =>
-      pushPlanNotice('local-owner', planId, {
-        id, versionChange, tone: 'success', text: id,
-        undoAutoArchiveId: versionChange === 'unchanged' ? null : `before-${versionChange}`,
-      });
-    const ids = (planId = PLAN.id) => getPlanUiSnapshot().notices[`local-owner::${planId}`]?.map((item) => item.id);
-    publish('archive-unchanged', 'unchanged', 'other');
-    pushPlanNotice('local-owner', PLAN.id, { id: 'share-copy', tone: 'warn', text: '分享链接复制失败' });
-    publish('version-change', 'apply');
-    publish('archive-unchanged', 'unchanged');
-    publish('draft-unchanged', 'unchanged');
-    expect(ids()).toEqual(['share-copy', 'version-change', 'draft-unchanged']);
-    const snapshots: Array<string[] | undefined> = [];
-    const unsubscribe = subscribePlanUiStore(() => snapshots.push(ids()));
-    try {
-      publish('version-change', 'restore');
-    } finally {
-      unsubscribe();
-    }
-    expect(snapshots).toEqual([['share-copy', 'version-change']]);
-    expect(ids('other')).toEqual(['archive-unchanged']);
-  });
-
   it('没有版本切换器 / 历史横幅 /「设为当前」；点「存档」打开面板并列出命名与自动存档', async () => {
     const { services, listArchives } = makeServices();
     renderPage(services);
@@ -399,12 +396,12 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     expect(dialog.textContent?.match(/应用草稿前/g)).toHaveLength(1);
     expect(dialog.textContent).toContain('替换当前行程');
     expect(dialog.textContent).toContain('当前行程会先自动存档');
-    expect(dialog.textContent).toContain('立即撤销');
+    expect(dialog.textContent).toContain('「存档 → 自动存档」');
     fireEvent.click(screen.getByTestId('archive-preview-restore-cancel'));
     expect(restoreArchive).not.toHaveBeenCalled();
   });
 
-  it('恢复存档调用 restoreArchive，并刷新当前行程 / 页头，显示恢复提示', async () => {
+  it('面板恢复后刷新当前行程 / 页头 / 存档列表，恢复提示无业务动作且 3 秒后关闭', async () => {
     const { services, getPlanRecord, getItineraryBundle, listArchives, restoreArchive } = makeServices();
     renderPage(services);
 
@@ -418,19 +415,27 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     fireEvent.click(screen.getByTestId('archive-restore-arc_named'));
     const confirm = await screen.findByTestId('archive-restore-confirm');
     expect(screen.getByTestId('archive-restore-dialog').textContent).toContain('出发前定稿');
-    fireEvent.click(confirm);
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(confirm); });
 
-    await waitFor(() => expect(restoreArchive).toHaveBeenCalledWith(PLAN.id, 'arc_named'));
-    await waitFor(() => {
-      expect(screen.getByTestId('archives-notice').textContent).toContain('已恢复为存档「出发前定稿」');
-    });
+    expect(restoreArchive).toHaveBeenCalledWith(PLAN.id, 'arc_named');
+    const notice = screen.getByTestId('itinerary-apply-notice');
+    expect(within(screen.getByTestId('archives-panel')).getByRole('status')).toBe(notice);
+    expect(notice.textContent).toContain('已恢复为存档「出发前定稿」');
+    expect(notice.querySelectorAll('a, button')).toHaveLength(1);
+    expect(notice.querySelector('button')?.getAttribute('aria-label')).toBe('关闭提示');
+    act(() => { vi.advanceTimersByTime(2999); });
+    expect(screen.getByTestId('itinerary-apply-notice')).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(screen.queryByTestId('itinerary-apply-notice')).toBeNull();
+    vi.useRealTimers();
     // 恢复后刷新当前行程、页头计划数据与存档列表。
     await waitFor(() => expect(getItineraryBundle.mock.calls.length).toBeGreaterThan(bundleCallsBefore));
     await waitFor(() => expect(getPlanRecord.mock.calls.length).toBeGreaterThan(planCallsBefore));
     await waitFor(() => expect(listArchives.mock.calls.length).toBeGreaterThan(archivesCallsBefore));
   });
 
-  it('预览恢复相同内容不声称生成存档，也不提供撤销', async () => {
+  it('预览恢复相同内容不声称生成存档，进入存档面板再关闭不重现提示', async () => {
     const { services } = makeServices();
     renderPage(services, `/plans/${PLAN.id}/archives/arc_auto`);
     fireEvent.click(await screen.findByTestId('archive-preview-restore'));
@@ -439,38 +444,33 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     await screen.findByTestId('archives-open');
     expect(await screen.findByText('当前行程与该存档一致，无需恢复')).toBeTruthy();
     expect(screen.queryByText(/已自动存档/)).toBeNull();
-    expect(screen.queryByTestId('itinerary-apply-undo')).toBeNull();
 
     fireEvent.click(screen.getByTestId('archives-open'));
-    fireEvent.click(await screen.findByTestId('archive-restore-arc_named'));
-    fireEvent.click(await screen.findByTestId('archive-restore-confirm'));
-    await screen.findByTestId('archives-undo-restore');
+    await screen.findByTestId('archives-panel');
     fireEvent.click(screen.getByTestId('archives-close'));
-    expect((await screen.findByTestId('itinerary-apply-notice')).textContent).toContain('已恢复为存档「出发前定稿」');
-    expect(screen.queryByText('当前行程与该存档一致，无需恢复')).toBeNull();
-    expect(screen.getAllByTestId('itinerary-apply-undo')).toHaveLength(1);
+    expect(screen.queryByTestId('itinerary-apply-notice')).toBeNull();
   });
 
-  it('面板恢复后重复恢复相同内容，仍只能撤销上一次有效恢复，撤销不生成新的快捷撤销', async () => {
+  it('面板恢复后重复恢复相同内容，只显示最新结果且关闭面板后不重现', async () => {
     const { services, restoreArchive } = makeServices();
     renderPage(services);
     fireEvent.click(await screen.findByTestId('archives-open'));
     fireEvent.click(await screen.findByTestId('archive-restore-arc_named'));
     fireEvent.click(await screen.findByTestId('archive-restore-confirm'));
-    await screen.findByTestId('archives-undo-restore');
-    restoreArchive.mockResolvedValueOnce({ version: makeDetail(NAMED), auto_archive_id: null });
+    expect((await screen.findByTestId('itinerary-apply-notice')).textContent).toContain('已恢复为存档');
     fireEvent.click(await screen.findByTestId('archive-restore-arc_named'));
     fireEvent.click(await screen.findByTestId('archive-restore-confirm'));
     expect(await screen.findByText('当前行程与该存档一致，无需恢复')).toBeTruthy();
-    restoreArchive.mockResolvedValueOnce({ version: makeDetail(NAMED), auto_archive_id: 'after_undo' });
-    fireEvent.click(screen.getByTestId('archives-undo-restore'));
-    await waitFor(() => expect(restoreArchive).toHaveBeenLastCalledWith(PLAN.id, 'arc_before_restore'));
-    await waitFor(() => expect(screen.queryByTestId('archives-undo-restore')).toBeNull());
+    expect(restoreArchive).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByTestId('itinerary-apply-notice')).toHaveLength(1);
     fireEvent.click(screen.getByTestId('archives-close'));
-    expect(screen.queryByTestId('itinerary-apply-undo')).toBeNull();
+    expect(screen.queryByTestId('itinerary-apply-notice')).toBeNull();
+    fireEvent.click(screen.getByTestId('archives-open'));
+    await screen.findByTestId('archives-panel');
+    expect(screen.queryByTestId('itinerary-apply-notice')).toBeNull();
   });
 
-  it('撤销存档恢复后关闭原常驻提示，只保留一条撤销成功提示', async () => {
+  it('预览恢复提示不随分区切换重现，可以用面板恢复「恢复存档前」的自动存档', async () => {
     const { services, restoreArchive } = makeServices();
     renderPage(services, `/plans/${PLAN.id}/archives/arc_named`);
 
@@ -482,18 +482,24 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     const restoredNotice = await screen.findByTestId('itinerary-apply-notice');
     expect(restoredNotice.textContent).toContain('已恢复为存档「出发前定稿」');
     expect(screen.getAllByTestId('itinerary-apply-notice')).toHaveLength(1);
+    expect(restoredNotice.querySelectorAll('a, button')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('detail-tab-team'));
+    await waitFor(() => expect(screen.getByTestId('detail-tab-team').getAttribute('aria-current')).toBe('page'));
+    expect(screen.queryByTestId('itinerary-apply-notice')).toBeNull();
+    fireEvent.click(screen.getByTestId('detail-tab-itinerary'));
+    await waitFor(() => expect(screen.getByTestId('detail-tab-itinerary').getAttribute('aria-current')).toBe('page'));
+    expect(screen.queryByTestId('itinerary-apply-notice')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('itinerary-apply-undo'));
-    await waitFor(() =>
-      expect(restoreArchive).toHaveBeenCalledWith(PLAN.id, 'arc_before_restore'),
-    );
-    expect(await screen.findByText('已撤销恢复，回到操作前的当前行程')).toBeTruthy();
-    expect(document.querySelectorAll('.ta-floating-notice')).toHaveLength(1);
-    expect(screen.queryByText(/已恢复为存档/)).toBeNull();
-    expect(screen.queryByTestId('itinerary-apply-undo')).toBeNull();
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    fireEvent.click(await screen.findByTestId('archives-auto-toggle'));
+    expect((await screen.findByTestId('archive-item-arc_before_restore')).textContent).toContain('恢复存档前');
+    fireEvent.click(screen.getByTestId('archive-restore-arc_before_restore'));
+    fireEvent.click(await screen.findByTestId('archive-restore-confirm'));
+    expect(await screen.findByText(/已恢复为存档「恢复存档前」/)).toBeTruthy();
+    expect(restoreArchive).toHaveBeenNthCalledWith(2, PLAN.id, 'arc_before_restore');
   });
 
-  it('撤销恢复失败时用带重试按钮的失败提示替换原常驻提示，不并排堆叠', async () => {
+  it('从自动存档找回失败时保留面板与错误，可重试且不影响其他提示', async () => {
     const { services, restoreArchive } = makeServices();
     renderPage(services, `/plans/${PLAN.id}/archives/arc_named`);
 
@@ -502,15 +508,19 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     fireEvent.click(await screen.findByTestId('archive-preview-restore-confirm'));
     await screen.findByTestId('itinerary-apply-notice');
 
-    restoreArchive.mockRejectedValueOnce(new Error('回滚失败'));
-    fireEvent.click(screen.getByTestId('itinerary-apply-undo'));
-    expect(await screen.findByText('撤销失败：回滚失败')).toBeTruthy();
-    expect(document.querySelectorAll('.ta-floating-notice')).toHaveLength(1);
-    expect(screen.queryByText(/已恢复为存档/)).toBeNull();
-    expect(screen.getAllByTestId('itinerary-apply-undo')).toHaveLength(1);
     act(() => pushPlanNotice('local-owner', PLAN.id, { id: 'share-copy', tone: 'warn', text: '分享链接复制失败', autoHideMs: 0 }));
-    fireEvent.click(screen.getByTestId('itinerary-apply-undo'));
-    expect(await screen.findByText('已撤销恢复，回到操作前的当前行程')).toBeTruthy();
+    restoreArchive.mockRejectedValueOnce(new Error('暂时无法读取自动存档'));
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    fireEvent.click(await screen.findByTestId('archives-auto-toggle'));
+    fireEvent.click(await screen.findByTestId('archive-restore-arc_before_restore'));
+    fireEvent.click(await screen.findByTestId('archive-restore-confirm'));
+    expect((await screen.findByTestId('archives-error')).textContent).toContain('暂时无法读取自动存档');
+    expect(screen.queryByTestId('itinerary-apply-notice')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('archive-restore-arc_before_restore'));
+    fireEvent.click(await screen.findByTestId('archive-restore-confirm'));
+    expect(await screen.findByText(/已恢复为存档「恢复存档前」/)).toBeTruthy();
+    expect(screen.queryByTestId('archives-error')).toBeNull();
     expect(screen.getByText('分享链接复制失败')).toBeTruthy();
   });
 

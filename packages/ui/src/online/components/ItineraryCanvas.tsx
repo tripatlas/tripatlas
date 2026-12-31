@@ -101,8 +101,6 @@ export interface ItineraryCanvasProps {
   coordsError?: string | null;
   /** 开始一次坐标编辑时通知宿主。 */
   onCoordPickStart?: () => void;
-  /** 有编辑权限即可在某次拾取开始时进入编辑态（不要求先点「编辑」）。 */
-  canEditCoords?: boolean;
   /** 只读时是否在卡片上显示不可点击的坐标状态图标（缺省不显示；对比页显式传入）。 */
   readOnlyCoords?: boolean;
   /** 叠加在行程之上的额外节点（如「记一笔」叠加层）；画布原样渲染。 */
@@ -210,7 +208,6 @@ export function ItineraryCanvas({
   onClearCoords,
   coordsError,
   onCoordPickStart,
-  canEditCoords,
   readOnlyCoords,
   recordSlot,
   className,
@@ -542,7 +539,7 @@ export function ItineraryCanvas({
           inlineMapHidden={mapVisible}
           {...(mapVisible ? { onMapOpen } : {})}
           {...(onMapClose ? { onMapClose } : {})}
-          {...(canEdit || canEditCoords
+          {...(canEdit && !readonly
             ? { onSaveCoords: saveCoords, onClearCoords: clearCoords }
             : {})}
           {...(coordsError !== undefined ? { coordsError } : {})}

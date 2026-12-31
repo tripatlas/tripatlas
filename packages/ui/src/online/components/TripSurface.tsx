@@ -25,8 +25,10 @@ import {
   annotateEditableAnchorsNow,
   buildMapPayload,
   buildPlaceCard,
+  selectMapScope,
   segmentMatchesFilter as sharedSegmentMatchesFilter,
   type CostActuals,
+  type MapDataFilter,
   type MapPayload,
   type RenderLayout,
   type TabKey,
@@ -175,23 +177,18 @@ export interface TripSurfaceProps {
 }
 
 /** 渲染器 `trip:filter` 事件的 detail（字段都可能缺省）。 */
-export interface TripFilterDetail {
-  day_no?: number;
+export interface TripFilterDetail extends MapDataFilter {
   /** 费用页的「类型」筛选。 */
   category?: string;
   /** 费用页的「日期」筛选（与类型取交集）。 */
   cost_day_no?: number;
-  /**
-   * 费用筛选命中的日期集合（渲染器用 `costFilterDays` 算出，宿主直接消费）。
-   * 字段**存在**即表示费用筛选在生效：空数组 = 交集为空（不放松约束）。
-   */
-  days?: number[];
 }
 
 /** 是否带有效筛选条件（行程日期 / 费用日期 / 费用类型 / 命中日期集合）。 */
 export function hasTripFilter(filter: TripFilterDetail | undefined | null): boolean {
   return (
     (typeof filter?.day_no === 'number' && filter.day_no > 0) ||
+    Boolean(filter?.mode) ||
     (typeof filter?.cost_day_no === 'number' && filter.cost_day_no > 0) ||
     (typeof filter?.category === 'string' && filter.category !== '') ||
     Array.isArray(filter?.days)
@@ -243,8 +240,9 @@ function tripStructureKey(data: TripData): string {
 }
 
 /** 同一天重复到访同一地点时，按时间轴节点精确定位原卡片。 */
-function findStopElement(host: HTMLElement | null, { dayNo, key, nodeKey }: StopRef) {
-  const spots = host?.querySelectorAll<HTMLElement>(`.daycard[data-d="${dayNo}"] .spot[data-key]`);
+function findStopElement(host: HTMLElement | null, { dayNo, key, nodeKey }: { dayNo?: number; key: string; nodeKey?: string }) {
+  const day = dayNo ? `.daycard[data-d="${dayNo}"]` : '.daycard';
+  const spots = host?.querySelectorAll<HTMLElement>(`#daylist ${day} .spot[data-key]`);
   return Array.from(spots ?? []).find(spot => spot.dataset.key === key &&
     (!nodeKey || spot.closest<HTMLElement>('[data-live-node]')?.dataset.liveNode === nodeKey));
 }
@@ -322,10 +320,8 @@ export function TripSurface({
   const callbackRef = useRef({ onStateChange, onNodeSelect });
   callbackRef.current = { onStateChange, onNodeSelect };
 
-  const [filterKeys, setFilterKeys] = useState<string[]>([]);
   /** 当前筛选条件（日期 / 费用），降级示意图用它只画相关线段与落点。 */
   const [filterDetail, setFilterDetail] = useState<TripFilterDetail>({});
-  const bootFilter = useRef<TripFilterDetail | null>(null);
   /** 点「看点」聚焦的单个地点；空串 = 不聚焦。 */
   const [spotKey, setSpotKey] = useState('');
   /** 点当日交通段时选中的段 id（同起终点多段按 id 区分）。 */
@@ -343,6 +339,10 @@ export function TripSurface({
     error: coordsError,
   });
   const coordPickSession = coordPick.session;
+  const cancelCoordPick = coordPick.cancel;
+  useEffect(() => {
+    if ((!onSaveCoords || readOnlyCoords) && coordPickSession) cancelCoordPick();
+  }, [onSaveCoords, readOnlyCoords, coordPickSession, cancelCoordPick]);
   /** 坐标会话回调需要即时值：统一走 ref，开启 / 回退函数保持稳定。 */
   const coordPickEnvRef = useRef({
     data,
@@ -543,9 +543,6 @@ export function TripSurface({
     stateRef.current = bootState;
     (host as TripHostWithBoot).__tripBoot = { state: bootState, actuals };
 
-    // 2) 执行共享包生成的**同一段**运行时脚本（React 的 innerHTML 不会自动执行 script）。
-    activateTripRuntime(host);
-
     // 2.1) 恢复 `#side` 滚动位置（新元素，必须在替换之后设）。
     const nextSide = host.querySelector<HTMLElement>('#side');
     if (nextSide && sideScrollRef.current > 0) nextSide.scrollTop = sideScrollRef.current;
@@ -554,33 +551,32 @@ export function TripSurface({
     const cleanupMirror = mirrorBodyClass(host);
 
     // 4) 以本宿主为界启动运行时，并回放上次的筛选态（chip 高亮与内容必须一致）。
-    // 初次 boot 时地图监听尚未挂载，保留同一份筛选事件供地图就绪后回放。
+    // 在运行时启动前选中恢复的页签，避免用隐藏页签的筛选去校验已保存的地点。
+    const view = renderStateScope && !explicit ? persisted.rendererView : undefined;
+    const radio = view === 'trip' || view === 'cost' || view === 'stay'
+      ? host.querySelector<HTMLInputElement>(`input[data-tab-key="tab-${view}"]`)
+      : undefined;
+    if (radio) radio.checked = true;
+    let initialFilter: TripFilterDetail = {};
     const rememberFilter = (event: Event): void => {
-      bootFilter.current = (event as CustomEvent<TripFilterDetail>).detail;
+      if (event.target === host) initialFilter = (event as CustomEvent<TripFilterDetail>).detail ?? {};
     };
-    if (onMapOpen) host.addEventListener('trip:filter', rememberFilter);
+    host.addEventListener('trip:filter', rememberFilter);
+    // 执行共享包生成的同一段运行时脚本（React 的 innerHTML 不会自动执行 script）。
+    activateTripRuntime(host);
     const bridge = bootTripRuntime(host, {
       state: bootState,
       actuals,
     });
+    radio?.dispatchEvent(new Event('change', { bubbles: true }));
     host.removeEventListener('trip:filter', rememberFilter);
+    setFilterDetail(initialFilter);
+    const renderedState = window.__tripRendererGetState?.(host);
+    if (typeof renderedState?.spot === 'string') stateRef.current = { ...bootState, spot: renderedState.spot };
+    setSpotKey(stateRef.current.spot);
+    setActiveSegmentId('');
+    setLocatedStop(undefined);
     actualsKeyRef.current = JSON.stringify(actuals ?? null);
-
-    // 4.1) 每次 boot 后显式回放日期（全部用 day_no:0，不传 null）与视图 tab。
-    // 点击日期会清空已定位的地点；有地点时由 boot 直接还原高亮。
-    if (!itineraryEntry || !bootState.spot) applyRendererFilter(host, { day_no: bootState.day });
-    if (renderStateScope && persisted.rendererView && !explicit) {
-      const view = persisted.rendererView;
-      if (view === 'trip' || view === 'cost' || view === 'stay') {
-        const radio = host.querySelector<HTMLInputElement>(
-          `input[data-tab-key="tab-${view}"], #tab-${view}-${instanceScope}`,
-        );
-        if (radio) {
-          if (!radio.checked) radio.checked = true;
-          radio.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-      }
-    }
 
     // 4.5) 运行时首次 paint 之后再给 DOM 打稳定锚点（data-eid），并在后续重渲染后自动重打。
     // 就地编辑交互由页面（`ItineraryTab`）挂到这些锚点上，本组件只负责"锚点可靠"；
@@ -703,46 +699,11 @@ export function TripSurface({
     }
   };
 
-  /** 监听渲染器的筛选 / 聚焦事件 → 算出涉及的地点，交给地图聚焦。 */
-  useEffect(() => {
+  /** 监听本实例的筛选与聚焦；推导范围时统一使用当前行程载荷。 */
+  useLayoutEffect(() => {
     const host = targetRef.current;
-    if (!host || !payload) return undefined;
-    const syncFilter = (detail: TripFilterDetail): void => {
-      // 筛选变化时先退出单点看点与路段聚焦，否则已有焦点会盖住新筛选的视野。
-      setSpotKey('');
-      setActiveSegmentId('');
-      setLocatedStop(undefined);
-      if (!hasTripFilter(detail)) {
-        setFilterDetail({});
-        setFilterKeys([]);
-        return;
-      }
-      const keys = new Set<string>();
-      for (const segment of segmentsForFilter(payload, detail)) {
-        keys.add(segment.from_key);
-        keys.add(segment.to_key);
-      }
-      // 日期筛选要看「当天去过哪些点」：只靠交通段端点在无段的日子会得到空地图。
-      if (typeof detail.day_no === 'number') {
-        const day = dataRef.current.days.find((item) => item.day_no === detail.day_no);
-        for (const key of day?.place_keys ?? []) keys.add(key);
-      }
-      if (Array.isArray(detail.days) && detail.days.length > 0) {
-        const days = new Set(detail.days);
-        for (const day of dataRef.current.days) {
-          if (!days.has(day.day_no)) continue;
-          for (const key of day.place_keys) keys.add(key);
-        }
-      }
-      setFilterDetail(detail);
-      setFilterKeys([...keys]);
-    };
-    if (bootFilter.current) {
-      syncFilter(bootFilter.current);
-      bootFilter.current = null;
-      setSpotKey(stateRef.current.spot);
-    }
-    const onFilter = (event: Event): void => syncFilter((event as CustomEvent<TripFilterDetail>).detail ?? {});
+    if (!host || isStatic) return undefined;
+    const onFilter = (event: Event): void => setFilterDetail((event as CustomEvent<TripFilterDetail>).detail ?? {});
     const onState = (event: Event): void => {
       const detail = (event as CustomEvent<TripRenderState>).detail;
       if (!detail) return;
@@ -766,7 +727,14 @@ export function TripSurface({
       callbackRef.current.onNodeSelect?.(detail);
     };
     const onFocus = (event: Event): void => {
-      const detail = (event as CustomEvent<{ place_key?: string }>).detail;
+      const detail = (event as CustomEvent<{ place_key?: string; origin?: HTMLElement }>).detail;
+      const origin = detail?.origin;
+      const dayNo = Number(origin?.closest<HTMLElement>('.daycard')?.dataset.d);
+      if (origin && detail.place_key && dayNo) {
+        if (origin.hasAttribute('data-map-card')) readingSpot.current = origin;
+        const nodeKey = origin.closest<HTMLElement>('[data-live-node]')?.dataset.liveNode;
+        setLocatedStop({ dayNo, key: detail.place_key, nodeKey });
+      } else setLocatedStop(undefined);
       setSpotKey(typeof detail?.place_key === 'string' ? detail.place_key : '');
       setActiveSegmentId('');
     };
@@ -778,6 +746,7 @@ export function TripSurface({
         to_key?: string;
       }>).detail;
       setSpotKey('');
+      setLocatedStop(undefined);
       if (typeof detail?.segment_id === 'string') {
         setActiveSegmentId(detail.segment_id);
         return;
@@ -787,7 +756,7 @@ export function TripSurface({
       );
       const matched =
         keys.length === 2
-          ? payload.segments.find(
+          ? dataRef.current.segments.find(
               (segment) => segment.from_key === keys[0] && segment.to_key === keys[1],
             )
           : undefined;
@@ -832,7 +801,7 @@ export function TripSurface({
       document.removeEventListener('trip:focus', focusListener);
       document.removeEventListener('trip:focus-segment', segmentListener);
     };
-  }, [payload, targetRef, renderStateScope, userId]);
+  }, [isStatic, targetRef, renderStateScope, userId]);
 
   const syncMapSelection = useCallback((place_key: string, segment_id = '', day_no?: number) => {
     targetRef.current?.dispatchEvent(new CustomEvent('trip:map-selection', {
@@ -849,11 +818,16 @@ export function TripSurface({
         return;
       }
     }
+    // 地图落点没有到访时段，和正文一样取当前范围内的首站，不沿用上一次站序点击。
+    const first = !dayNo && !mapOpen ? findStopElement(targetRef.current, { key }) : undefined;
+    const firstDay = Number(first?.closest<HTMLElement>('.daycard')?.dataset.d);
     syncMapSelection(key, '', dayNo);
     setActiveSegmentId('');
     setSpotKey(key);
-    setLocatedStop(dayNo ? { dayNo, key, nodeKey } : undefined);
-  }, [syncMapSelection, targetRef, locatePlace]);
+    setLocatedStop(dayNo ? { dayNo, key, nodeKey } : firstDay ? {
+      dayNo: firstDay, key, nodeKey: first?.closest<HTMLElement>('[data-live-node]')?.dataset.liveNode,
+    } : undefined);
+  }, [syncMapSelection, targetRef, locatePlace, mapOpen]);
   /** 点交通段（目录 / 地图 / 列表面板）：按段 id 选中；再点同一段或传空串取消。 */
   const handleSelectSegment = useCallback((segmentId: string): void => {
     setSpotKey('');
@@ -904,8 +878,21 @@ export function TripSurface({
       target?.focus({ preventScroll: true });
     },
   } : {};
-  const filteredFocusKeys = hasTripFilter(filterDetail) ? filterKeys : focusKeys;
-  const filteredEmpty = hasTripFilter(filterDetail) && filterKeys.length === 0;
+  const mapScope = useMemo(() => payload && selectMapScope(data, payload, filterDetail), [data, payload, filterDetail]);
+  const filteredFocusKeys = hasTripFilter(filterDetail) ? mapScope?.keys ?? [] : focusKeys;
+  const filteredEmpty = hasTripFilter(filterDetail) && mapScope?.places.length === 0;
+  const clearMapFilter = hasTripFilter(filterDetail) ? () => {
+    const host = targetRef.current;
+    if (!host) return;
+    if (tripTabActive) applyRendererFilter(host, { day_no: 0 });
+    else window.__tripRendererSetState?.({ cday: 0, ctype: '' }, host);
+  } : undefined;
+  useLayoutEffect(() => {
+    if (!mapScope || (mapOpen && tripTabActive)) return; // 行程浮层有自己的日期范围。
+    if (spotKey && !mapScope.places.some(place => place.key === spotKey)) handleClearSpot();
+    if (activeSegmentId && !mapScope.segments.some(segment => segment.id === activeSegmentId)) handleSelectSegment('');
+    if (locatedStop && filterDetail.day_no && locatedStop.dayNo !== filterDetail.day_no) setLocatedStop(undefined);
+  }, [mapScope, mapOpen, tripTabActive, spotKey, activeSegmentId, locatedStop, filterDetail.day_no, handleClearSpot, handleSelectSegment]);
   /** 坐标编辑会话中的确认条：桌面端浮在页内地图上，手机端放进地图抽屉顶部。 */
   const coordPickMapMode = Boolean(coordPickSession?.map);
   const coordPickBarNode =
@@ -950,10 +937,10 @@ export function TripSurface({
         ? createPortal(
             <MapView
               {...navigation}
-              {...(onSaveCoords && !readOnlyCoords ? { onEditStopCoords: startCoordPick } : {})}
               payload={payload}
               focusKeys={filteredFocusKeys}
               empty={filteredEmpty}
+              onClearFilter={clearMapFilter}
               filter={filterDetail}
               spotKey={spotKey}
               activeSegmentId={activeSegmentId}
@@ -981,11 +968,12 @@ export function TripSurface({
           filter={filterDetail}
           focusKeys={filteredFocusKeys}
           empty={filteredEmpty}
+          onClearFilter={clearMapFilter}
           spotKey={spotKey}
           activeSegmentId={activeSegmentId}
           placeCard={mapPlaceCard}
           enableMap={enableMap}
-          enableDayFilter
+          enableDayFilter={tripTabActive}
           initialDay={openingMapDay.current}
           onClose={() => onMapClose?.()}
           onSelectPlace={handleSelectPlace}
@@ -995,7 +983,7 @@ export function TripSurface({
           pickMarker={coordPickMarker}
           onPickPoint={coordPick.pick}
           onPickUnavailable={handlePickUnavailable}
-          {...(onSaveCoords ? { onPickCoords: startCoordPick } : {})}
+          {...(onSaveCoords && !readOnlyCoords ? { onPickCoords: startCoordPick } : {})}
           {...(coordPickBarNode ? { pickBar: coordPickBarNode } : {})}
         />
       ) : null}

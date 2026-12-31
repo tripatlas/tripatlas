@@ -315,8 +315,12 @@ describe('账单提交防重入', () => {
     });
     await waitFor(() => expect(screen.queryByTestId('expense-form')).toBeNull());
     expect(createExpense).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText('已记 ¥12.00 · 餐饮')).toBeTruthy();
-    fireEvent.click(screen.getByText('查看这笔'));
+    const row = await screen.findByTestId('expense-row-e-new');
+    expect(row.hasAttribute('data-expense-highlight')).toBe(true);
+    expect(screen.getByTestId('expense-row-e1').hasAttribute('data-expense-highlight')).toBe(false);
+    expect(screen.queryByText('已记 ¥12.00 · 餐饮')).toBeNull();
+    expect(screen.queryByText('查看这笔')).toBeNull();
+    fireEvent.click(row.querySelector('button')!);
     const detail = await screen.findByTestId('expense-detail');
     expect(detail.textContent).toContain('整笔金额¥12.00');
     expect(detail.textContent).toContain('本笔净垫付¥6.00');
@@ -336,6 +340,27 @@ describe('账单提交防重入', () => {
     expect(await screen.findByText('已记 ¥10.00 · 餐饮')).toBeTruthy();
     expect(screen.queryByText('查看这笔')).toBeNull();
     expect(screen.queryByText('不可见明细')).toBeNull();
+  });
+
+  it('手机新增保留类别筛选，未命中时只给短消息，清除筛选后不重复定位', async () => {
+    stubNarrowViewport();
+    const { services, createExpense, listExpensesAll } = makeServices();
+    const saved = makeExpense({ id: 'shopping', category: '购物' });
+    createExpense.mockResolvedValueOnce(saved);
+    renderExpenseTab(services);
+    await screen.findByTestId('expense-card-e1');
+    fireEvent.click(screen.getByText('筛选'));
+    fireEvent.change(screen.getByTestId('expense-category-filter'), { target: { value: '餐饮' } });
+    listExpensesAll.mockResolvedValueOnce([saved, makeExpense()]);
+    fireEvent.click(screen.getByTestId('add-expense'));
+    await screen.findByTestId('expense-form');
+    fillAmount('10');
+    fireEvent.click(submitButton());
+    await screen.findByText('已记 ¥10.00 · 购物');
+    expect(screen.getByTestId('expense-category-filter')).toHaveProperty('value', '餐饮');
+    expect(screen.queryByTestId('expense-card-shopping')).toBeNull();
+    fireEvent.click(screen.getByText('清除筛选'));
+    expect(screen.getByTestId('expense-card-shopping').hasAttribute('data-expense-highlight')).toBe(false);
   });
 
   it('新增保存失败后恢复可再次提交', async () => {
@@ -365,7 +390,7 @@ describe('账单提交防重入', () => {
   });
 
   it('编辑账单连续回车只调用一次更新，提交期间禁用保存', async () => {
-    const { services, updateExpense } = makeServices();
+    const { services, updateExpense, listExpensesAll } = makeServices();
     const pending = deferred<Expense>();
     updateExpense.mockImplementationOnce(() => pending.promise);
     renderExpenseTab(services);
@@ -380,11 +405,36 @@ describe('账单提交防重入', () => {
     expect(updateExpense.mock.calls[0]?.[1]).toBe('e1');
     expect(submitButton().disabled).toBe(true);
 
+    const refresh = deferred<Expense[]>();
+    listExpensesAll.mockReturnValueOnce(refresh.promise);
+    const row = screen.getByTestId('expense-row-e1');
+    const list = row.closest<HTMLElement>('.ta-ledger__main')!;
+    Object.defineProperties(list, { clientHeight: { value: 400 }, scrollHeight: { value: 900 } });
+    list.getBoundingClientRect = () => new DOMRect(0, 100, 800, 400);
+    row.getBoundingClientRect = () => new DOMRect(0, 485, 800, 60);
+    list.scrollBy = vi.fn();
+    row.scrollIntoView = vi.fn();
     await act(async () => {
       pending.resolve(makeExpense());
     });
     await waitFor(() => expect(screen.queryByTestId('expense-form')).toBeNull());
     expect(updateExpense).toHaveBeenCalledTimes(1);
+    expect(list.scrollBy).not.toHaveBeenCalled();
+    expect(row.scrollIntoView).not.toHaveBeenCalled();
+    expect(row.hasAttribute('data-expense-highlight')).toBe(false);
+    vi.useFakeTimers();
+    try {
+      await act(async () => refresh.resolve([makeExpense({ note: '刷新后' })]));
+      expect(row.textContent).toContain('刷新后');
+      expect(list.scrollBy).toHaveBeenCalledTimes(1);
+      expect(list.scrollBy).toHaveBeenCalledWith({ top: 45, behavior: 'smooth' });
+      expect(row.scrollIntoView).not.toHaveBeenCalled();
+      expect(row.hasAttribute('data-expense-highlight')).toBe(true);
+      act(() => vi.advanceTimersByTime(2500));
+      expect(row.hasAttribute('data-expense-highlight')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('编辑保存失败后恢复可再次提交', async () => {

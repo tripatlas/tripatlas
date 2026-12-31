@@ -5,7 +5,7 @@
  * 仓储用内存桩（与记账 Tab 共用同一份 `Expense` 结构）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useEffect, useRef, useState } from 'react';
 import { buildLiveNodes } from '@tripatlas/core/live';
 import { buildCostActualsForTrip } from '@tripatlas/core/renderer';
@@ -151,6 +151,9 @@ function Harness({
         spendOfGroup={live.spendOfGroup}
         billsOfNode={live.billsOfNode}
         billsOfDay={live.billsOfDay}
+        expensesLoading={live.expensesLoading}
+        expensesError={live.expensesError}
+        reloadExpenses={live.reload}
         onUpdateBill={live.updateBill}
         onDeleteBill={live.deleteBill}
         openKey={openKey}
@@ -562,11 +565,15 @@ describe('记一笔 · 真实点击记账', () => {
         '[data-testid="record-day-panel"] [data-testid="record-bill-delete"]',
       )!,
     );
+    expect(repo.deleteExpense).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
     await waitFor(() => expect(store.expenses.length).toBe(0));
     expect(repo.deleteExpense).toHaveBeenCalled();
   });
 
   it('当天面板有多笔账单时删除一笔，账单刷新重画后弹窗保持展开并显示剩余账单', async () => {
+    const repo = await import('../src/services/http/onlineApi');
+    vi.mocked(repo.deleteExpense).mockClear();
     const day1 = trip.days.find((day) => day.day_no === 1)!;
     store.expenses = [
       makeExpense('e1', 1000, '第一笔', day1.date!),
@@ -590,6 +597,18 @@ describe('记一笔 · 真实点击记账', () => {
         '[data-testid="record-day-panel"] [data-testid="record-bill-delete"]',
       )!,
     );
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog.textContent).toContain('第一笔');
+    expect(dialog.textContent).toContain('¥10.00');
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(repo.deleteExpense).not.toHaveBeenCalled();
+    expect(store.expenses).toHaveLength(2);
+    vi.mocked(repo.deleteExpense).mockRejectedValueOnce(new Error('未能删除'));
+    fireEvent.click(screen.getAllByTestId('record-bill-delete')[0]!);
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('未能删除');
+    expect(store.expenses).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: '重试删除' }));
     await waitFor(() => expect(store.expenses.length).toBe(1));
     await waitFor(() => {
       const panel = container.querySelector('[data-testid="record-day-panel"]');
@@ -630,6 +649,8 @@ describe('记一笔 · 真实点击记账', () => {
         '[data-testid="record-panel"] [data-testid="record-bill-delete"]',
       )!,
     );
+    expect(store.expenses).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
     await waitFor(() => expect(store.expenses.length).toBe(1));
     await waitFor(() => {
       const panel = container.querySelector('[data-testid="record-panel"]');

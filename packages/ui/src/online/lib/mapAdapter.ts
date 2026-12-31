@@ -19,8 +19,8 @@
  * 【配色】线段颜色取自渲染器给出的 `payload.mode_colors`，**不在此处硬编码**。
  */
 
-import { segmentMatchesFilter as sharedSegmentMatchesFilter } from '@tripatlas/core/renderer';
-import type { MapPayload } from '@tripatlas/core/renderer';
+import { hasMapPoint, segmentMatchesFilter as sharedSegmentMatchesFilter } from '@tripatlas/core/renderer';
+import type { MapDataFilter, MapPayload } from '@tripatlas/core/renderer';
 import { BASE_TOKENS } from '@tripatlas/core/styles';
 
 /**
@@ -32,12 +32,13 @@ import { BASE_TOKENS } from '@tripatlas/core/styles';
 export const MAP_SDK_TIMEOUT_MS = 5000;
 
 /** 渲染器筛选条件（地图只消费它，不自己存状态）。 */
-export interface MapFilter {
-  day_no?: number;
-  mode?: string;
-  /** 费用类型涉及的日期（费用类型本身没有坐标）。 */
-  days?: number[];
+export interface MapFilter extends MapDataFilter {
   category?: string;
+}
+
+interface MapVisibility {
+  filter: MapFilter | null;
+  placeKeys?: readonly string[];
 }
 
 /** 地点标记相对地图容器左上角的像素坐标。 */
@@ -73,10 +74,10 @@ export interface MapInstance {
   /** 聚焦若干地点（沿用参考模板的 `fitZoom` 语义：两端必须都在视野内）。 */
   focus: (keys: string[]) => void;
   /**
-   * 按筛选收敛可见路段（对应 `lines.setGeometries(show)`）。
+   * 按筛选收敛路段与落点；placeKeys 包含当日地点与命中路段端点（空数组 = 不显示落点）。
    * 老适配器没有实现时，MapView 退化为只挪镜头，不会崩。
    */
-  applyFilter?: (filter: MapFilter | null) => void;
+  applyFilter?: (filter: MapFilter | null, placeKeys?: readonly string[]) => void;
   /** 取某地点当前在容器内的投影位置，用于把信息卡锚定在标记旁。 */
   getAnchor?: (key: string) => MapAnchor | null;
   /** 订阅地图视野变化（拖动/缩放），返回取消订阅函数。 */
@@ -109,7 +110,7 @@ export interface MapAdapter {
    * @param container 容器元素
    * @param payload 渲染器输出的地图序列化数据
    * @param onSelectPlace 点击落点时回调（宿主据此弹出看板）
-   * @param onSelectSegment 点击线段时回调（宿主据此高亮该段）
+   * @param onSelectSegment 点击线段时回调段 id；点击地图空白时传空串，取消地点或线路选择。
    * @returns 地图实例；任何失败都返回 `null`（宿主随即渲染示意图，不返回空白）
    */
   createMap: (
@@ -118,6 +119,7 @@ export interface MapAdapter {
     onSelectPlace?: (key: string) => void,
     onSelectSegment?: (segmentId: string) => void,
     onPreviewPlace?: (key: string) => void,
+    initialVisibility?: () => MapVisibility,
   ) => Promise<MapInstance | null>;
   /** 最近一次建图失败的诊断码/信息（如 network_timeout、INVALID_USER_DOMAIN），供降级条区分原因与重试。 */
   getLastError?: () => string | null;
@@ -154,6 +156,17 @@ export function segmentMatchesFilter(
   filter: MapFilter | null,
 ): boolean {
   return sharedSegmentMatchesFilter(segment, filter);
+}
+
+function filteredMarkerKeys(payload: MapPayload, filter: MapFilter | null, keys?: readonly string[]): Set<string> | null {
+  if (keys !== undefined) return new Set(keys);
+  if (!filter?.day_no && !filter?.mode && !Array.isArray(filter?.days)) return null;
+  return new Set(payload.segments.filter(segment => segmentMatchesFilter(segment, filter))
+    .flatMap(segment => [segment.from_key, segment.to_key]));
+}
+
+function visibleSegment(segment: MapPayload['segments'][number], filter: MapFilter | null, keys: Set<string> | null): boolean {
+  return segmentMatchesFilter(segment, filter) && (!keys || (keys.has(segment.from_key) && keys.has(segment.to_key)));
 }
 
 /** 把 SDK 的像素返回值（对象或 getter 形式）归一成 `{x, y}`。 */
@@ -416,6 +429,36 @@ function loadAmap(): Promise<AMapLike | null> {
  */
 const AMAP_FIT_MAX_ZOOM = 16;
 
+/** SDK 可能把同一次点击分别派给覆盖物和底图，先后顺序不固定。等当前事件派发结束再判断空白。 */
+function bindMapClicks(map: Pick<AMapMapInstance, 'on' | 'off'>, select?: (id: string) => void) {
+  let overlay = false;
+  let picking = false;
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const schedule = (hit: boolean) => {
+    if (!select || picking) return;
+    overlay ||= hit;
+    clearTimeout(pending);
+    pending = setTimeout(() => {
+      if (!overlay && !picking) select('');
+      overlay = false;
+    }, 0);
+  };
+  const background = () => schedule(false);
+  if (select) map.on?.('click', background);
+  return {
+    overlay: () => schedule(true),
+    picking: (active: boolean) => {
+      clearTimeout(pending);
+      overlay = false;
+      picking = active;
+    },
+    destroy: () => {
+      clearTimeout(pending);
+      if (select) map.off?.('click', background);
+    },
+  };
+}
+
 /** 高德适配器。 */
 export const amapAdapter: MapAdapter = {
   id: 'amap',
@@ -428,6 +471,7 @@ export const amapAdapter: MapAdapter = {
     onSelectPlace?: (key: string) => void,
     onSelectSegment?: (segmentId: string) => void,
     onPreviewPlace?: (key: string) => void,
+    initialVisibility?: () => MapVisibility,
   ): Promise<MapInstance | null> => {
     const sdk = await loadAmap();
     if (!sdk) return null;
@@ -442,18 +486,21 @@ export const amapAdapter: MapAdapter = {
         viewMode: '2D',
         mapStyle: 'amap://styles/normal',
       });
+      const clicks = bindMapClicks(map, onSelectSegment);
       /**
        * 落点用小圆点而不是默认的大头针。
        *
        * 一趟行程 30+ 个地点，默认大头针在同一座城市里会糊成一片，
        * 还盖住底图上的地名。圆点 + 白描边既有位置感又不挡信息。
        */
-      const markerByKey = new Map<string, unknown>();
+      const markerByKey = new Map<string, AMapOverlay>();
+      const initial = initialVisibility?.();
+      let visibleMarkerKeys = filteredMarkerKeys(payload, initial?.filter ?? null, initial?.placeKeys);
       const placeByKey = new Map(
         payload.places.map((place) => [place.key, place] as const),
       );
       for (const place of payload.places) {
-        if (place.lat === undefined || place.lng === undefined) continue;
+        if (!hasMapPoint(place)) continue;
         const marker = new sdk.Marker({
           position: new sdk.LngLat(place.lng, place.lat),
           title: place.name,
@@ -463,12 +510,15 @@ export const amapAdapter: MapAdapter = {
             'border:2px solid var(--card);box-shadow:0 1px 3px color-mix(in srgb, var(--ink) 35%, transparent)"></div>',
         });
         // 点击落点 → 宿主弹看板（参考设计的 InfoWindow）。
-        marker.on?.('click', () => onSelectPlace?.(place.key));
+        marker.on?.('click', () => {
+          clicks.overlay();
+          onSelectPlace?.(place.key);
+        });
         if (onPreviewPlace) {
           marker.on?.('mouseover', () => onPreviewPlace(place.key));
           marker.on?.('mouseout', () => onPreviewPlace(''));
         }
-        map.add(marker);
+        if (!visibleMarkerKeys || visibleMarkerKeys.has(place.key)) map.add(marker);
         markerByKey.set(place.key, marker);
       }
       const segmentOverlays: Array<{
@@ -479,8 +529,7 @@ export const amapAdapter: MapAdapter = {
         visible: boolean;
       }> = [];
       for (const segment of payload.segments) {
-        if (segment.from.lat === undefined || segment.from.lng === undefined) continue;
-        if (segment.to.lat === undefined || segment.to.lng === undefined) continue;
+        if (!hasMapPoint(segment.from) || !hasMapPoint(segment.to)) continue;
         const path = [
           new sdk.LngLat(segment.from.lng, segment.from.lat),
           new sdk.LngLat(segment.to.lng, segment.to.lat),
@@ -502,6 +551,7 @@ export const amapAdapter: MapAdapter = {
           zIndex: 51,
         });
         const arrowGeometry = segmentArrowGeometry(segment);
+        const visible = visibleSegment(segment, initial?.filter ?? null, visibleMarkerKeys);
         let arrow: AMapOverlay | null = null;
         if (arrowGeometry) {
           arrow = new sdk.Marker({
@@ -510,12 +560,18 @@ export const amapAdapter: MapAdapter = {
             zIndex: 53,
             content: arrowMarkerHtml(arrowGeometry.angle, color, false),
           });
-          arrow.on?.('click', () => onSelectSegment?.(segment.id));
-          map.add(arrow);
+          arrow.on?.('click', () => {
+            clicks.overlay();
+            onSelectSegment?.(segment.id);
+          });
+          if (visible) map.add(arrow);
         }
-        polyline.on?.('click', () => onSelectSegment?.(segment.id));
-        map.add(polyline);
-        segmentOverlays.push({ segment, overlay: polyline, halo, arrow, visible: true });
+        polyline.on?.('click', () => {
+          clicks.overlay();
+          onSelectSegment?.(segment.id);
+        });
+        if (visible) map.add(polyline);
+        segmentOverlays.push({ segment, overlay: polyline, halo, arrow, visible });
       }
       let highlighted = new Set<string>();
       const applyActiveSegment = (): void => {
@@ -540,7 +596,8 @@ export const amapAdapter: MapAdapter = {
       const fitView = (targets: unknown[]): void => {
         map.setFitView(targets, false, [60, 60, 60, 60], AMAP_FIT_MAX_ZOOM);
       };
-      if (markerByKey.size > 0) fitView([...markerByKey.values()]);
+      const initialMarkers = [...markerByKey].filter(([key]) => !visibleMarkerKeys || visibleMarkerKeys.has(key));
+      if (initialMarkers.length > 0) fitView(initialMarkers.map(([, marker]) => marker));
 
       /* 坐标拾取：点击地图回传 GCJ-02 坐标并落一个临时标记。 */
       const pickMarkerContent =
@@ -573,6 +630,7 @@ export const amapAdapter: MapAdapter = {
 
       return {
         setPickMode: (options: MapPickOptions): MapPickSession => {
+          clicks.picking(true);
           let closed = false;
           const onClick = (event: unknown): void => {
             if (closed) return;
@@ -591,6 +649,7 @@ export const amapAdapter: MapAdapter = {
               if (closed) return;
               closed = true;
               map.off?.('click', onClick);
+              clicks.picking(false);
               setPickMarker(null);
             },
           };
@@ -599,10 +658,14 @@ export const amapAdapter: MapAdapter = {
           highlighted = new Set(adjacentIds ?? (segmentId ? [segmentId] : []));
           applyActiveSegment();
         },
-        applyFilter: (filter: MapFilter | null): void => {
-          // 筛选时隐藏无关路段（不销毁落点，镜头仍由 focus 负责）。
+        applyFilter: (filter: MapFilter | null, placeKeys?: readonly string[]): void => {
+          visibleMarkerKeys = filteredMarkerKeys(payload, filter, placeKeys);
+          for (const [key, marker] of markerByKey) {
+            marker.setMap?.(!visibleMarkerKeys || visibleMarkerKeys.has(key) ? map : null);
+          }
           for (const item of segmentOverlays) {
-            item.visible = segmentMatchesFilter(item.segment, filter);
+            item.visible = visibleSegment(item.segment, filter, visibleMarkerKeys);
+            if (!item.visible) highlighted.delete(item.segment.id);
             item.overlay.setMap?.(item.visible ? map : null);
             item.arrow?.setMap?.(item.visible ? map : null);
           }
@@ -611,18 +674,14 @@ export const amapAdapter: MapAdapter = {
         focus: (keys: string[]): void => {
           // 复用已有落点：每次「聚焦」都 new 一批 Marker 加进地图，
           // 会叠出多层重叠标记（既漏内存又看不清）。
-          const targets = keys
-            .map((key) => markerByKey.get(key))
-            .filter((marker): marker is unknown => marker !== undefined);
-          // 指定了 key 却一个都匹配不到（如无坐标地点）：保持当前视野，不能退回全程总览，
-          // 否则用户点「未定位」补坐标时地图会突然跳走。
-          if (keys.length > 0 && targets.length === 0) return;
-          // 空数组 = 清空筛选，回到全程总览（与腾讯适配器同一语义）。
-          fitView(targets.length > 0 ? targets : [...markerByKey.values()]);
+          const targets = [...markerByKey].filter(([key]) => (!visibleMarkerKeys || visibleMarkerKeys.has(key)) &&
+            (keys.length === 0 || keys.includes(key))).map(([, marker]) => marker);
+          // 空结果保留视野，不把 SDK 的空目标解释成整张图。
+          if (targets.length > 0) fitView(targets);
         },
         getAnchor: (key: string): MapAnchor | null => {
           const place = placeByKey.get(key);
-          if (!place || place.lat === undefined || place.lng === undefined) return null;
+          if (!place || !hasMapPoint(place) || (visibleMarkerKeys && !visibleMarkerKeys.has(key))) return null;
           if (typeof map.lngLatToContainer !== 'function') return null;
           return readAnchorPoint(map.lngLatToContainer(new sdk.LngLat(place.lng, place.lat)));
         },
@@ -636,6 +695,7 @@ export const amapAdapter: MapAdapter = {
         },
         destroy: () => {
           try {
+            clicks.destroy();
             map.destroy();
           } finally {
             host.remove();
@@ -742,24 +802,19 @@ function loadTMap(): Promise<TMapLike | null> {
  * 按当前视野取包围盒（没有可用坐标时返回 null）。
  *
  * @param payload 地图载荷
- * @param keys 限定地点（空 = 全部）
+ * @param keys 显式限定地点；null = 全部，空数组没有取景目标
  * @param sdk SDK（用于构造 LatLng / LatLngBounds）
  */
 function boundsOf(
   payload: MapPayload,
-  keys: readonly string[],
+  keys: readonly string[] | null,
   sdk: TMapLike,
 ): unknown | null {
-  const wanted = new Set(keys);
-  const located = payload.places.filter(
-    (place) =>
-      place.lat !== undefined &&
-      place.lng !== undefined &&
-      (wanted.size === 0 || wanted.has(place.key)),
-  );
+  const wanted = keys && new Set(keys);
+  const located = payload.places.filter(hasMapPoint).filter(place => !wanted || wanted.has(place.key));
   if (located.length === 0) return null;
-  const lats = located.map((place) => place.lat as number);
-  const lngs = located.map((place) => place.lng as number);
+  const lats = located.map((place) => place.lat);
+  const lngs = located.map((place) => place.lng);
   const sw = new sdk.LatLng(Math.min(...lats), Math.min(...lngs));
   const ne = new sdk.LatLng(Math.max(...lats), Math.max(...lngs));
   return new sdk.LatLngBounds(sw, ne);
@@ -780,6 +835,7 @@ export const tencentAdapter: MapAdapter = {
     onSelectPlace?: (key: string) => void,
     onSelectSegment?: (segmentId: string) => void,
     onPreviewPlace?: (key: string) => void,
+    initialVisibility?: () => MapVisibility,
   ): Promise<MapInstance | null> => {
     const sdk = await loadTMap();
     if (!sdk) return null;
@@ -793,6 +849,7 @@ export const tencentAdapter: MapAdapter = {
       host.style.height = '100%';
       container.appendChild(host);
       const map = new sdk.Map(host, { center: new sdk.LatLng(34.5, 108.9), zoom: 4 });
+      const clicks = bindMapClicks(map, onSelectSegment);
 
       /* 落点：一个地点一个圆点，颜色统一取强调色（配色契约在渲染器里，这里只管几何） */
       const markerStyles = {
@@ -801,19 +858,24 @@ export const tencentAdapter: MapAdapter = {
       const placeByKey = new Map(
         payload.places.map((place) => [place.key, place] as const),
       );
+      const markerGeometries = payload.places.filter(hasMapPoint).map(place => ({
+        id: place.key,
+        styleId: 'dot',
+        position: new sdk.LatLng(place.lat, place.lng),
+      }));
+      const initial = initialVisibility?.();
+      let visibleMarkerKeys = filteredMarkerKeys(payload, initial?.filter ?? null, initial?.placeKeys);
+      const visibleMarkers = () => markerGeometries.filter(({ id }) => !visibleMarkerKeys || visibleMarkerKeys.has(id));
       const markerLayer = new sdk.MultiMarker({
         map,
         styles: markerStyles,
-        geometries: payload.places
-          .filter((place) => place.lat !== undefined && place.lng !== undefined)
-          .map((place) => ({
-            id: place.key,
-            styleId: 'dot',
-            position: new sdk.LatLng(place.lat as number, place.lng as number),
-          })),
+        geometries: visibleMarkers(),
       });
       // 点落点 → 看板（参考设计 markers.on('click', ...)）。
-      markerLayer.on?.('click', (event) => onSelectPlace?.(event.geometry.id));
+      markerLayer.on?.('click', (event) => {
+        clicks.overlay();
+        onSelectPlace?.(event.geometry.id);
+      });
       if (onPreviewPlace) {
         markerLayer.on?.('mouseover', (event) => onPreviewPlace(event.geometry.id));
         markerLayer.on?.('mouseout', () => onPreviewPlace(''));
@@ -838,8 +900,7 @@ export const tencentAdapter: MapAdapter = {
       }
       const geometries: Array<{ id: string; styleId: string; paths: unknown[] }> = [];
       for (const segment of payload.segments) {
-        if (segment.from.lat === undefined || segment.from.lng === undefined) continue;
-        if (segment.to.lat === undefined || segment.to.lng === undefined) continue;
+        if (!hasMapPoint(segment.from) || !hasMapPoint(segment.to)) continue;
         geometries.push({
           id: segment.id,
           styleId: segment.mode,
@@ -850,22 +911,26 @@ export const tencentAdapter: MapAdapter = {
         });
       }
       const segmentById = new Map(payload.segments.map((segment) => [segment.id, segment] as const));
+      let lastFilter = initial?.filter ?? null;
+      const visibleLines = () => geometries.filter(({ id }) => {
+        const segment = segmentById.get(id);
+        return segment && visibleSegment(segment, lastFilter, visibleMarkerKeys);
+      });
       const lineLayer =
         geometries.length > 0
-          ? new sdk.MultiPolyline({ map, styles: lineStyles, geometries })
+          ? new sdk.MultiPolyline({ map, styles: lineStyles, geometries: visibleLines() })
           : null;
       lineLayer?.on?.('click', (event) => {
         const id = event.geometry?.id;
-        if (id) onSelectSegment?.(id);
+        if (id) {
+          clicks.overlay();
+          onSelectSegment?.(id);
+        }
       });
-      let lastFilter: MapFilter | null = null;
       let highlighted = new Set<string>();
       const syncLineLayer = (): void => {
         if (!lineLayer) return;
-        const visible = geometries.filter((geometry) => {
-          const segment = segmentById.get(geometry.id);
-          return segment ? segmentMatchesFilter(segment, lastFilter) : true;
-        });
+        const visible = visibleLines();
         const activeVisible = visible.some((geometry) => highlighted.has(geometry.id));
         const ordered = activeVisible
           ? [...visible.filter(({ id }) => !highlighted.has(id)), ...visible.filter(({ id }) => highlighted.has(id))]
@@ -885,7 +950,7 @@ export const tencentAdapter: MapAdapter = {
       };
 
       /* 初始视野：所有落点都要在画面里 */
-      const bounds = boundsOf(payload, [], sdk);
+      const bounds = boundsOf(payload, visibleMarkerKeys && [...visibleMarkerKeys], sdk);
       if (bounds) map.fitBounds(bounds, { padding: 40 });
 
       /* 坐标拾取：点击地图回传 GCJ-02 坐标并落一个临时标记。 */
@@ -921,6 +986,7 @@ export const tencentAdapter: MapAdapter = {
 
       return {
         setPickMode: (options: MapPickOptions): MapPickSession => {
+          clicks.picking(true);
           let closed = false;
           const onClick = (event: unknown): void => {
             if (closed) return;
@@ -939,6 +1005,7 @@ export const tencentAdapter: MapAdapter = {
               if (closed) return;
               closed = true;
               map.off?.('click', onClick);
+              clicks.picking(false);
               setPickMarker(null);
             },
           };
@@ -947,19 +1014,25 @@ export const tencentAdapter: MapAdapter = {
           highlighted = new Set(adjacentIds ?? (segmentId ? [segmentId] : []));
           syncLineLayer();
         },
-        applyFilter: (filter: MapFilter | null): void => {
-          // 与参考设计一致：筛选直接改线图层，而不是只挪镜头。
+        applyFilter: (filter: MapFilter | null, placeKeys?: readonly string[]): void => {
+          visibleMarkerKeys = filteredMarkerKeys(payload, filter, placeKeys);
+          markerLayer.setGeometries(visibleMarkers());
           lastFilter = filter;
+          for (const id of highlighted) {
+            const segment = segmentById.get(id);
+            if (!segment || !visibleSegment(segment, filter, visibleMarkerKeys)) highlighted.delete(id);
+          }
           syncLineLayer();
         },
         focus: (keys: string[]): void => {
-          // 空数组 = 回到全览（「全部日期」要能缩回去）
-          const target = boundsOf(payload, keys, sdk);
+          const visible = keys.length > 0 ? keys.filter(key => !visibleMarkerKeys || visibleMarkerKeys.has(key))
+            : visibleMarkerKeys && [...visibleMarkerKeys];
+          const target = boundsOf(payload, visible, sdk);
           if (target) map.fitBounds(target, { padding: keys.length === 0 ? 40 : 60 });
         },
         getAnchor: (key: string): MapAnchor | null => {
           const place = placeByKey.get(key);
-          if (!place || place.lat === undefined || place.lng === undefined) return null;
+          if (!place || !hasMapPoint(place) || (visibleMarkerKeys && !visibleMarkerKeys.has(key))) return null;
           if (typeof map.projectToContainer !== 'function') return null;
           return readAnchorPoint(map.projectToContainer(new sdk.LatLng(place.lat, place.lng)));
         },
@@ -973,6 +1046,7 @@ export const tencentAdapter: MapAdapter = {
         },
         destroy: () => {
           try {
+            clicks.destroy();
             map.destroy?.();
           } finally {
             host.remove();

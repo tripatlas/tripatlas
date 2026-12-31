@@ -18,10 +18,11 @@ import type { Permissions } from '../hooks/usePermissions.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { buildReturnState } from '../lib/navigation.js';
-import { dismissPlanNotice, pushPlanNotice, usePlanUiStore } from '../lib/planUiStore.js';
-import { finishVersionUndo, restoreNotice, RESTORE_UNDONE } from '../lib/versionNotice.js';
+import type { WorkspaceNotice } from '../lib/planUiStore.js';
+import { AUTO_ARCHIVE_RECOVERY, restoreNotice } from '../lib/versionNotice.js';
 import { prefetchVersionDetail } from '../lib/prefetchWorkspace.js';
 import { Icon } from './Icon.js';
+import { FloatingNotice } from './FloatingNotice.js';
 import type { ItineraryVersionSummary } from '../types/domain.js';
 
 export interface ArchivesPanelProps {
@@ -32,6 +33,7 @@ export interface ArchivesPanelProps {
   permissions: Permissions;
   /** 恢复存档后通知外层刷新当前行程与页头。 */
   onChanged: () => void;
+  currentVersionId?: string | null;
   /** 「自动存档」分组是否展开（受控：外层持有，便于从预览返回后恢复）。 */
   showAuto: boolean;
   /** 切换「自动存档」分组的展开状态。 */
@@ -96,7 +98,7 @@ export function ArchiveRestoreDescription({ archive }: { archive: ItineraryVersi
       <p style={{ margin: 0 }}>将用{title === '存档' ? '此存档' : `存档「${title}」`}替换当前行程。</p>
       <div className="ta-muted ta-small"><ArchiveMetadata archive={archive} /></div>
       <p className="ta-muted ta-small" style={{ marginBottom: 0 }}>
-        内容不同时，当前行程会先自动存档，恢复后可在「存档 → 自动存档」中找回，也可立即撤销。
+        当前行程有内容且与存档不同时，{AUTO_ARCHIVE_RECOVERY}
       </p>
     </div>
   );
@@ -114,6 +116,7 @@ export function ArchivesPanel({
   onClose,
   permissions,
   onChanged,
+  currentVersionId,
   showAuto,
   onShowAutoChange,
 }: ArchivesPanelProps): JSX.Element {
@@ -137,16 +140,9 @@ export function ArchivesPanel({
   const [saving, setSaving] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<ItineraryVersionSummary | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ItineraryVersionSummary | null>(null);
-  const store = usePlanUiStore();
-  const notices = store.notices[`${store.identity}::${planId}`];
-  const pending = notices?.find((item) => item.versionChange === 'restore');
-  const unchanged = notices?.find((item) => item.versionChange === 'unchanged');
   const previewRequest = useRef<symbol | null>(null);
-
-  useLayoutEffect(() => {
-    // 打开面板即离开上一次结果，关闭后不重新计时展示旧提示。
-    if (open && unchanged) dismissPlanNotice(store.identity, planId, unchanged.id);
-  }, [open, planId, store.identity, unchanged]);
+  const restoreScope = useRef(0);
+  const [restoreFeedback, setRestoreFeedback] = useState<WorkspaceNotice | null>(null);
 
   useLayoutEffect(() => {
     if (open) {
@@ -158,6 +154,10 @@ export function ArchivesPanel({
   useLayoutEffect(() => () => {
     previewRequest.current = null;
   }, [open, planId, location.key, services]);
+  useLayoutEffect(() => {
+    setRestoreFeedback(null);
+    return () => { restoreScope.current += 1; };
+  }, [open, planId, location.pathname, services]);
 
   const archives = useMemo(() => {
     const list = [...(data ?? [])];
@@ -234,6 +234,8 @@ export function ArchivesPanel({
 
   const closePanel = (): void => {
     previewRequest.current = null;
+    restoreScope.current += 1;
+    setRestoreFeedback(null);
     onClose();
   };
 
@@ -257,39 +259,21 @@ export function ArchivesPanel({
   const handleRestore = async (): Promise<void> => {
     if (!restoreTarget) return;
     const target = restoreTarget;
+    const scope = restoreScope.current;
     setRestoreTarget(null);
     setBusyId(target.id);
     setActionError('');
+    setRestoreFeedback(null);
     try {
       const result = await services.itinerary.restoreArchive(planId, target.id);
-      const feedback = restoreNotice(archiveLabel(target), result.auto_archive_id);
-      if (feedback.undoAutoArchiveId) {
-        pushPlanNotice(store.identity, planId, feedback);
+      if (scope === restoreScope.current) {
         setNotice('');
-      } else {
-        setNotice(feedback.text);
+        setRestoreFeedback(restoreNotice(archiveLabel(target), result, currentVersionId));
       }
       onChanged();
       reload();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : '恢复存档失败，请重试');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleUndoRestore = async (): Promise<void> => {
-    if (!pending?.undoAutoArchiveId || busyId) return;
-    setBusyId(pending.undoAutoArchiveId);
-    setActionError('');
-    try {
-      await services.itinerary.restoreArchive(planId, pending.undoAutoArchiveId);
-      finishVersionUndo(store.identity, planId, pending, 'panel');
-      setNotice(RESTORE_UNDONE);
-      onChanged();
-      reload();
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : '撤销失败，请重试');
     } finally {
       setBusyId(null);
     }
@@ -386,6 +370,7 @@ export function ArchivesPanel({
       <Dialog
         open={open}
         onClose={closePanel}
+        closeAfterTransition={false}
         fullScreen={narrow}
         fullWidth
         maxWidth="sm"
@@ -424,22 +409,6 @@ export function ArchivesPanel({
           {notice ? (
             <div className="ta-notice ta-archives-notice" role="status" data-testid="archives-notice">
               <span className="ta-archives-notice__text">{notice}</span>
-            </div>
-          ) : null}
-          {open && pending ? (
-            <div className="ta-notice ta-archives-notice" role="status" data-testid={notice ? undefined : 'archives-notice'}>
-              <span className="ta-archives-notice__text">{pending.text}</span>
-              {canWrite ? (
-                <Button
-                  size="small"
-                  variant="text"
-                  disabled={busyId !== null}
-                  onClick={() => void handleUndoRestore()}
-                  data-testid="archives-undo-restore"
-                >
-                  撤销恢复
-                </Button>
-              ) : null}
             </div>
           ) : null}
           {actionError ? (
@@ -515,6 +484,20 @@ export function ArchivesPanel({
             </div>
           )}
         </DialogContent>
+        {open && restoreFeedback ? (
+          <div className="ta-floating-layer" style={{ position: 'absolute', bottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
+            <FloatingNotice
+              open
+              tone={restoreFeedback.tone}
+              autoHideMs={restoreFeedback.autoHideMs}
+              onClose={() => setRestoreFeedback(null)}
+              testId={restoreFeedback.testId}
+              closeTestId={restoreFeedback.closeTestId}
+            >
+              {restoreFeedback.text}
+            </FloatingNotice>
+          </div>
+        ) : null}
       </Dialog>
 
       {/* 创建 / 保留为存档弹窗 */}
@@ -575,8 +558,8 @@ export function ArchivesPanel({
         </DialogActions>
       </Dialog>
 
-      {/* 恢复确认 */}
-      <Dialog open={restoreTarget !== null} onClose={() => setRestoreTarget(null)} fullWidth maxWidth="xs" className="ta-archive-subdialog" data-testid="archive-restore-dialog">
+      {/* 即时关闭恢复确认并交还面板焦点，让面板里的结果提示可访问。 */}
+      <Dialog open={restoreTarget !== null} onClose={() => setRestoreTarget(null)} closeAfterTransition={false} fullWidth maxWidth="xs" className="ta-archive-subdialog" data-testid="archive-restore-dialog">
         <DialogTitle>恢复为当前行程？</DialogTitle>
         <DialogContent>
           {restoreTarget ? <ArchiveRestoreDescription archive={restoreTarget} /> : null}

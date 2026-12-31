@@ -47,7 +47,7 @@ const MOBILE_TARGETS = ['mobile', 'mobile-360'];
 const KEY_TARGETS = ['desktop', 'mobile', 'mobile-360'];
 
 const DEFAULT_CHECKS = [{ type: 'no-horizontal-overflow' }];
-const PLACE_MAP_ACTION = '#daylist .ta-place-map-action';
+const PLACE_MAP_ACTION = '#daylist :is(.ta-place-map-action, .spot[data-map-card])';
 const LOCATED_MAP = {
   desktop: '.ta-route-stops__view',
   mobile: '[data-testid="trip-map-days"] [data-day-no="1"][aria-pressed="true"]',
@@ -523,7 +523,7 @@ const PAGES = [
     checks: [workspaceChromeCheck({ requireBackdrop: true }), { type: 'sheet-drag' }],
   },
   {
-    name: 'expenses-undo',
+    name: 'expenses-confirm-delete',
     path: '/plans/p1/expenses',
     ready: '[data-testid="plan-workspace-header"]',
     steps: [
@@ -531,23 +531,25 @@ const PAGES = [
         click: '[data-testid="expense-card-e1"], [data-testid="expense-row-e1"] .ta-ledger__open' },
       { waitFor: '[data-testid="delete-expense-e1"]', click: '[data-testid="delete-expense-e1"]' },
     ],
-    readyAfter: '[data-testid="expense-undo"]',
+    readyAfter: '[role="alertdialog"]',
     settle: { ms: 500 },
     targets: KEY_TARGETS,
-    checks: [workspaceChromeCheck(), { type: 'visible-within-viewport', selector: '[data-testid="expense-undo"]' }],
+    checks: [workspaceChromeCheck({ requireBackdrop: true }),
+      { type: 'visible-within-viewport', selector: '[role="alertdialog"]' }, { type: 'expense-confirm-delete' }],
   },
   {
-    name: 'expenses-create-with-undo',
+    name: 'expenses-create-after-delete',
     path: '/plans/p1/expenses',
     ready: '[data-testid="plan-workspace-header"]',
     steps: [
       { waitFor: '[data-testid="expense-card-e1"]', click: '[data-testid="expense-card-e1"]' },
       { waitFor: '[data-testid="delete-expense-e1"]', click: '[data-testid="delete-expense-e1"]' },
-      { waitFor: '[data-testid="expense-undo"]', click: '[data-testid="add-expense"]' },
+      { waitFor: '[data-testid="expense-delete-confirm"]', click: '[data-testid="expense-delete-confirm"]' },
+      { waitFor: '[data-testid="add-expense"]', click: '[data-testid="add-expense"]' },
     ],
-    readyAfter: '.ta-expense-drawer [data-testid="expense-undo"]',
+    readyAfter: '.ta-expense-drawer [data-testid="expense-submit"]',
     targets: MOBILE_TARGETS,
-    checks: [{ type: 'expense-sheet-notice' }],
+    checks: [{ type: 'expense-sheet-after-delete' }],
   },
   {
     name: 'expenses-create',
@@ -1216,17 +1218,22 @@ async function runLayoutChecks(page, pageDef, targetName) {
       }
       continue;
     }
-    if (check.type === 'expense-sheet-notice') {
+    if (check.type === 'expense-confirm-delete') {
+      const dialog = page.getByRole('alertdialog', { name: '删除这笔账单？' });
+      await assertVisibleText(dialog, expectedYuan(expenseScenario.expected.bills.lunch.amountCents, true));
+      await dialog.getByText(/青川老街午餐/).waitFor({ state: 'visible' });
+      await dialog.getByRole('button', { name: '取消' }).click({ trial: true });
+      await dialog.getByRole('button', { name: '确认删除' }).click({ trial: true });
+      continue;
+    }
+    if (check.type === 'expense-sheet-after-delete') {
       const dialog = page.getByRole('dialog', { name: '记一笔' });
-      const undo = dialog.getByRole('button', { name: '撤销', exact: true });
       const save = dialog.getByTestId('expense-submit');
-      await undo.click({ trial: true });
       await save.click({ trial: true });
-      const notice = await dialog.getByTestId('expense-undo').boundingBox();
       const button = await save.boundingBox();
-      if (!notice || !button || notice.y < page.viewportSize().height / 2 ||
-          notice.y + notice.height > button.y) {
-        throw new Error('撤销通知应位于抽屉下半部、保存按钮上方');
+      if (await page.getByTestId('expense-undo').count() || await page.getByTestId('expense-card-e1').count() ||
+          !await page.getByTestId('expense-card-e2').count() || !button || button.y + button.height > page.viewportSize().height) {
+        throw new Error('确认删除后仅目标账单消失，记账抽屉不应显示撤销通知，保存按钮须完整可用');
       }
       continue;
     }
@@ -1877,7 +1884,38 @@ async function checkInteractions(page, scene, target) {
     });
     if (metrics.gap > 16 || !metrics.hit) throw new Error(`预算筛选行间距或热区异常：${JSON.stringify(metrics)}`);
   }
-  if (scene === 'itinerary' || scene === 'budget-review') await checkReverseFocus(page, scene);
+  if (scene === 'itinerary' || scene === 'budget-review') {
+    const rails = page.locator('.ta-chip-rail:visible');
+    if (MOBILE_TARGETS.includes(target)) {
+      if (await rails.locator('.ta-chip-arrow:visible').count()) throw new Error('手机筛选栏不应出现翻页箭头');
+    } else {
+      let exercised = 0;
+      for (const rail of await rails.all()) {
+        const strip = rail.locator(':scope > div');
+        if (!await strip.evaluate(el => el.scrollWidth > el.parentElement.clientWidth)) continue;
+        const selected = strip.locator('[aria-pressed="true"]');
+        const before = await selected.innerText();
+        await strip.evaluate(el => { el.scrollLeft = 0; });
+        await rail.getByRole('button', { name: '向右滚动' }).click();
+        if (!await strip.evaluate(el => el.scrollLeft > 0)) throw new Error('箭头未滚动筛选栏');
+        await rail.getByRole('button', { name: '向左滚动' }).click();
+        await strip.hover();
+        await page.mouse.wheel(0, 60);
+        await page.waitForFunction(el => el.scrollLeft > 0, await strip.elementHandle(), { timeout: 2000 });
+        const box = await strip.boundingBox();
+        await page.mouse.move(box.x + 12, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + 115, box.y + box.height / 2, { steps: 8 });
+        await page.mouse.up();
+        if (await strip.evaluate(el => el.scrollLeft !== 0) || await selected.innerText() !== before) {
+          throw new Error('鼠标拖动未滚回起点或误选筛选项');
+        }
+        exercised++;
+      }
+      if (!exercised) throw new Error(`${scene} 未覆盖溢出筛选栏`);
+    }
+    await checkReverseFocus(page, scene);
+  }
   if (target === 'desktop' && scene === 'draft') {
     const offset = await page.locator('.ta-workspace__dock .ta-decision-bar__buttons').evaluate(el => {
       const r = el.getBoundingClientRect();
@@ -1886,29 +1924,62 @@ async function checkInteractions(page, scene, target) {
     if (Math.abs(offset) > 1) throw new Error(`草稿操作栏偏离页面中心 ${offset}px`);
   }
   if (target === 'desktop' && ['itinerary-place-map', 'draft-place-map'].includes(scene)) {
-    const pins = page.locator(PLACE_MAP_ACTION);
+    const cards = page.locator('#daylist .nodebody:has(.spot[data-map-card])');
     const rail = page.locator('.ta-route-stops__rail button[aria-pressed]');
     // 第二站在多天重复出现。切换入口时，旧卡片和同名站点都不能留框。
-    for (const [source, index] of [[pins, 1], [rail, 0], [rail, 1], [pins, 0]]) {
-      await source.nth(index).click({ timeout: 3000 });
+    for (const [source, index] of [[cards, 1], [rail, 0], [rail, 1], [cards, 0]]) {
+      await source.nth(index).click({ timeout: 3000, ...(source === cards ? { position: { x: 6, y: 6 } } : {}) });
       await rail.nth(index).and(page.locator('[aria-pressed="true"]')).waitFor({ timeout: 2500 });
-      const state = await pins.evaluateAll((buttons, i) => {
-        const cards = buttons.map(b => b.closest('.nodebody'));
+      const state = await cards.evaluateAll((cards, i) => {
         const card = cards[i];
-        const gap = card.getBoundingClientRect().right - buttons[i].getBoundingClientRect().right;
         const marked = cards.filter(c => c.querySelector('.spot.on'));
         return {
-          gap, single: marked.length === 1 && marked[0] === card,
+          single: marked.length === 1 && marked[0] === card && getComputedStyle(card).boxShadow !== 'none',
           stale: cards.some(c => c !== card && getComputedStyle(c).boxShadow !== 'none'),
-          duplicate: [...card.querySelectorAll('.ta-coord-overlay__btn')].some(b =>
-            b.getClientRects().length && getComputedStyle(b).visibility === 'visible' && getComputedStyle(b).opacity !== '0'),
+          duplicate: !!document.querySelector('#daylist :is(.ta-coord-overlay__btn, .ta-place-map-action)'),
         };
       }, index);
-      if (!state.single || state.stale || state.duplicate || state.gap < 0 || state.gap > 16 ||
+      if (!state.single || state.stale || state.duplicate ||
           await rail.and(page.locator('[aria-pressed="true"]')).count() !== 1) {
         throw new Error(`第 ${index + 1} 站卡片与地图选择异常：${JSON.stringify(state)}`);
       }
     }
+    const segment = page.locator('#daylist .mini[data-segment-id]').first();
+    const hoverRing = async card => {
+      await card.hover({ position: { x: 6, y: 6 } });
+      return card.evaluate(el => getComputedStyle(el).boxShadow);
+    };
+    const ring = await hoverRing(cards.nth(1));
+    if (ring === 'none' || ring !== await hoverRing(segment)) throw new Error('地点和交通悬浮描边不一致');
+    const selected = await cards.first().evaluate(el => getComputedStyle(el).boxShadow);
+    await segment.click({ position: { x: 6, y: 6 } });
+    // 交通选中先由运行时写入卡片，React 站序在下一次提交才清掉地点选择。
+    await rail.and(page.locator('[aria-pressed="true"]')).waitFor({ state: 'detached', timeout: 2500 });
+    const segmentState = {
+      pinned: await rail.and(page.locator('[aria-pressed="true"]')).count(),
+      pressed: await segment.getAttribute('aria-pressed'),
+      ring: await segment.evaluate(el => getComputedStyle(el).boxShadow),
+      selected,
+    };
+    if (segmentState.pinned || segmentState.pressed !== 'true' || segmentState.ring !== selected) {
+      throw new Error(`交通卡片未切换选中：${JSON.stringify(segmentState)}`);
+    }
+    await cards.first().locator('.spot').click();
+    await rail.first().and(page.locator('[aria-pressed="true"]')).waitFor({ timeout: 2500 });
+    if (await segment.getAttribute('aria-pressed') !== 'false') throw new Error('点击地点标题后交通仍被选中');
+    const details = segment.locator('details').first();
+    const blank = await details.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const point = { x: r.width - 6, y: r.height / 2 };
+      return document.elementFromPoint(r.left + point.x, r.top + point.y) === el ? point : null;
+    });
+    if (!blank) throw new Error('未找到交通详情行右侧空白');
+    await details.click({ position: blank });
+    if (await segment.getAttribute('aria-pressed') !== 'true' || await details.getAttribute('open') !== null) {
+      throw new Error('交通详情行空白未切换选择或误展开详情');
+    }
+    await segment.press('Enter');
+    if (await page.locator('#daylist :is(.spot, .mini).on').count()) throw new Error('再次选择交通卡片未取消');
   }
   if (scene === 'itinerary-record') {
     const url = new URL(page.url());
@@ -1931,7 +2002,7 @@ async function checkInteractions(page, scene, target) {
     await page.getByTestId('profile-title').waitFor({ timeout: 5000 });
   }
   if (!MOBILE_TARGETS.includes(target) ||
-      !['itinerary', 'draft-place-map-editing', 'expenses-create-with-undo', 'expenses-confirm-discard'].includes(scene)) return;
+      !['itinerary', 'draft-place-map-editing', 'expenses-create-after-delete', 'expenses-confirm-discard'].includes(scene)) return;
   async function assertSelectedChipVisible(chip) {
     await chip.waitFor({ timeout: 2500 });
     const visible = await chip.evaluate((button) => {
@@ -2040,7 +2111,7 @@ async function checkInteractions(page, scene, target) {
     } else {
       const dialog = page.getByRole('dialog', { name: '记一笔' });
       const boxes = dialog.getByRole('checkbox');
-      const undo = dialog.getByTestId('expense-undo');
+      const undo = page.getByTestId('expense-undo');
       const lastRow = dialog.locator('label.ta-expense-splitrow').last();
       const states = () => boxes.evaluateAll((nodes) => nodes.map((node) => node.checked));
       const before = await states();
@@ -2053,26 +2124,23 @@ async function checkInteractions(page, scene, target) {
         const box = row.getBoundingClientRect();
         const scrollArea = body.getBoundingClientRect();
         const footer = drawer.querySelector('.ta-expense-form__actions').getBoundingClientRect();
-        const notice = drawer.querySelector('[data-testid="expense-undo"]').getBoundingClientRect();
         return {
           height: box.height,
           top: box.top,
           bottom: box.bottom,
           bodyTop: scrollArea.top,
           bodyBottom: scrollArea.bottom,
-          noticeTop: notice.top,
           footerTop: footer.top,
         };
       });
       if (metrics.height < 44 || metrics.top < metrics.bodyTop - 1 ||
-          metrics.bottom > Math.min(metrics.bodyBottom, metrics.noticeTop, metrics.footerTop) + 1 ||
-          !await undo.isVisible()) {
-        throw new Error(`撤销提示开启时，最后一位成员须完整滚动至操作栏上方并保留 44px 热区：${JSON.stringify(metrics)}`);
+          metrics.bottom > Math.min(metrics.bodyBottom, metrics.footerTop) + 1 || await undo.count()) {
+        throw new Error(`删除后继续记账，最后一位成员须完整滚动至操作栏上方并保留 44px 热区：${JSON.stringify(metrics)}`);
       }
       await tap(lastRow, 'bottom', false);
       const afterLastRowTap = await states();
       if (before.some((value, j) => afterLastRowTap[j] !== (j === before.length - 1 ? !value : value)) ||
-          !await undo.isVisible()) throw new Error('最后一位成员的行底部热区不可点击或误关撤销提示');
+          await undo.count()) throw new Error('最后一位成员的行底部热区不可点击或出现撤销提示');
       await tap(lastRow, 'bottom', false);
 
       for (const i of [1, 2, 0]) {
@@ -2080,20 +2148,19 @@ async function checkInteractions(page, scene, target) {
         await tap(box);
         const after = await states();
         if (before.some((value, j) => after[j] !== (i === j ? !value : value)) ||
-            !await undo.isVisible()) {
-          throw new Error(`点击第 ${i + 1} 位成员时未独立切换或误关撤销提示`);
+            await undo.count()) {
+          throw new Error(`点击第 ${i + 1} 位成员时未独立切换或出现撤销提示`);
         }
         await tap(box);
       }
       const note = dialog.getByRole('textbox', { name: '备注' });
       await tap(note);
       if (!await note.evaluate((node) => document.activeElement === node) ||
-          !await undo.isVisible()) throw new Error('撤销提示与备注输入互相干扰');
-      await note.fill('撤销到期后继续记账');
-      await undo.waitFor({ state: 'hidden', timeout: 7000 });
-      if (!await note.evaluate(node => document.activeElement === node && node.value === '撤销到期后继续记账') ||
+          await undo.count()) throw new Error('删除后继续记账，备注应可直接获得焦点');
+      await note.fill('删除后继续记账');
+      if (!await note.evaluate(node => document.activeElement === node && node.value === '删除后继续记账') ||
           (await states()).some((checked, i) => checked !== before[i])) {
-        throw new Error('撤销到期后备注、焦点或分摊状态丢失');
+        throw new Error('删除后继续记账，备注、焦点或分摊状态丢失');
       }
       await dialog.getByTestId('expense-unit-price').fill('125');
       const submit = dialog.getByTestId('expense-submit');
@@ -2101,7 +2168,7 @@ async function checkInteractions(page, scene, target) {
       await swipeAcross(submit, cancel);
       await swipeAcross(cancel, submit);
       if (!await dialog.isVisible() || await page.getByRole('alertdialog').isVisible() ||
-          await note.inputValue() !== '撤销到期后继续记账' || !await submit.isEnabled()) {
+          await note.inputValue() !== '删除后继续记账' || !await submit.isEnabled()) {
         throw new Error('记账底栏横滑触发取消或保存');
       }
     }

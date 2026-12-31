@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useId, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useId, useState, type ReactNode } from 'react';
 import { useSheetDrag } from '../hooks/useSheetDrag.js';
 import DialogContent from '@mui/material/DialogContent';
 import Button from '@mui/material/Button';
@@ -18,7 +18,6 @@ interface ExpenseSheetProps {
   children: ReactNode;
   context?: string;
   panelId?: string;
-  backRef?: Ref<HTMLButtonElement>;
   backLabel?: string;
   backDisabled?: boolean;
   detail?: boolean;
@@ -28,7 +27,7 @@ interface ExpenseSheetProps {
 
 /** 记账与行程共用手机抽屉。表单的 body 是唯一滚动区，操作栏与其平级。 */
 export function ExpenseSheet({
-  open, title, busy, onBack, children, context, panelId, backRef, backLabel, backDisabled = false, detail = false, nested = false, dirty = false,
+  open, title, busy, onBack, children, context, panelId, backLabel, backDisabled = false, detail = false, nested = false, dirty = false,
 }: ExpenseSheetProps): JSX.Element {
   const heading = useId();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -113,7 +112,7 @@ export function ExpenseSheet({
         ...(panelId && { 'data-testid': panelId, 'data-ti-edit': 'rec', 'data-ta-overlay': 'panel' }),
       }}
     >
-      <button type="button" className="ta-expense-sheet__handle" ref={backRef}
+      <button type="button" className="ta-expense-sheet__handle"
         disabled={busy || backDisabled} aria-label={backLabel ?? '返回'}
         data-testid={panelId ? 'record-close' : 'expense-dialog-close'}
         onMouseDown={(event) => event.preventDefault()}

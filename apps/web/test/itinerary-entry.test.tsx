@@ -108,14 +108,36 @@ describe('主行程打开意图', () => {
     expect(document.activeElement).toBe(host.querySelector('#daylist .spot[data-key="p3"]'));
   });
 
-  it('桌面无坐标的地点无地图按钮，已有坐标的地点只聚焦并排地图', async () => {
+  it('桌面未定位地点也可选择站序并提示暂无坐标，有坐标的地点只聚焦并排地图', async () => {
     const { host, state } = open('map-inline');
     const unlocated = host.querySelector<HTMLElement>('[data-place-key="p1"]')!;
     const located = host.querySelector<HTMLElement>('[data-place-key="p2"]')!;
     const locate = await within(located).findByRole('button', { name: '在地图上查看听松客栈' });
     expect(locate.hasAttribute('aria-haspopup')).toBe(false);
     expect(within(unlocated).queryByRole('button', { name: /在地图上查看/ })).toBeNull();
-    fireEvent.click(located.querySelector('.spot')!);
+    const status = within(unlocated).getByRole('img', { name: '未定位' });
+    expect(status.title).toBe('未定位');
+    expect(status.textContent).toBe('未定位');
+    expect(status.closest('.ta-row-actions')?.parentElement).toBe(unlocated);
+    expect(unlocated.querySelector('.spot')?.textContent).not.toContain('未定位');
+    expect(status.querySelector('svg')).toBeTruthy();
+    expect(status.tabIndex).toBe(-1);
+    fireEvent.click(unlocated);
+    expect(state()?.spot).toBe('p1');
+    expect(screen.getByLabelText('行程站点').textContent).toContain('暂无坐标');
+    fireEvent.click(unlocated.querySelector('.spot')!);
+    expect(state()?.spot).toBe('');
+    expect(located.querySelector('.ta-place-unlocated')).toBeNull();
+    expect(locate).toBe(located.querySelector('.spot'));
+    expect(host.querySelector('.ta-place-map-action')).toBeNull();
+    fireEvent.click(located);
+    expect(locate.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.keyDown(locate, { key: 'Enter' });
+    expect(state()?.spot).toBe('');
+    fireEvent.keyDown(locate, { key: ' ' });
+    expect(state()?.spot).toBe('p2');
+    fireEvent.click(host.querySelector('#daylist')!);
+    expect(locate.getAttribute('aria-pressed')).toBe('false');
     expect(state()?.spot).toBe('');
     fireEvent.click(locate);
     expect(state()?.spot).toBe('p2');
@@ -128,6 +150,64 @@ describe('主行程打开意图', () => {
     fireEvent.click(screen.getByRole('button', { name: '看全程' }));
     expect(state()?.spot).toBe('');
     expect(host.querySelector('#daylist .spot.on')).toBeNull();
+  });
+
+  it('地点与交通的标题、展开文字、标签及空白可反复切换；展开按钮与拖选不触发定位', () => {
+    const trip = mapTrip();
+    trip.places.p1!.coords = { lat: 25.68, lng: 100.14, crs: 'gcj02' };
+    const { host, state } = open('map-switch', '', '2031-05-02', trip);
+    const titles = host.querySelectorAll<HTMLElement>('#daylist .spot[data-key="p2"]');
+    const segment = host.querySelector<HTMLElement>('#daylist .mini')!;
+    const details = segment.querySelector<HTMLDetailsElement>('details')!;
+    const single = (target: Element) => expect([...host.querySelectorAll('#daylist .spot.on, #daylist .mini.on')]).toEqual([target]);
+    for (const title of titles) {
+      fireEvent.click(title);
+      single(title);
+      fireEvent.click(details);
+      single(segment);
+      expect(state()?.spot).toBe('');
+      fireEvent.click(title.closest('.nodebody')!);
+      single(title);
+      fireEvent.click(details.querySelector('summary')!);
+      single(title);
+      if (details.open) {
+        fireEvent.click(details.querySelector('.how2 b')!);
+        single(segment);
+        fireEvent.click(title.closest('.nodebody')!.querySelector('[data-place-type]')!);
+        single(title);
+        fireEvent.click(details.querySelector('.how2')!);
+        single(segment);
+        fireEvent.click(title);
+        single(title);
+      }
+      fireEvent.click(segment.querySelector('.mini-route')!);
+      single(segment);
+    }
+    const selection = document.getSelection()!;
+    fireEvent.pointerDown(titles[0]!);
+    selection.selectAllChildren(titles[0]!);
+    fireEvent.click(titles[0]!);
+    single(segment);
+    const card = titles[0]!.closest('.nodebody')!;
+    fireEvent.pointerDown(card);
+    fireEvent.click(card);
+    single(titles[0]!);
+    fireEvent.keyDown(titles[0]!, { key: 'Enter' });
+    expect(state()?.spot).toBe('');
+    selection.removeAllRanges();
+  });
+
+  it('同日重复到访在正文重画后仍与站序一致，点本次取消、点另一次只切换', async () => {
+    const { host, chip, state } = open('map-visit-repaint');
+    const rows = () => host.querySelectorAll<HTMLElement>('#daylist .spot[data-key="p2"]');
+    fireEvent.click(rows()[1]!);
+    fireEvent.click(chip(1));
+    await waitFor(() => expect(rows()[1]!.getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.getByRole('button', { name: /第3站 听松客栈/ }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(rows()[0]!);
+    expect(rows()[0]!.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(rows()[0]!);
+    expect(state()?.spot).toBe('');
   });
 
   it('同日再次到访：站序和正文只选中本次到访，跳转精确回到该行', async () => {
@@ -143,6 +223,13 @@ describe('主行程打开意图', () => {
     expect([...host.querySelectorAll('#daylist .spot.on')]).toEqual([rows[0]]);
     fireEvent.click(second);
     expect([...host.querySelectorAll('#daylist .spot.on')]).toEqual([rows[1]]);
+    // 底图同名落点不携带到访时段，站序与正文共同回到该地点首站。
+    fireEvent.click(host.querySelector('circle[data-key="p2"]')!);
+    expect([...host.querySelectorAll('#daylist .spot.on')]).toEqual([rows[0]]);
+    expect(first.getAttribute('aria-pressed')).toBe('true');
+    expect(second.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(rows[1]!);
+    expect(second.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(rail.getByText('跳到 D1 · 第 3 站'));
     expect(document.activeElement).toBe(rows[1]);
   });

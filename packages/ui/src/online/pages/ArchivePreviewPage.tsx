@@ -5,7 +5,7 @@
  * - 返回来源（行程页或草稿工作台）时重新打开存档面板并恢复自动存档分组；
  * - 无权限（非成员/已移除/非成员超管）统一显示 plan-no-access + 回到我的计划；
  *   加载中与普通网络错误仍保留可返回的头部；
- * - 恢复为当前走完成跳转（不留下旧存档条目），恢复提示写入工作区通知 store（重挂不丢）。
+ * - 恢复为当前走完成跳转（不留下旧存档条目），只在返回的当前行程显示结果提示。
  */
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -39,6 +39,7 @@ export interface ArchivePreviewPageProps {
   initialPlan?: Plan;
   initialMembers?: Member[];
   initialDetail?: ItineraryVersionDetail;
+  currentVersionId?: string | null;
 }
 
 /** 存档只读预览页。 */
@@ -46,6 +47,7 @@ export function ArchivePreviewPage({
   initialPlan,
   initialMembers,
   initialDetail,
+  currentVersionId,
 }: ArchivePreviewPageProps = {}): JSX.Element {
   const services = useOnlineServices();
   const navigate = useNavigate();
@@ -121,7 +123,7 @@ export function ArchivePreviewPage({
     setRestoreError('');
     try {
       const result = await services.itinerary.restoreArchive(planId, versionId);
-      pushPlanNotice(userId, planId, restoreNotice(archiveLabel(data.detail), result.auto_archive_id));
+      pushPlanNotice(userId, planId, restoreNotice(archiveLabel(data.detail), result, currentVersionId));
       completeTo(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`);
     } catch (cause) {
       setRestoreError(cause instanceof Error ? cause.message : '恢复存档失败，请重试');

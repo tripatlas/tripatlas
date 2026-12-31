@@ -54,7 +54,7 @@ import { ErrorState, OnlineErrorBoundary } from '../components/ErrorBoundary.js'
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { useSessionUserId } from '../session.js';
-import { finishVersionUndo } from '../lib/versionNotice.js';
+import { dismissVersionNotice, VERSION_NOTICE_ID } from '../lib/versionNotice.js';
 import { classifyPlanAccessError } from '../lib/planAccess.js';
 import { copyText } from '../lib/clipboard.js';
 import { resolveShareUrl } from '../host.js';
@@ -389,7 +389,13 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [archivesOpen, setArchivesOpen] = useState(false);
   const [archivesShowAuto, setArchivesShowAuto] = useState(false);
-  const [undoingVersion, setUndoingVersion] = useState(false);
+  const versionNotice = notices.find((notice) => notice.id === VERSION_NOTICE_ID);
+  const showVersionNotice = rawTab === 'itinerary' && !archivesOpen && overlayKind === null;
+  useLayoutEffect(() => {
+    if (!versionNotice || !showVersionNotice) return;
+    // 只清理已展示的结果：覆盖层完成时，新提示要留给返回后的行程页。
+    return () => dismissVersionNotice(userId, planId, versionNotice);
+  }, [location.pathname, planId, showVersionNotice, userId, versionNotice]);
   const [conflictLeaveOpen, setConflictLeaveOpen] = useState(false);
   const [resolvingConflict, setResolvingConflict] = useState(false);
   const resolvingConflictRef = useRef(false);
@@ -672,24 +678,6 @@ export function PlanWorkspaceLayout(): JSX.Element {
       });
     }
   }, [dismissNotice, performCopyShare, planId, sync, userId]);
-
-  const handleUndoVersion = async (notice: WorkspaceNotice): Promise<void> => {
-    if (!planId || !notice.undoAutoArchiveId || undoingVersion) return;
-    setUndoingVersion(true);
-    try {
-      await services.itinerary.restoreArchive(planId, notice.undoAutoArchiveId);
-    } catch (cause) {
-      finishVersionUndo(userId, planId, notice, {
-        error: cause instanceof Error ? `撤销失败：${cause.message}` : '撤销失败，请重试',
-      });
-      return;
-    } finally {
-      setUndoingVersion(false);
-    }
-    finishVersionUndo(userId, planId, notice, 'workspace');
-    void shell.reload();
-    reloadPlan();
-  };
 
   const handleDelete = async (): Promise<void> => {
     if (!planId) return;
@@ -974,31 +962,8 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const renderNotices = (): JSX.Element => (
     <FloatingNotices>
       {notices.map((notice) => {
-        if (notice.versionChange && (archivesOpen || overlayKind !== null)) return null;
+        if (notice.id === VERSION_NOTICE_ID && !showVersionNotice) return null;
         const action: ReactNode = (() => {
-          if (notice.undoAutoArchiveId && canWriteItinerary) {
-            return (
-              <>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => void handleUndoVersion(notice)}
-                  disabled={undoingVersion}
-                  data-testid="itinerary-apply-undo"
-                >
-                  撤销
-                </Button>
-                <Button
-                  size="small"
-                  variant="text"
-                  onClick={() => setArchivesOpen(true)}
-                  data-testid="itinerary-apply-view-archives"
-                >
-                  查看存档
-                </Button>
-              </>
-            );
-          }
           if (notice.retry === 'share') {
             return (
               <Button
@@ -1056,7 +1021,9 @@ export function PlanWorkspaceLayout(): JSX.Element {
             open
             tone={notice.tone}
             autoHideMs={notice.autoHideMs}
-            onClose={() => dismissNotice(notice.id)}
+            onClose={() => notice.id === VERSION_NOTICE_ID
+              ? dismissVersionNotice(userId, planId, notice)
+              : dismissNotice(notice.id)}
             closeTestId={notice.closeTestId}
             testId={notice.testId}
             action={action}
@@ -1567,6 +1534,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
           open={archivesOpen && overlayKind === null}
           onClose={() => setArchivesOpen(false)}
           permissions={permissions}
+          currentVersionId={activeVersion?.id ?? (shell.state.loading || shell.state.error ? undefined : null)}
           onChanged={() => {
             void shell.reload();
             reloadPlan();
@@ -1665,6 +1633,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
                   initialPlan={plan ?? undefined}
                   initialMembers={sharedInitialMembers}
                   initialDetail={initialArchiveDetail ?? undefined}
+                  currentVersionId={activeVersion?.id ?? (shell.state.loading || shell.state.error ? undefined : null)}
                 />
               ) : (
                 <DraftWorkspacePage

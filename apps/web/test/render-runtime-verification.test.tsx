@@ -134,7 +134,7 @@ describe('费用类型 category → 地图联动', () => {
   it('费用类型映射到空日期集合时地图给空态，不回退成全量', () => {
     const dom = loadExportedInBrowser();
     const doc = dom.window.document;
-    // 不存在的类型 → daysOfCategory 返回空对象 → 可见集合为空，显示空态提示。
+    // 不存在的类型 → 没有预算命中 → 地图保留容器并显示空态提示。
     expect(() =>
       doc.dispatchEvent(
         new dom.window.CustomEvent('trip:filter', { detail: { category: '不存在的类型' } }),
@@ -184,9 +184,10 @@ describe('费用类型 category → 地图联动', () => {
       const expectedDays = [
         ...new Set(trip.budget_items.filter((b) => b.category === category).map((b) => b.day_no)),
       ].sort();
-      render(<TripSurface data={trip} />);
+      const { container } = render(<TripSurface data={trip} />);
 
       // 触发费用类型筛选（交给渲染器 runtime 派发 trip:filter）。
+      fireEvent.click(container.querySelector<HTMLInputElement>('input[data-tab-key="tab-cost"]')!);
       const ctypeBtn = document.querySelector<HTMLButtonElement>(
         `#costtypebar button[data-ctype="${category}"]`,
       );

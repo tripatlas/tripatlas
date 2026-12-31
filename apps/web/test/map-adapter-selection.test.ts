@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { MapPayload } from '@tripatlas/core/renderer';
 import {
   amapAdapter,
+  type MapInstance,
   setMapCredentialProvider,
   tencentAdapter,
 } from '@tripatlas/ui/online';
@@ -44,6 +45,15 @@ const PAYLOAD: MapPayload = {
   },
 };
 
+function mapEvents() {
+  const listeners = new Set<() => void>();
+  return {
+    on(event: string, handler: () => void) { if (event === 'click') listeners.add(handler); },
+    off(event: string, handler: () => void) { if (event === 'click') listeners.delete(handler); },
+    click() { listeners.forEach(listener => listener()); },
+  };
+}
+
 interface FakeAmapOverlay {
   kind: 'marker' | 'polyline';
   options: Record<string, unknown>;
@@ -57,10 +67,14 @@ interface FakeAmapOverlay {
 }
 
 function createFakeAmap(): {
+  events: ReturnType<typeof mapEvents>;
   sdk: Record<string, unknown>;
   map: { overlays: FakeAmapOverlay[] };
+  fits: string[][];
 } {
+  const events = mapEvents();
   const created: FakeAmapOverlay[] = [];
+  const fits: string[][] = [];
   const makeOverlay = (kind: 'marker' | 'polyline', options: Record<string, unknown>) => {
     const overlay: FakeAmapOverlay = {
       kind,
@@ -102,10 +116,10 @@ function createFakeAmap(): {
     add(overlay: FakeAmapOverlay) {
       overlay.map = this;
     }
-    setFitView() {}
+    setFitView(markers: FakeAmapOverlay[]) { fits.push(markers.map(marker => String(marker.options.title))); }
     destroy() {}
-    on() {}
-    off() {}
+    on = events.on;
+    off = events.off;
   }
   class LngLat {
     constructor(
@@ -115,11 +129,17 @@ function createFakeAmap(): {
   }
   return {
     sdk: { Map, Marker, Polyline, LngLat },
+    events,
     map: { overlays: created },
+    fits,
   };
 }
 
 function createFakeTencent(): {
+  events: ReturnType<typeof mapEvents>;
+  clickMarker: () => void;
+  markerIds: () => string[];
+  fits: unknown[];
   sdk: Record<string, unknown>;
   lineLayers: Array<{
     styles: Record<string, Record<string, unknown>>;
@@ -128,6 +148,9 @@ function createFakeTencent(): {
     setGeometries: (items: Array<{ id: string; styleId: string; paths: unknown[] }>) => void;
   }>;
 } {
+  const events = mapEvents();
+  const markers: MultiMarker[] = [];
+  const fits: unknown[] = [];
   class LatLng {
     constructor(
       public lat: number,
@@ -147,9 +170,13 @@ function createFakeTencent(): {
     constructor(public options: Record<string, unknown>) {}
   }
   class MultiMarker {
+    geometries: { id: string }[];
     handlers: Record<string, (event: { geometry: { id: string } }) => void> = {};
-    constructor(public options: Record<string, unknown>) {}
-    setGeometries() {}
+    constructor(options: Record<string, unknown>) {
+      this.geometries = options.geometries as { id: string }[];
+      markers.push(this);
+    }
+    setGeometries(geometries: { id: string }[]) { this.geometries = geometries; }
     on(event: string, handler: (event: { geometry: { id: string } }) => void) {
       this.handlers[event] = handler;
     }
@@ -182,13 +209,17 @@ function createFakeTencent(): {
   }
   class Map {
     constructor(_host: HTMLElement, _options: Record<string, unknown>) {}
-    fitBounds() {}
-    on() {}
-    off() {}
+    fitBounds(bounds: unknown) { fits.push(bounds); }
+    on = events.on;
+    off = events.off;
     destroy() {}
   }
   return {
     sdk: { Map, LatLng, LatLngBounds, MultiMarker, MarkerStyle, PolylineStyle, MultiPolyline },
+    events,
+    clickMarker: () => markers[0]!.handlers.click?.({ geometry: { id: 'a' } }),
+    markerIds: () => markers[0]!.geometries.map(item => item.id),
+    fits,
     lineLayers,
   };
 }
@@ -198,8 +229,38 @@ afterEach(() => {
   delete (window as unknown as { TMap?: unknown }).TMap;
 });
 
+/** 模拟 SDK 先派发覆盖物、或先派发底图两种顺序。 */
+async function checkBackgroundClicks(
+  instance: MapInstance,
+  selected: string[], events: ReturnType<typeof mapEvents>, clickMarker: () => void, clickLine: () => void,
+) {
+  const dispatch = () => new Promise(resolve => setTimeout(resolve, 0));
+  selected.length = 0;
+  clickMarker();
+  events.click();
+  await dispatch();
+  expect(selected).toEqual(['a']);
+  events.click();
+  clickLine();
+  await dispatch();
+  expect(selected).toEqual(['a', 'seg-air']);
+  const pick = instance.setPickMode!({ onPick: () => undefined });
+  events.click();
+  await dispatch();
+  expect(selected).toEqual(['a', 'seg-air']);
+  pick!.close();
+  events.click();
+  await dispatch();
+  expect(selected).toEqual(['a', 'seg-air', '']);
+  events.click();
+  instance.destroy();
+  events.click();
+  await dispatch();
+  expect(selected).toHaveLength(3);
+}
+
 describe('在线地图适配器选中态与方向', () => {
-  it('高德：线段/箭头可点击选中，选中保留方式色加粗置顶并淡化其余线段', async () => {
+  it('高德：线段和箭头选中后加粗置顶并淡化其余线段，底图空白才取消', async () => {
     const fake = createFakeAmap();
     (window as unknown as { AMap?: unknown }).AMap = fake.sdk;
     setMapCredentialProvider(() => ({ amapKey: 'test-key' }));
@@ -210,7 +271,7 @@ describe('在线地图适配器选中态与方向', () => {
     const instance = await amapAdapter.createMap(
       container,
       PAYLOAD,
-      undefined,
+      (key) => selected.push(key),
       (segmentId) => selected.push(segmentId),
     );
     expect(instance).not.toBeNull();
@@ -228,6 +289,8 @@ describe('在线地图适配器选中态与方向', () => {
     lines[0]!.fire('click');
     expect(selected).toEqual(['seg-air']);
     arrows[2]!.fire('click');
+    fake.events.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
     expect(selected).toEqual(['seg-air', 'seg-air']);
 
     instance!.setActiveSegment?.('seg-air');
@@ -247,11 +310,22 @@ describe('在线地图适配器选中态与方向', () => {
     instance!.setActiveSegment?.(null);
     expect(lines[0]!.options.strokeWeight).toBe(4);
     expect(lines[0]!.options.strokeOpacity).toBe(0.85);
-    instance!.destroy();
+    instance!.applyFilter?.({ day_no: 1 }, ['a']);
+    instance!.focus([]);
+    expect(fake.fits.at(-1)).toEqual(['甲地']);
+    expect(arrows[1]!.map).toBeNull();
+    expect(lines.every(line => !line.map)).toBe(true);
+    const fitCount = fake.fits.length;
+    instance!.applyFilter?.({ days: [] }, []);
+    instance!.focus([]);
+    expect(arrows.every(marker => !marker.map)).toBe(true);
+    expect(fake.fits).toHaveLength(fitCount);
+    instance!.applyFilter?.(null);
+    await checkBackgroundClicks(instance!, selected, fake.events, () => arrows[0]!.fire('click'), () => lines[0]!.fire('click'));
     container.remove();
   });
 
-  it('腾讯：线路点击选中，选中样式加粗描边置顶，筛选时选中段不可见则不高亮其他段', async () => {
+  it('腾讯：线路选中后加粗描边置顶，筛选隐藏时不高亮其他段，底图空白才取消', async () => {
     const fake = createFakeTencent();
     (window as unknown as { TMap?: unknown }).TMap = fake.sdk;
     setMapCredentialProvider(() => ({ tencentKey: 'test-key' }));
@@ -262,7 +336,7 @@ describe('在线地图适配器选中态与方向', () => {
     const instance = await tencentAdapter.createMap(
       container,
       PAYLOAD,
-      undefined,
+      (key) => selected.push(key),
       (segmentId) => selected.push(segmentId),
     );
     expect(instance).not.toBeNull();
@@ -290,10 +364,21 @@ describe('在线地图适配器选中态与方向', () => {
     expect(layer.geometries.map((item) => item.id)).toEqual(['seg-air']);
     expect(layer.geometries[0]!.styleId).toBe('air');
 
+    instance!.applyFilter?.({ day_no: 1 }, ['a']);
+    expect(fake.markerIds()).toEqual(['a']);
+    expect(layer.geometries).toHaveLength(0);
+    instance!.focus([]);
+    expect(fake.fits.at(-1)).toMatchObject({ sw: { lat: 25, lng: 102.7 }, ne: { lat: 25, lng: 102.7 } });
+    const fitCount = fake.fits.length;
+    instance!.applyFilter?.({ days: [] }, []);
+    instance!.focus([]);
+    expect(fake.markerIds()).toEqual([]);
+    expect(fake.fits).toHaveLength(fitCount);
+
     instance!.applyFilter?.(null);
-    expect(layer.geometries[0]!.styleId).toBe('air:dim');
-    expect(layer.geometries[1]!.styleId).toBe('walk:active');
-    instance!.destroy();
+    expect(layer.geometries.map((item) => item.styleId)).toEqual(['air', 'walk']);
+    await checkBackgroundClicks(instance!, selected, fake.events, fake.clickMarker,
+      () => layer.handlers.click?.({ geometry: { id: 'seg-air' } }));
     container.remove();
   });
 });

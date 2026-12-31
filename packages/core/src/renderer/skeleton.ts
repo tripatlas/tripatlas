@@ -34,6 +34,7 @@ import {
   renderStayList,
 } from './content.js';
 import { escapeHtml } from './format.js';
+import { chipRailCss } from './chipRail.js';
 
 /** 渲染出的三个 Tab。 */
 export type TabKey = 'trip' | 'cost' | 'stay';
@@ -128,6 +129,7 @@ ${gliderRule}
 #tab-cost:checked~.sidehead #trip-actions,#tab-stay:checked~.sidehead #trip-actions{display:none}
 #tab-cost:checked~.sidehead #costdayfrow,#tab-cost:checked~.sidehead #costtypefrow{display:flex}
 .flab{flex:none;width:28px;font-size:13px;color:var(--body-ink);font-weight:700;line-height:44px;letter-spacing:.04em}
+${chipRailCss}
 .chips{display:flex;align-items:center;gap:6px;flex:1;min-width:0;padding:6px 0;overflow-x:auto;scrollbar-width:none;background:linear-gradient(to right,var(--card) 50%,transparent) left center/22px 100% no-repeat local,linear-gradient(to left,var(--card) 50%,transparent) right center/22px 100% no-repeat local,linear-gradient(to right,var(--line),transparent) left center/10px 100% no-repeat scroll,linear-gradient(to left,var(--line),transparent) right center/10px 100% no-repeat scroll}
 /* 【字重固定 600，选中态只换底色】选中时再改 font-weight 会让 chip 变宽/变窄，
    一排能塞下的个数随之变化（「选全部时第一排到 D6，选 D1 就变成 D7」）——
@@ -510,11 +512,11 @@ export function renderSkeleton(
     ? `<span id="trip-actions" class="trip-actions" data-host-slot="trip-actions"></span>`
     : '';
   const tripFilters =
-    `<div class="frow" id="dayfrow"><span class="flab">日期</span><div class="chips" id="daybar">${dayChips}</div></div>`;
+    `<div class="frow" id="dayfrow"><span class="flab">日期</span><div class="ta-chip-rail"><div class="chips" id="daybar">${dayChips}</div></div></div>`;
   const costFilterHidden = hasTrip ? ' hidden' : '';
   const costFilters =
-    `<div class="frow${costFilterHidden}" id="costdayfrow"><span class="flab">日期</span><div class="chips" id="costdaybar">${costDayChips}</div></div>` +
-    `<div class="frow${costFilterHidden}" id="costtypefrow"><span class="flab">类型</span><div class="chips" id="costtypebar">${costTypeChips}</div></div>`;
+    `<div class="frow${costFilterHidden}" id="costdayfrow"><span class="flab">日期</span><div class="ta-chip-rail"><div class="chips" id="costdaybar">${costDayChips}</div></div></div>` +
+    `<div class="frow${costFilterHidden}" id="costtypefrow"><span class="flab">类型</span><div class="ta-chip-rail"><div class="chips" id="costtypebar">${costTypeChips}</div></div></div>`;
 
   const panels: string[] = [];
 

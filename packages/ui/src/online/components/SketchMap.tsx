@@ -21,8 +21,8 @@ import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { MapPayload } from '@tripatlas/core/renderer';
-import { amapTileUrl, worldXY } from '@tripatlas/core/renderer';
+import type { MapDataFilter, MapPayload } from '@tripatlas/core/renderer';
+import { amapTileUrl, hasMapPoint, mapEmptyText, segmentMatchesFilter, worldXY } from '@tripatlas/core/renderer';
 import type { SegmentMode } from '@tripatlas/core/types';
 
 /** 瓦片边长（栅格瓦片固定 256）。 */
@@ -59,12 +59,7 @@ const MODE_TEXT: Readonly<Record<SegmentMode, string>> = {
 };
 
 /** 渲染器筛选条件。 */
-export interface SketchMapFilter {
-  day_no?: number;
-  mode?: string;
-  /** 费用类型对应的日期集合。 */
-  days?: number[];
-}
+export type SketchMapFilter = MapDataFilter;
 
 /** 示意图属性。 */
 export interface SketchMapProps {
@@ -79,6 +74,9 @@ export interface SketchMapProps {
   focusKeys?: string[];
   /** 日期 / 方式 / 费用类型筛选（只画相关线段与落点）。 */
   filter?: SketchMapFilter;
+  /** 宿主已判定无可见地点（保留示意图容器）。 */
+  empty?: boolean;
+  onClearFilter?: () => void;
   /** 单点聚焦（点击「看点」时传入地点 key）。 */
   spotKey?: string;
   /** 当前选中的交通段 id（受控；缺省时保留组件内部选中，供单独使用）。 */
@@ -128,15 +126,9 @@ export function filterSketchPayload(
   const byMode = typeof filter?.mode === 'string' && filter.mode !== '';
   // `days` 字段存在即表示费用筛选在生效：空数组 = 类型与日期交集为空，一条段都不留。
   const hasDays = Array.isArray(filter?.days);
-  const daySet = new Set(hasDays ? filter.days : []);
   if (!byDay && !byMode && !hasDays) return payload;
 
-  const segments = payload.segments.filter(
-    (segment) =>
-      (!byDay || segment.day_no === filter.day_no) &&
-      (!byMode || segment.mode === filter.mode) &&
-      (!hasDays || daySet.has(segment.day_no)),
-  );
+  const segments = payload.segments.filter(segment => segmentMatchesFilter(segment, filter));
   if (focusKeys.length === 0) {
     // 筛选生效但没有命中任何地点（空交集）→ 给空态，不许回退成全量。
     return { ...payload, segments, places: [] };
@@ -219,6 +211,8 @@ export function SketchMap({
   payload,
   focusKeys = [],
   filter,
+  empty = false,
+  onClearFilter,
   spotKey = '',
   activeSegmentId,
   onSelectSegment,
@@ -229,8 +223,7 @@ export function SketchMap({
   const [hover, setHover] = useState<string | null>(null);
   const [localActiveSegmentId, setLocalActiveSegmentId] = useState('');
   const segmentControlled = activeSegmentId !== undefined;
-  const activeId = segmentControlled ? activeSegmentId : localActiveSegmentId;
-  const highlighted = new Set(adjacentIds ?? (activeId ? [activeId] : []));
+  const requestedActiveId = segmentControlled ? activeSegmentId : localActiveSegmentId;
   const selectSegment = (segmentId: string): void => {
     if (onSelectSegment) {
       onSelectSegment(segmentId);
@@ -259,27 +252,27 @@ export function SketchMap({
   const focusSig = JSON.stringify(focusKeys);
 
   const visible = useMemo(
-    () => filterSketchPayload(payload, filter, focusKeys),
-    [payload, filterSig, focusSig],
+    () => empty ? { ...payload, places: [], segments: [] } : filterSketchPayload(payload, filter, focusKeys),
+    [payload, filterSig, focusSig, empty],
   );
 
-  const located = useMemo<LocatedPlace[]>(
-    () =>
-      visible.places.filter(
-        (place): place is LocatedPlace =>
-          typeof place.lat === 'number' &&
-          typeof place.lng === 'number' &&
-          Number.isFinite(place.lat) &&
-          Number.isFinite(place.lng),
-      ),
-    [visible],
+  const located = useMemo(() => visible.places.filter(hasMapPoint), [visible]);
+  const visibleLineIds = useMemo(() => new Set(visible.segments.filter(segment =>
+    (hasMapPoint(segment.from) || located.some(place => place.key === segment.from_key)) &&
+    (hasMapPoint(segment.to) || located.some(place => place.key === segment.to_key)),
+  ).map(segment => segment.id)), [visible, located]);
+  const activeId = requestedActiveId && visibleLineIds.has(requestedActiveId) ? requestedActiveId : '';
+  const highlighted = new Set(
+    (adjacentIds ?? (activeId ? [activeId] : [])).filter(id => visibleLineIds.has(id)),
   );
+  useEffect(() => {
+    if (!segmentControlled && localActiveSegmentId && !activeId) setLocalActiveSegmentId('');
+  }, [segmentControlled, localActiveSegmentId, activeId]);
 
   const [view, setView] = useState<View3>(() => fitView(located, DEFAULT_W, DEFAULT_H));
 
   const activeSegment = activeId
-    ? visible.segments.find((segment) => segment.id === activeId) ??
-      payload.segments.find((segment) => segment.id === activeId)
+    ? visible.segments.find((segment) => segment.id === activeId)
     : undefined;
   const activeSegmentKeys = activeSegment
     ? [activeSegment.from_key, activeSegment.to_key]
@@ -293,7 +286,7 @@ export function SketchMap({
   );
 
   const focusedPlace = spotKey
-    ? payload.places.find((place) => place.key === spotKey && place.lat !== undefined)
+    ? located.find((place) => place.key === spotKey)
     : undefined;
 
   /** 容器尺寸变化时记录实际像素尺寸；在浏览器绘制前量好，首帧即画出完整点线。 */
@@ -567,6 +560,7 @@ export function SketchMap({
       return;
     }
     if (activeId) selectSegment('');
+    if (spotKey) onClearSpot?.();
   };
 
   /** 选中地点在容器内的锚点：随拖拽 / 缩放 / 尺寸变化更新，供信息卡跟随。 */
@@ -610,19 +604,12 @@ export function SketchMap({
     };
   }, [spotKey, layout.points, w, h, onAnchorChange]);
 
-  if (located.length === 0) {
-    return (
-      <div className="ta-map-fallback" data-testid="map-fallback">
-        <div className="ta-map-fallback__head">当前筛选下没有可画的地点</div>
-      </div>
-    );
-  }
-
   return (
     <div className="ta-sketch" data-testid="map-sketch" ref={sketchRef}>
       <div className="ta-sketch__head">
         <span>
           示意图 · {itinerary ? '仅示意顺序' : `${located.length} 个地点`}
+          {located.length > 0 && visible.places.length > located.length ? ` · 另有 ${visible.places.length - located.length} 个地点暂无坐标` : ''}
           {!itinerary && focusedPlace ? ` · 聚焦：${focusedPlace.name}` : ''}
         </span>
         {!itinerary && spotKey && onClearSpot ? (
@@ -640,6 +627,12 @@ export function SketchMap({
         </span>
       </div>
       <div className="ta-sketch__stage" ref={stageRef}>
+        {located.length === 0 ? (
+          <div className="ta-map-fallback" data-testid="map-fallback" data-empty="true" role="status">
+            <div className="ta-map-fallback__head">{mapEmptyText(visible.places, filter)}</div>
+            {onClearFilter ? <button type="button" className="ta-map-degraded__switch" onClick={onClearFilter}>清除筛选</button> : null}
+          </div>
+        ) : null}
         <div
           ref={viewRef}
           className={`ta-sketch__view${dragging ? ' ta-sketch__view--dragging' : ''}`}
@@ -653,10 +646,11 @@ export function SketchMap({
           onDoubleClick={handleDoubleClick}
           onClick={handleViewClick}
           data-testid="map-sketch-view"
+          hidden={located.length === 0}
         >
           <div className="ta-sketch__tiles">
             {tiles
-              .filter((tile) => !failedTiles.has(tile.href))
+              .filter((tile) => located.length > 0 && !failedTiles.has(tile.href))
               .map((tile) => (
                 <img
                   key={tile.key}
@@ -780,7 +774,8 @@ export function SketchMap({
                   className="ta-sketch__place"
                   onMouseEnter={() => { setHover(point.key); onPreviewPlace?.(point.key); }}
                   onMouseLeave={() => { setHover(null); onPreviewPlace?.(''); }}
-                  onClick={() => {
+                  onClick={(event) => {
+                    event.stopPropagation();
                     if (dragMovedRef.current) {
                       dragMovedRef.current = false;
                       return;
@@ -816,7 +811,7 @@ export function SketchMap({
             })}
           </svg>
         </div>
-        <div className="ta-sketch__zoom">
+        {located.length > 0 ? <div className="ta-sketch__zoom">
           <button
             type="button"
             title="放大"
@@ -836,7 +831,7 @@ export function SketchMap({
           {!itinerary && <button type="button" title="回到全程视野" aria-label="回到全程视野" onClick={resetView}>
             ⟲
           </button>}
-        </div>
+        </div> : null}
       </div>
     </div>
   );

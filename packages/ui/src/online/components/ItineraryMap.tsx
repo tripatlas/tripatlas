@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ChipRail } from './DayFilterChips.js';
 import type { MapViewProps } from './MapView';
 import './ItineraryMap.css';
 
@@ -26,13 +27,12 @@ function matchesStop(stop: StopRef, target?: StopRef) {
 /** 预览只影响高亮，不改变镜头或返回目标。 */
 export function useItineraryMap({
   payload, itineraryDays, filter, spotKey, picking, onSelectPlace, onViewStop, onReturnToTrip,
-  directory, onClearSpot, onSelectSegment, activeSegmentId, locatedStop, onEditStopCoords,
+  directory, onClearSpot, onSelectSegment, activeSegmentId, locatedStop,
 }: MapViewProps) {
   const enabled = Boolean(itineraryDays && !picking);
   const [selected, setSelected] = useState<StopRef>();
   const [preview, setPreview] = useState<StopRef>();
   const [reset, setReset] = useState(0);
-  const rail = useRef<HTMLDivElement>(null);
   const day = filter?.day_no;
   const stops = useMemo(() => {
     if (!enabled) return [];
@@ -53,16 +53,13 @@ export function useItineraryMap({
   const adjacent = useMemo(() => current ? payload?.segments.filter((segment) =>
     segment.day_no === current.dayNo && (segment.from_key === current.key || segment.to_key === current.key),
   ).map((segment) => segment.id) : undefined, [current, payload]);
-  useEffect(() => {
-    rail.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [pinned?.dayNo, pinned?.key, pinned?.nodeKey, directory?.expanded]);
   useEffect(() => { setPreview(undefined); }, [day, enabled]);
 
   const previewKey = (key: string): void => setPreview(stops.find((stop) => stop.key === key));
   const controls = (details: ReactNode) => enabled ? (
     <section className="ta-route-stops" aria-label="行程站点">
       {!directory?.expanded && stops.length > 0 ? (
-        <div className="ta-route-stops__rail" ref={rail}>
+        <ChipRail className="ta-route-stops__rail">
           {stops.map((stop) => (
             <button
               key={`${stop.dayNo}:${stop.nodeKey ?? stop.key}`}
@@ -80,7 +77,7 @@ export function useItineraryMap({
               <span>{stop.name}</span>
             </button>
           ))}
-        </div>
+        </ChipRail>
       ) : null}
       <div className="ta-route-stops__caption">
         <div className="ta-route-stops__summary" aria-live="polite">
@@ -97,9 +94,6 @@ export function useItineraryMap({
           if (spotKey) onClearSpot?.();
           setReset((value) => value + 1);
         }}>看全程</button>
-        {pinned?.located && onEditStopCoords && (
-          <button type="button" onClick={() => onEditStopCoords(pinned.key)}>修改坐标</button>
-        )}
         {onReturnToTrip && <button type="button" onClick={onReturnToTrip}>{directory ? '返回原位' : '返回原阅读位置'}</button>}
         {pinned && onViewStop && <button type="button" className="ta-route-stops__view"
           onClick={() => pinned.nodeKey ? onViewStop(pinned.dayNo, pinned.key, pinned.nodeKey) : onViewStop(pinned.dayNo, pinned.key)}>跳到 D{pinned.dayNo} · 第 {pinned.number} 站</button>}

@@ -5,7 +5,7 @@ import { getHostPort, setHostPort } from '@tripatlas/ui/online';
 import { createBackHandlerController } from '../../../packages/ui/src/online/lib/backHandler';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
-import { createExpense, deleteExpense, listMembers } from '../src/services/http/onlineApi';
+import { createExpense, deleteExpense, listExpensesAll, listMembers } from '../src/services/http/onlineApi';
 import { useEffect, useRef, useState } from 'react';
 import { buildLiveNodes } from '@tripatlas/core/live';
 import { todayIso } from '@tripatlas/core/format';
@@ -101,6 +101,9 @@ function Harness({ trip, planId = 'plan-1', selfMemberId = 'm1', canRecord = tru
         spendOfGroup={live.spendOfGroup}
         billsOfNode={live.billsOfNode}
         billsOfDay={live.billsOfDay}
+        expensesLoading={live.expensesLoading}
+        expensesError={live.expensesError}
+        reloadExpenses={live.reload}
         onUpdateBill={live.updateBill}
         onDeleteBill={live.deleteBill}
         openKey={openKey}
@@ -226,7 +229,7 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     await waitFor(() => expect(view.queryByTestId('record-note')).toBeNull());
   });
 
-  it('当天记账失败保留输入，重试按单价和数量保存，查看后继续同类录入', async () => {
+  it('当天记账失败保留输入，重试按单价和数量保存，高亮后继续同类录入', async () => {
     const view = render(<Harness trip={buildReferenceTrip()} />);
     const buttons = await view.findAllByTestId('record-day-button');
     fireEvent.click(buttons[0]!);
@@ -250,16 +253,34 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     expect(panel.getByRole('alert').textContent).toContain('上一笔可能已经记账');
     fill('note', '午饭');
     fireEvent.click(panel.getByText('重试'));
-    await view.findByText('已记 ¥268.00 · 餐饮');
+    expect((await panel.findByTestId('record-bill')).hasAttribute('data-expense-highlight')).toBe(true);
     expect(store.expenses).toHaveLength(1);
     expect(vi.mocked(createExpense).mock.calls[1]?.[1].id).toBe(vi.mocked(createExpense).mock.calls[0]?.[1].id);
-    fireEvent.click(view.getByText('查看这笔'));
+    expect(view.queryByText('查看这笔')).toBeNull();
     expect(panel.getByTestId('record-bill').textContent).toContain('午饭');
-    fireEvent.click(panel.getByText('返回当天'));
     expect((panel.getByTestId('record-category') as HTMLInputElement).value).toBe('餐饮');
     fireEvent.click(panel.getByRole('button', { name: '修改' }));
     expect((panel.getByTestId('record-unit-price') as HTMLInputElement).value).toBe('');
     expect(panel.queryByRole('alert')).toBeNull();
+  });
+
+  it('快记写入成功但列表刷新失败时只重读，不重复提交或覆盖下一笔', async () => {
+    const view = render(<Harness trip={buildReferenceTrip()} />);
+    fireEvent.click((await view.findAllByTestId('record-day-button'))[0]!);
+    const panel = within(await view.findByTestId('record-day-panel'));
+    const submit = panel.getByTestId('record-submit') as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    vi.mocked(listExpensesAll).mockRejectedValueOnce(new Error('暂时离线'));
+    fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '13' } });
+    fireEvent.click(submit);
+    expect((await panel.findByRole('alert')).textContent).toContain('暂时离线');
+    expect(panel.queryByTestId('record-bill')).toBeNull();
+    fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '27' } });
+    fireEvent.click(panel.getByRole('button', { name: '重新加载' }));
+    expect((await panel.findByTestId('record-bill')).textContent).toContain('¥13.00');
+    expect(panel.getByTestId('record-amount')).toHaveProperty('value', '27');
+    expect(panel.queryByRole('alert')).toBeNull();
+    expect(createExpense).toHaveBeenCalledTimes(1);
   });
 
   it('手机付款人变更后保留待确认警示，只有显式确认才另记一笔', async () => {
@@ -291,7 +312,8 @@ describe('RecordOverlay · 筛选重画与面板', () => {
 
     fireEvent.click(panel.getByRole('button', { name: '另记一笔' }));
     fireEvent.click(within(await view.findByRole('alertdialog')).getByRole('button', { name: '确认另记一笔' }));
-    await panel.findByText('已记 ¥42.00 · 其他');
+    await waitFor(() => expect(panel.getAllByTestId('record-bill')).toHaveLength(2));
+    expect(document.querySelector('[data-expense-highlight]')?.getAttribute('data-expense-id')).toBe(store.expenses[1]?.id);
     expect(store.expenses).toMatchObject([{ payer_id: 'm1', amount: 4200 }, { payer_id: 'm2', amount: 4200 }]);
     expect(store.expenses[1]?.id).not.toBe(store.expenses[0]?.id);
     expect(panel.queryByRole('alert')).toBeNull();
@@ -334,7 +356,7 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '10' } });
     fireEvent.change(panel.getByTestId('record-note'), { target: { value: '本人付款可查看' } });
     fireEvent.click(submit);
-    await view.findByRole('button', { name: '查看这笔' });
+    expect((await panel.findByTestId('record-bill')).hasAttribute('data-expense-highlight')).toBe(true);
     await panel.findByText(/本人付款可查看/);
     expect(panel.getAllByTestId('record-bill-category')).toHaveLength(1);
 
@@ -356,7 +378,7 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     expect(store.expenses[1]?.payer_id).toBe('m2');
   });
 
-  it.each(['查看中', '成功提示中'])('管理员降为参与者时清除%s的他人账单快照，恢复权限不复活，且保留输入', async (state) => {
+  it.each(['确认删除中', '高亮中'])('管理员降为参与者时清除%s的他人账单反馈，恢复权限不复活，且保留输入', async (state) => {
     stubNarrowViewport();
     const trip = buildReferenceTrip();
     const view = render(<Harness trip={trip} />);
@@ -369,16 +391,18 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     fireEvent.change(panel.getByRole('combobox', { name: '付款人' }), { target: { value: 'm2' } });
     fireEvent.click(panel.getByRole('button', { name: '返回快记' }));
     fireEvent.click(panel.getByRole('button', { name: '保存' }));
-    const inspect = await panel.findByRole('button', { name: '查看这笔' });
+    expect((await panel.findByTestId('record-bill')).hasAttribute('data-expense-highlight')).toBe(true);
     fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '26.' } });
-    if (state === '查看中') fireEvent.click(inspect);
+    if (state === '确认删除中') fireEvent.click(panel.getByTestId('record-bill-delete'));
 
     view.rerender(<Harness trip={trip} canReadOthersDetail={false} />);
     expect(panel.queryByRole('button', { name: '查看这笔' })).toBeNull();
     expect(panel.queryByTestId('record-bill')).toBeNull();
     view.rerender(<Harness trip={trip} />);
     expect(panel.queryByRole('button', { name: '查看这笔' })).toBeNull();
-    expect(panel.queryByText('刚记的账单')).toBeNull();
+    expect(panel.getByTestId('record-bill').hasAttribute('data-expense-highlight')).toBe(false);
+    expect(view.queryByRole('alertdialog')).toBeNull();
+    expect(deleteExpense).not.toHaveBeenCalled();
     expect((panel.getByTestId('record-amount') as HTMLInputElement).value).toBe('26.');
   });
 
@@ -400,12 +424,12 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     view.rerender(<Harness trip={trip} canReadOthersDetail={false} />);
     view.rerender(<Harness trip={trip} />);
     await act(async () => complete(vi.mocked(createExpense).mock.calls[0]![1]));
-    await view.findByText('已记 ¥12.00 · 其他');
+    expect(view.queryByText('已记 ¥12.00 · 其他')).toBeNull();
     expect(view.queryByRole('button', { name: '查看这笔' })).toBeNull();
     expect((panel.getByTestId('record-submit') as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('撤销再恢复记账权限不自动打开原面板或复活详情，明确重开仍有未提交内容', async () => {
+  it('撤销再恢复记账权限不自动打开原面板或复活高亮，明确重开仍有未提交内容', async () => {
     stubNarrowViewport();
     const trip = buildReferenceTrip();
     const view = render(<Harness trip={trip} />);
@@ -415,9 +439,8 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '12' } });
     fireEvent.click(submit);
-    const inspect = await panel.findByRole('button', { name: '查看这笔' });
+    expect((await panel.findByTestId('record-bill')).hasAttribute('data-expense-highlight')).toBe(true);
     fireEvent.change(panel.getByTestId('record-amount'), { target: { value: '34.' } });
-    fireEvent.click(inspect);
 
     view.rerender(<Harness trip={trip} canRecord={false} />);
     expect(view.queryByTestId('record-day-panel')).toBeNull();
@@ -426,7 +449,7 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     expect(view.queryByTestId('record-day-panel')).toBeNull();
     fireEvent.click((await view.findAllByTestId('record-day-button'))[0]!);
     const reopened = within(await view.findByTestId('record-day-panel'));
-    expect(reopened.queryByText('刚记的账单')).toBeNull();
+    expect(reopened.getByTestId('record-bill').hasAttribute('data-expense-highlight')).toBe(false);
     expect((reopened.getByTestId('record-amount') as HTMLInputElement).value).toBe('34.');
     fireEvent.click(reopened.getByTestId('record-close'));
     fireEvent.click(view.getByText('继续编辑'));
@@ -445,6 +468,8 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     let complete!: () => void;
     vi.mocked(deleteExpense).mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
     fireEvent.click(remove);
+    expect(deleteExpense).not.toHaveBeenCalled();
+    fireEvent.click(view.getByRole('button', { name: '确认删除' }));
     expect(deleteExpense).toHaveBeenCalledTimes(1);
 
     store.expenses = [];
@@ -507,7 +532,7 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     const current = within(await view.findByTestId('record-day-panel'));
     expect((current.getByTestId('record-amount') as HTMLInputElement).value).toBe('26.');
     fireEvent.click(current.getByRole('button', { name: '重试' }));
-    await view.findByText('已记 ¥26.00 · 其他');
+    expect((await current.findByTestId('record-bill')).hasAttribute('data-expense-highlight')).toBe(true);
     expect(vi.mocked(createExpense).mock.calls[1]?.[1].id).toBe(vi.mocked(createExpense).mock.calls[0]?.[1].id);
   });
 
@@ -558,7 +583,7 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     const submit = panel.getByRole('button', { name: '保存' });
     fireEvent.click(submit);
     fireEvent.click(submit);
-    await panel.findByText('已记 ¥268.00 · 餐饮');
+    expect((await panel.findByTestId('record-bill')).hasAttribute('data-expense-highlight')).toBe(true);
     expect(vi.mocked(createExpense)).toHaveBeenCalledTimes(1);
     expect(store.expenses).toMatchObject([{
       occurred_on: date, node_key: node.key, budget_item_id: 'test-meal', payer_id: 'm2',
@@ -860,7 +885,6 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     viewport.dispatchEvent(new Event('resize'));
     expect(panel.style.bottom).toBe('');
     const amount = panel.querySelector<HTMLInputElement>('[data-testid="record-amount"]')!;
-    amount.scrollIntoView = vi.fn();
     fireEvent.change(amount, { target: { value: '12' } });
     const saveButton = within(panel).getByTestId('record-submit');
     saveButton.focus();
@@ -870,16 +894,15 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     });
     expect(store.expenses[0]?.note).toContain('手机记一笔');
     const sheet = within(panel);
-    const inspect = await sheet.findByText('查看这笔');
-    expect(amount.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    const bill = await sheet.findByTestId('record-bill');
+    expect(bill.getAttribute('data-expense-id')).toBe(store.expenses[0]?.id);
+    expect(bill.hasAttribute('data-expense-highlight')).toBe(true);
+    expect(sheet.queryByText('查看这笔')).toBeNull();
     expect(document.activeElement).toBe(saveButton);
-    expect(inspect.closest('[role="dialog"]')).toBe(panel);
-    expect(inspect.closest('.ta-expense-form__body, header')).toBeNull();
     expect(amount.value).toBe('');
     fireEvent.change(amount, { target: { value: '25' } });
-    fireEvent.click(inspect);
-    expect(sheet.getByTestId('record-bill').getAttribute('data-expense-id')).toBe(store.expenses[0]?.id);
-    const handle = sheet.getByRole('button', { name: '返回原地点' });
+    fireEvent.click(sheet.getByRole('button', { name: '修改' }));
+    const handle = sheet.getByRole('button', { name: '返回快记' });
     for (const [type, clientY] of [['pointerdown', 10], ['pointerup', 80]] as const) {
       const event = new MouseEvent(type, { bubbles: true, clientY, button: 0 });
       Object.assign(event, { pointerId: 1, isPrimary: true });
@@ -888,7 +911,7 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     expect(sheet.getByTestId('record-amount')).toBeTruthy();
     fireEvent.click(handle, { detail: 1 });
     expect((sheet.getByTestId('record-amount') as HTMLInputElement).value).toBe('25');
-    expect(document.activeElement).toBe(sheet.getByTestId('record-amount'));
+    expect(document.activeElement).toBe(sheet.getByRole('button', { name: '修改' }));
 
     fireEvent.click(panel.querySelector<HTMLButtonElement>('[data-testid="record-close"]')!);
     fireEvent.click(within(document.body).getByText('放弃修改'));

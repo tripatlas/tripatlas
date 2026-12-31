@@ -35,7 +35,7 @@ import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { ExpenseSheet } from './ExpenseSheet.js';
 import './expenseEntry.css';
 import { BackDialog, useBackOverlay } from './BackOverlays.js';
-import { FloatingNotice, FloatingNotices } from './FloatingNotice.js';
+import { ExpenseDeleteDialog, useExpenseFeedback } from './ExpenseFeedback.js';
 import { RecordPaymentDetails, RecordPaymentSummary } from './RecordPaymentDetails.js';
 import {
   EXPENSE_CATEGORIES,
@@ -68,6 +68,7 @@ export const RECORD_DAY_SPEND_TESTID = 'record-day-sum';
 export interface RecordOverlayProps {
   /** 渲染宿主的元素（`TripSurface` 的根，`innerHTML` 被替换但元素常在）。 */
   host: HTMLElement | null;
+  active?: boolean;
   /** 行程数据（节点归属已由共享投影算好，这里只读类型）。 */
   trip: TripData;
   /** 节点序列。 */
@@ -98,6 +99,9 @@ export interface RecordOverlayProps {
   billsOfNode?: (key: string) => Expense[];
   /** 某天已记账单（按 occurred_on；当天视角面板用）。 */
   billsOfDay?: (dayNo: number) => Expense[];
+  expensesLoading: boolean;
+  expensesError: Error | null;
+  reloadExpenses: () => void;
   /** 修改已有账单的类别 / 关联预算项。 */
   onUpdateBill?: (
     expenseId: string,
@@ -188,6 +192,7 @@ function budgetRangeLabel(low: number, high: number): string {
  */
 export function RecordOverlay({
   host,
+  active = true,
   trip,
   nodes,
   canRecord,
@@ -208,6 +213,9 @@ export function RecordOverlay({
   spendOfGroup,
   billsOfNode,
   billsOfDay,
+  expensesLoading,
+  expensesError,
+  reloadExpenses,
   onUpdateBill,
   onDeleteBill,
   openKey: requestedKey,
@@ -237,22 +245,14 @@ export function RecordOverlay({
   const [confirmNewDraft, setConfirmNewDraft] = useState<string | null>(null);
   const confirmationId = useId();
   const currencyId = useId();
-  const [viewing, setViewing] = useState<Expense | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
   const canReadBill = (bill: Pick<Expense, 'payer_id'>): boolean => canReadOthersDetail || (
     expenseSelfMemberId !== '' && expenseSelfMemberId === bill.payer_id
   );
   const [details, setDetails] = useState(false);
   const [recordDate, setRecordDate] = useState(todayIso);
-  const amountRef = useRef<HTMLInputElement>(null);
-  const revealAmount = useRef(false);
-  useEffect(() => {
-    if (!revealAmount.current) return;
-    revealAmount.current = false;
-    amountRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [message]);
-  const returnRef = useRef<HTMLButtonElement>(null);
   const modifyRef = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef<'amount' | 'modify' | null>(null);
+  const restoreFocus = useRef(false);
   const [dayPanelHost, setDayPanelHost] = useState<HTMLElement | null>(null);
 
   // 删除日期后天号可能被复用。用行程数据识别原目标，不把渲染器的筛选当成删除。
@@ -270,13 +270,10 @@ export function RecordOverlay({
   const openNode = openKey ? requestedNode : null;
   const dayOpen = openKey !== '' && dayKey ? day?.day_no ?? null : null;
 
-  // 同步清理不可读的账单快照，不动用户仍可编辑的草稿。
-  if (viewing && !canReadBill(viewing)) setViewing(null);
-  if (message?.saved && !canReadBill(message.saved)) setMessage({ ...message, saved: undefined });
   if (invalid && invalidKey !== requestedKey) {
     setInvalidKey(requestedKey);
     if (!switchedSession && formTarget?.key === requestedKey) setFormTarget({ ...formTarget, parked: true });
-    setViewing(null);
+    setDeleteId(null);
     setMessage(null);
     setConfirmNewDraft(null);
   } else if (!invalid && invalidKey) {
@@ -291,7 +288,7 @@ export function RecordOverlay({
     const category = openNode?.category ?? '其他';
     setDraftSession(() => resetExpenseDraft);
     setFormTarget(openKey ? { key: openKey, id: targetId } : null);
-    setViewing(null);
+    setDeleteId(null);
     setPending(null);
     setConfirmNewDraft(null);
     setDetails(false);
@@ -318,6 +315,8 @@ export function RecordOverlay({
   const panelContext = useMemo(() => ({}), [openKey, resetExpenseDraft, canRecord]);
   const draftContext = useMemo(() => ({}), [draftKey, draftTargetId, resetExpenseDraft]);
   const detailAccess = useMemo(() => ({ canReadOthersDetail, expenseSelfMemberId }), [canReadOthersDetail, expenseSelfMemberId]);
+  const feedbackScope = useMemo(() => active && openKey ? {} : null, [active, openKey, panelContext, detailAccess]);
+  const feedback = useExpenseFeedback(feedbackScope, expensesLoading, !!expensesError);
   const activeContext = useRef<{ panel: typeof panelContext; draft: typeof draftContext; access: typeof detailAccess } | null>(null);
   useLayoutEffect(() => {
     activeContext.current = { panel: panelContext, draft: draftContext, access: detailAccess };
@@ -331,6 +330,7 @@ export function RecordOverlay({
     if (!openKey || !canRecord || busy || isLocked() || activeContext.current?.panel !== panelContext) return false;
     submitLock.current = context;
     setBusyContext(context);
+    feedback.clear();
     setMessage(null);
     return true;
   };
@@ -340,19 +340,20 @@ export function RecordOverlay({
     setBusyContext((current) => current === context ? null : current);
   };
 
-  const viewingBill = viewing && canReadBill(viewing) ? viewing : null;
+  const bills = (openNode ? billsOfNode?.(openNode.key) : dayOpen !== null ? billsOfDay?.(dayOpen) : [])
+    ?.filter(canReadBill) ?? [];
+  const deleting = active && onDeleteBill && bills.find((bill) => bill.id === deleteId && canDeleteBill(bill));
+  if (deleteId && !deleting) setDeleteId(null);
   useEffect(() => {
-    if (viewingBill) returnRef.current?.focus();
-    else if (restoreFocus.current && !details) {
-      const target = restoreFocus.current === 'modify' ? modifyRef : amountRef;
-      restoreFocus.current = null;
-      target.current?.focus();
+    if (restoreFocus.current && !details) {
+      restoreFocus.current = false;
+      modifyRef.current?.focus();
     }
-  }, [viewingBill, details]);
+  }, [details]);
   const specialPricing = form.unitPrice.trim() !== '';
   const returnToQuick = (): void => {
     if (busy || specialPricing) return;
-    restoreFocus.current = 'modify';
+    restoreFocus.current = true;
     setDetails(false);
   };
   const close = (): void => {
@@ -367,10 +368,7 @@ export function RecordOverlay({
   };
   const back = (): void => {
     if (busy || isLocked()) return;
-    if (viewingBill) {
-      restoreFocus.current = 'amount';
-      setViewing(null);
-    } else if (details) {
+    if (details) {
       returnToQuick();
     } else {
       close();
@@ -693,12 +691,10 @@ export function RecordOverlay({
       if (result.pending) {
         setPending({ currentKey: draftKey, retryable: true, message: result.message });
       } else {
-        // 代记权限不变。期间失去过读权限的账单快照，即使权限已恢复也不再补回。
-        const canKeepSaved = result.saved && (current.access === detailAccess && canReadBill(result.saved) ||
-          current.access.expenseSelfMemberId !== '' && current.access.expenseSelfMemberId === result.saved.payer_id &&
-          detailAccess.expenseSelfMemberId === result.saved.payer_id);
+        // 只在原面板反馈，读权限变化时由 feedbackScope 丢弃过期结果。
         if (current.panel === panelContext) {
-          setMessage(result.saved && !canKeepSaved ? { ...result, saved: undefined } : result);
+          if (result.ok) feedback.show(result.saved?.id, result.message);
+          else setMessage(result);
         }
         // Another draft may have replaced the hook's retry target even if it failed.
         // Keep the old warning, without claiming the original request can still be retried.
@@ -709,7 +705,6 @@ export function RecordOverlay({
         });
       }
       if (result.ok) {
-        revealAmount.current = narrow && current.panel === panelContext;
         resetExpenseDraft();
         setDetails(false);
         // 保留本次选的分类与预算项，只清空金额 / 数量 / 备注，方便继续记同类下一笔。
@@ -756,38 +751,16 @@ export function RecordOverlay({
     const missingBudgetItem = Boolean(form.budgetItemId && !categoryItems.some((item) => item.id === form.budgetItemId));
     const changeDraft = (patch: Partial<LiveRecordInput>): void => {
       setForm((prev) => ({ ...prev, ...patch }));
-      if (message && !message.ok) setMessage(null);
+      setMessage(null);
     };
     const changePayer = (id: string): void => {
       setExpensePayerId(id);
-      if (message && !message.ok) setMessage(null);
+      setMessage(null);
     };
     const changeParticipants = (ids: string[]): void => {
       setExpenseParticipantIds(ids);
-      if (message && !message.ok) setMessage(null);
+      setMessage(null);
     };
-    const bills = (node ? (billsOfNode?.(node.key) ?? []) : (billsOfDay?.(dayNo) ?? [])).filter(canReadBill);
-    const dayBills = viewingBill ? [bills.find((bill) => bill.id === viewingBill.id) ?? viewingBill] : bills;
-    const saved = message?.saved;
-    const notice = message?.ok ? (
-      <FloatingNotice
-        open
-        tone="success"
-        testId="record-message"
-        onClose={() => setMessage(null)}
-        action={saved && canReadBill(saved) && (
-          <Button size="small" onClick={() => {
-            if (activeContext.current?.panel !== panelContext || activeContext.current.access !== detailAccess) return;
-            setViewing(saved);
-            setMessage(null);
-          }}>
-            查看这笔
-          </Button>
-        )}
-      >
-        {message.message}
-      </FloatingNotice>
-    ) : null;
     const changeBillCategory = async (bill: Expense, nextCategory: ExpenseCategory): Promise<void> => {
       if (!onUpdateBill || !canReadBill(bill) || !canEditBill(bill) ||
         activeContext.current?.access !== detailAccess || !begin()) return;
@@ -803,7 +776,10 @@ export function RecordOverlay({
           category: nextCategory,
           budget_item_id: bound?.id ?? null,
         });
-        if (activeContext.current?.panel === panelContext && activeContext.current.access === detailAccess) setMessage(result);
+        if (activeContext.current?.panel === panelContext && activeContext.current.access === detailAccess) {
+          if (result.ok) feedback.show(bill.id, result.message);
+          else setMessage(result);
+        }
       } finally {
         finish();
       }
@@ -813,7 +789,8 @@ export function RecordOverlay({
         activeContext.current?.access !== detailAccess || !begin()) return;
       try {
         const result = await onDeleteBill(bill.id);
-        if (activeContext.current?.panel === panelContext && activeContext.current.access === detailAccess) setMessage(result);
+        if (!result.ok) throw new Error(result.message);
+        if (activeContext.current?.panel === panelContext) setDeleteId(null);
       } finally {
         finish();
       }
@@ -837,7 +814,10 @@ export function RecordOverlay({
           </Button>
         </div>
     );
-    const confirmation = confirmNewDraft !== null ? (
+    const confirmation = deleting ? (
+      <ExpenseDeleteDialog expense={deleting} disabled={busy || expensesLoading || !!expensesError}
+        onCancel={() => setDeleteId(null)} onConfirm={() => removeBill(deleting)} />
+    ) : confirmNewDraft !== null ? (
       <BackDialog
         open
         onClose={() => setConfirmNewDraft(null)}
@@ -868,7 +848,7 @@ export function RecordOverlay({
             {node ? node.text : `第 ${dayNo} 天`}
           </span>
           <div className="ta-rec__head-actions">
-            {skipNode && !viewingBill ? (
+            {skipNode ? (
               <button
                 type="button"
                 className={isSkipped ? 'ta-rec__chip on' : 'ta-rec__chip'}
@@ -883,15 +863,13 @@ export function RecordOverlay({
               type="button"
               className="ta-rec__close"
               data-testid="record-close"
-              ref={returnRef}
               disabled={busy || (details && specialPricing)}
               onClick={back}
             >
-              {viewingBill ? (node ? '返回原地点' : '返回当天') : details ? '返回快记' : '收起'}
+              {details ? '返回快记' : '收起'}
             </button>}
           </div>
         </div>
-        {!viewingBill && <>
         <span className="ta-rec__hint" data-testid="record-context">
           入账日期：{recordDate} · 关联位置：{locationLabel}
         </span>
@@ -915,7 +893,7 @@ export function RecordOverlay({
                   disabled={busy}
                   onClick={() => {
                     onMode?.(node.key, item);
-                    if (message && !message.ok) setMessage(null);
+                    setMessage(null);
                   }}
                 >
                   {item}
@@ -931,7 +909,7 @@ export function RecordOverlay({
                 value={others[node.key] ?? ''}
                 onChange={(event) => {
                   onOther?.(node.key, event.target.value);
-                  if (message && !message.ok) setMessage(null);
+                  setMessage(null);
                 }}
               />
             ) : null}
@@ -948,7 +926,6 @@ export function RecordOverlay({
               className="ta-rec__input"
               data-testid="record-amount"
               aria-describedby={currencyId}
-              ref={amountRef}
               inputMode="decimal"
               placeholder="0.00"
               disabled={busy || specialPricing}
@@ -1077,8 +1054,12 @@ export function RecordOverlay({
         ) : null}
         {paymentError ? <span className="ta-rec__hint" role="status">{paymentError}</span> : null}
         {!narrow && actions}
-        {notice && <FloatingNotices>{notice}</FloatingNotices>}
-        {pending || (message && !message.ok) ? (
+        {feedback.notice}
+        {expensesError && <div role="alert" className="ta-small">
+          账单列表更新失败：{expensesError.message}
+          <Button size="small" onClick={reloadExpenses}>重新加载</Button>
+        </div>}
+        {pending || message ? (
           <p
             role="alert"
             className="ta-small"
@@ -1088,30 +1069,30 @@ export function RecordOverlay({
             {pending && (changedAfterPending && pending.retryable
               ? '上一笔可能已经记账。恢复原内容可重试同一笔；提交修改后的内容将另建一笔。'
               : pending.message)}
-            {pending && message && !message.ok ? ' ' : null}
-            {message && !message.ok ? message.message : null}
+            {pending && message ? ' ' : null}
+            {message?.message}
           </p>
         ) : null}
-        </>}
-        {dayBills.length > 0 && !details ? (
+        {bills.length > 0 && !details ? (
           <div className="ta-rec__bills" data-testid="record-bills">
             <span className="ta-rec__label">
-              {viewingBill ? '刚记的账单' : `${node ? '该节点可查看' : '当天可查看'} ${dayBills.length} 笔`}
+              {node ? '该节点可查看' : '当天可查看'} {bills.length} 笔
             </span>
             <ul className="ta-rec__billlist">
-              {dayBills.map((bill) => (
+              {bills.map((bill) => (
                 <li
                   key={bill.id}
+                  {...feedback.row(bill.id)}
                   className="ta-rec__bill"
                   data-testid="record-bill"
                   data-expense-id={bill.id}
                 >
-                  {!viewingBill && onUpdateBill && canEditBill(bill) ? <Select
+                  {onUpdateBill && canEditBill(bill) ? <Select
                     size="small"
                     variant="standard"
                     className="ta-rec__billcat"
                     value={bill.category}
-                    disabled={busy}
+                    disabled={busy || expensesLoading || !!expensesError}
                     onChange={(event) =>
                       void changeBillCategory(bill, event.target.value as ExpenseCategory)
                     }
@@ -1134,20 +1115,20 @@ export function RecordOverlay({
                       </MenuItem>
                     ))}
                   </Select> : <span className="ta-rec__billcat">{bill.category}</span>}
-                  <span className="ta-rec__billnote" style={viewingBill ? { whiteSpace: 'normal', overflowWrap: 'anywhere' } : undefined}>
+                  <span className="ta-rec__billnote">
                     {bill.note?.trim() || '未填写备注'}
                   </span>
                   <span className="ta-rec__billamt">
                     {billMoney(bill.amount_cny ?? bill.amount)}
                   </span>
-                  {!viewingBill && onDeleteBill && canDeleteBill(bill) ? <button
+                  {onDeleteBill && canDeleteBill(bill) ? <button
                     type="button"
                     className="ta-rec__billdel"
                     data-testid="record-bill-delete"
                     title="删除这笔账单"
                     aria-label="删除这笔账单"
-                    disabled={busy}
-                    onClick={() => void removeBill(bill)}
+                    disabled={busy || expensesLoading || !!expensesError}
+                    onClick={() => setDeleteId(bill.id)}
                   >
                     删
                   </button> : null}
@@ -1167,19 +1148,18 @@ export function RecordOverlay({
           || form.qty.trim() !== originalForm.qty || form.category !== originalForm.category
           || form.budgetItemId !== originalForm.budgetItemId || expensePayerId !== expenseSelfMemberId
           || participantIds.length !== expenseMembers.length}
-        title={viewingBill ? '账单详情' : details ? '付款与分摊' : '记一笔'}
+        title={details ? '付款与分摊' : '记一笔'}
         context={node ? node.text : `第 ${dayNo} 天`}
         panelId={node ? RECORD_PANEL_TESTID : 'record-day-panel'}
-        backRef={returnRef}
-        backLabel={viewingBill ? (node ? '返回原地点' : '返回当天') : details ? '返回快记' : '返回'}
+        backLabel={details ? '返回快记' : '返回'}
         backDisabled={details && specialPricing}
-        nested={!!viewingBill || details}
+        nested={details}
         busy={busy}
         onBack={back}
       >
         <div className="ta-expense-form">
           {fields}
-          {!viewingBill && actions}
+          {actions}
         </div>
         {confirmation}
       </ExpenseSheet>

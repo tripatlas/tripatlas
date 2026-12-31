@@ -35,7 +35,7 @@ export interface BackTargetOptions {
   reopenArchives?: boolean;
   archivesShowAuto?: boolean;
   reopenAi?: ReopenAiTarget;
-  undoPlanId?: string;
+  deletedPlanId?: string;
 }
 
 /** 任意 location 形状（只关心路径、查询串、hash、state 与 key）。 */
@@ -111,7 +111,7 @@ export function intentToRouteState(
   if (intent) {
     if (intent.reopenArchives) state['reopenArchives'] = true;
     if (intent.archivesShowAuto !== undefined) state['archivesShowAuto'] = intent.archivesShowAuto === true;
-    if (intent.undoPlanId) state['undoPlanId'] = intent.undoPlanId;
+    if (intent.deletedPlanId) state['deletedPlanId'] = intent.deletedPlanId;
     if (intent.reopenAi) state['reopenAi'] = intent.reopenAi;
   }
   return Object.keys(state).length > 0 ? state : null;
@@ -123,7 +123,7 @@ export function routeStateHasIntent(state: unknown): boolean {
   return Boolean(
     record['reopenArchives'] ||
       record['archivesShowAuto'] ||
-      record['undoPlanId'] ||
+      record['deletedPlanId'] ||
       record['reopenAi'],
   );
 }
@@ -143,7 +143,7 @@ export function readPendingReturnIntent(
     const intent: Omit<ReturnIntent, 'targetKey'> = {};
     if (record['reopenArchives'] === true) intent.reopenArchives = true;
     if (typeof record['archivesShowAuto'] === 'boolean') intent.archivesShowAuto = record['archivesShowAuto'];
-    if (typeof record['undoPlanId'] === 'string') intent.undoPlanId = record['undoPlanId'];
+    if (typeof record['deletedPlanId'] === 'string') intent.deletedPlanId = record['deletedPlanId'];
     if (
       record['reopenAi'] === 'drawer' ||
       record['reopenAi'] === 'mcp' ||
@@ -221,21 +221,21 @@ export function navigateReplaceKeepingReturn(
   if (returnTo) state['returnTo'] = returnTo;
   if (returnKey) state['returnKey'] = returnKey;
   if (existing) {
-    for (const key of ['reopenArchives', 'archivesShowAuto', 'undoPlanId', 'reopenAi'] as const) {
+    for (const key of ['reopenArchives', 'archivesShowAuto', 'deletedPlanId', 'reopenAi'] as const) {
       if (existing[key] !== undefined) state[key] = existing[key];
     }
   }
   void navigate(to, { replace: true, state: Object.keys(state).length > 0 ? state : null });
 }
 
-/** 从任务页路由 state 提取一次性返回意图（reopenAi/reopenArchives/undoPlanId 等）。 */
+/** 从任务页路由 state 提取一次性返回意图（reopenAi/reopenArchives/deletedPlanId 等）。 */
 export function returnIntentFromState(state: unknown): Omit<ReturnIntent, 'targetKey'> {
   const record = asRecord(state);
   if (!record) return {};
   const intent: Omit<ReturnIntent, 'targetKey'> = {};
   if (record['reopenArchives'] === true) intent.reopenArchives = true;
   if (typeof record['archivesShowAuto'] === 'boolean') intent.archivesShowAuto = record['archivesShowAuto'];
-  if (typeof record['undoPlanId'] === 'string') intent.undoPlanId = record['undoPlanId'];
+  if (typeof record['deletedPlanId'] === 'string') intent.deletedPlanId = record['deletedPlanId'];
   if (
     record['reopenAi'] === 'drawer' ||
     record['reopenAi'] === 'mcp' ||
@@ -339,7 +339,7 @@ export function resolveBackTarget(
     ...(options.reopenArchives ? { reopenArchives: true } : {}),
     ...(options.archivesShowAuto ? { archivesShowAuto: true } : {}),
     ...(options.reopenAi ? { reopenAi: options.reopenAi } : {}),
-    ...(options.undoPlanId ? { undoPlanId: options.undoPlanId } : {}),
+    ...(options.deletedPlanId ? { deletedPlanId: options.deletedPlanId } : {}),
   };
   return { to: returnTo, state: extra };
 }
@@ -379,13 +379,13 @@ export function completeTo(
   return 'replaced';
 }
 
-/** 计划删除成功后回 /plans 并带 undoPlanId 意图（栈中有 /plans 则回退，否则 replace）。 */
+/** 计划删除成功后回 /plans 并带 deletedPlanId 意图（栈中有 /plans 则回退，否则 replace）。 */
 export function completePlanDeletion(
   navigate: NavigateFunction,
   location: OriginLocation,
   planId: string,
 ): 'popped' | 'replaced' {
-  return completeTo(navigate, location, '/plans', { intent: { undoPlanId: planId } });
+  return completeTo(navigate, location, '/plans', { intent: { deletedPlanId: planId } });
 }
 
 /** 安全回退到指定目标：紧邻上一条目就是目标则回退，否则 replace（不产生重复条目）。 */

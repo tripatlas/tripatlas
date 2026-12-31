@@ -29,6 +29,18 @@ function circleSpan(container: HTMLElement): number {
 }
 
 describe('示意图交互', () => {
+  it('选中地点后，点另一落点只切换选择，点地图空白才取消', () => {
+    const selected: string[] = [];
+    const { container } = render(
+      <SketchMap payload={PAYLOAD} spotKey="a" onSelectPlace={key => selected.push(key)}
+        onClearSpot={() => selected.push('')} />,
+    );
+    fireEvent.click(container.querySelector('circle[data-key="b"]')!);
+    expect(selected).toEqual(['b']);
+    fireEvent.click(screen.getByTestId('map-sketch-view'));
+    expect(selected).toEqual(['b', '']);
+  });
+
   it('提供瓦片平面与缩放按钮，放大后落点间距变大、复位后恢复', () => {
     const { container } = render(<SketchMap payload={PAYLOAD} />);
 

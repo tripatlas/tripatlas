@@ -22,7 +22,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties } from 'react';
 import type { MapPayload } from '@tripatlas/core/renderer';
 import type { PlaceCard, PopupPosition } from '@tripatlas/core/renderer';
-import { positionMapPopup, sanitizeHttpUrl } from '@tripatlas/core/renderer';
+import { hasMapPoint, mapEmptyText, positionMapPopup, sanitizeHttpUrl } from '@tripatlas/core/renderer';
 import {
   getMapAdapter,
   isMapConfigured,
@@ -68,7 +68,6 @@ export interface MapViewProps {
   /** 地图由每日卡片打开时，记住对应日期上的这一次到访。 */
   locatedStop?: StopRef;
   onViewStop?: (dayNo: number, key: string, nodeKey?: string) => void;
-  onEditStopCoords?: (key: string) => void;
   onReturnToTrip?: () => void;
   /** 浮层展开时复用跳转目录，不再并排放第二组站点。 */
   directory?: { expanded: boolean; selected?: StopRef; preview?: StopRef; select: (stop: StopRef) => void };
@@ -76,8 +75,9 @@ export interface MapViewProps {
   payload: MapPayload | null;
   /** 需要聚焦的地点 key。 */
   focusKeys?: string[];
-  /** 筛选生效但交集为空：地图区域直接给空态，不回退成全量。 */
+  /** 筛选要求可见集合为空，不回退成全量。 */
   empty?: boolean;
+  onClearFilter?: () => void;
   /** 渲染器当前的日期 / 费用类型筛选（降级示意图据此只画相关线段）。 */
   filter?: MapFilter;
   /** 单点聚焦（点击「看点」时传入地点 key）。 */
@@ -112,6 +112,7 @@ export function MapView(props: MapViewProps): JSX.Element {
     payload,
     focusKeys = EMPTY_KEYS,
     empty = false,
+    onClearFilter,
     filter,
     spotKey = '',
     activeSegmentId = '',
@@ -125,6 +126,14 @@ export function MapView(props: MapViewProps): JSX.Element {
     onPickPoint,
     onPickUnavailable,
   } = props;
+  const filtered = empty || Boolean(filter?.day_no || filter?.mode || Array.isArray(filter?.days));
+  const visibleKeys = filtered ? focusKeys : undefined;
+  const visiblePlaces = useMemo(() => {
+    const wanted = visibleKeys && new Set(visibleKeys);
+    return empty ? [] : payload?.places.filter(place => !wanted || wanted.has(place.key)) ?? [];
+  }, [payload, visibleKeys, empty]);
+  const emptyText = payload ? mapEmptyText(visiblePlaces, filter) : '暂无地点数据';
+  const unlocatedCount = visiblePlaces.filter(place => !hasMapPoint(place)).length;
   const anchorKey = route.current?.key ?? spotKey;
   const stageRef = useRef<HTMLDivElement | null>(null);
   const previewRef = useRef(route.previewKey);
@@ -140,16 +149,15 @@ export function MapView(props: MapViewProps): JSX.Element {
   payloadRef.current = payload;
   const geometryKey = useMemo(() => {
     if (!payload) return '';
-    const hasPoint = (point: { lat?: number; lng?: number }): boolean =>
-      typeof point.lat === 'number' && typeof point.lng === 'number';
     return JSON.stringify({
       places: payload.places
-        .filter(hasPoint)
+        .filter(hasMapPoint)
         .map((place) => [place.key, place.lat, place.lng]),
       segments: payload.segments
-        .filter((segment) => hasPoint(segment.from) && hasPoint(segment.to))
+        .filter((segment) => hasMapPoint(segment.from) && hasMapPoint(segment.to))
         .map((segment) => [
           segment.id,
+          segment.day_no,
           segment.mode,
           segment.from_key,
           segment.to_key,
@@ -172,6 +180,8 @@ export function MapView(props: MapViewProps): JSX.Element {
   activeIdRef.current = activeSegmentId;
   const filterRef = useRef<MapFilter | undefined>(filter);
   filterRef.current = filter;
+  const visibleKeysRef = useRef(visibleKeys);
+  visibleKeysRef.current = visibleKeys;
   focusRef.current = { focusKeys, spotKey, activeSegmentId, payload };
   /** 用户主动关闭看板时置位：仅清除聚焦，不把镜头拉回全览。 */
   const closeIntentRef = useRef(false);
@@ -249,13 +259,8 @@ export function MapView(props: MapViewProps): JSX.Element {
   useEffect(() => {
     const container = containerRef.current;
     const currentPayload = payloadRef.current;
-    if (!container || !currentPayload || empty) {
+    if (!container || !currentPayload) {
       setOnline(false);
-      if (empty) {
-        setDegraded(true);
-        setReason('示意图');
-        setRetrying(false);
-      }
       return undefined;
     }
     const adapter = getMapAdapter();
@@ -278,7 +283,7 @@ export function MapView(props: MapViewProps): JSX.Element {
     void adapter
       .createMap(container, currentPayload, selectPlace, selectSegment, route.enabled
         ? (key) => { if (!pickRef.current.picking) previewRef.current(key); }
-        : undefined)
+        : undefined, () => ({ filter: filterRef.current ?? null, placeKeys: visibleKeysRef.current }))
       .then((instance) => {
         if (cancelled) {
           instance?.destroy();
@@ -293,7 +298,7 @@ export function MapView(props: MapViewProps): JSX.Element {
         }
         instanceRef.current = instance;
         // 首次建图时把当前筛选/看点视野补上：focus effect 不依赖 ref 变化。
-        instance.applyFilter?.(filterRef.current ?? null);
+        instance.applyFilter?.(filterRef.current ?? null, visibleKeysRef.current);
         instance.setActiveSegment?.(activeIdRef.current || null);
         const current = focusRef.current;
         const activeKeys = focusKeysForSegment(current.activeSegmentId, current.payload);
@@ -325,7 +330,7 @@ export function MapView(props: MapViewProps): JSX.Element {
       instanceRef.current = null;
       setOnline(false);
     };
-  }, [geometryKey, enableMap, retryNonce, empty]);
+  }, [geometryKey, enableMap, retryNonce]);
 
   /**
    * 坐标拾取模式：在线地图就绪且适配器支持 `setPickMode` 时进入拾取会话
@@ -337,7 +342,7 @@ export function MapView(props: MapViewProps): JSX.Element {
     const reportUnavailable = (): void => {
       pickRef.current.onPickUnavailable?.();
     };
-    if (degraded || empty || !payloadRef.current || !enableMap) {
+    if (degraded || !payloadRef.current || !enableMap) {
       reportUnavailable();
       return undefined;
     }
@@ -361,7 +366,7 @@ export function MapView(props: MapViewProps): JSX.Element {
       pickSessionRef.current = null;
       session.close();
     };
-  }, [picking, degraded, online, instanceNonce, geometryKey, enableMap, empty]);
+  }, [picking, degraded, online, instanceNonce, geometryKey, enableMap]);
 
   /** 同步拾取中的临时标记（与适配器点击落点同坐标时不重复创建）。 */
   const pickMarkerLat = pickMarker?.lat;
@@ -409,6 +414,11 @@ export function MapView(props: MapViewProps): JSX.Element {
    */
   const canRetry = enableMap && isMapConfigured();
 
+  /** 筛选必须先于取景：新焦点可能是刚恢复的落点。 */
+  useEffect(() => {
+    instanceRef.current?.applyFilter?.(filter ?? null, visibleKeys);
+  }, [filter, visibleKeys, degraded]);
+
   /**
    * 聚焦请求（空数组 = 回到全程视野；单点看点优先于筛选）。
    * 用户点关闭按钮清掉看点时保留当前视野；筛选/日期变化仍会重新聚焦。
@@ -420,17 +430,12 @@ export function MapView(props: MapViewProps): JSX.Element {
       if (!spotKey) return;
     }
     instanceRef.current?.focus(focusTarget());
-  }, [focusKeys, spotKey, activeSegmentId, geometryKey, route.reset]);
+  }, [focusKeys, spotKey, activeSegmentId, geometryKey, filter, route.reset]);
 
   /** 选中段同步到在线地图（保留方式色，加粗/光晕/淡化其余线段）。 */
   useEffect(() => {
     instanceRef.current?.setActiveSegment?.(activeSegmentId || null, route.adjacent);
   }, [activeSegmentId, degraded, instanceNonce, geometryKey, route.adjacent]);
-
-  /** 筛选变化：真实底图与降级示意图一样，都收敛可见路段。 */
-  useEffect(() => {
-    instanceRef.current?.applyFilter?.(filter ?? null);
-  }, [filter, degraded]);
 
   /** 记录地图容器尺寸，供看板贴边与翻转判断。 */
   useEffect(() => {
@@ -452,7 +457,7 @@ export function MapView(props: MapViewProps): JSX.Element {
       observer?.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [geometryKey, empty, degraded, route.enabled]);
+  }, [geometryKey, degraded, route.enabled]);
 
   /** 在线地图：读取标记的投影坐标，并跟随拖动/缩放更新。 */
   useEffect(() => {
@@ -476,7 +481,7 @@ export function MapView(props: MapViewProps): JSX.Element {
       stopWatch?.();
       window.removeEventListener('resize', update);
     };
-  }, [degraded, anchorKey, instanceNonce, geometryKey, handleAnchorChange]);
+  }, [degraded, anchorKey, instanceNonce, geometryKey, filter, visibleKeys, handleAnchorChange]);
 
   /** 信息卡渲染后测量实际尺寸，用于首次摆放即贴边不溢出。 */
   useLayoutEffect(() => {
@@ -586,14 +591,6 @@ export function MapView(props: MapViewProps): JSX.Element {
     );
   }
 
-  if (empty && !route.enabled) {
-    return (
-      <div className="ta-map-fallback" data-testid="map-fallback" data-empty="true">
-        <div className="ta-map-fallback__head">当前筛选下没有可画的地点</div>
-      </div>
-    );
-  }
-
   /** 「重新加载地图」按钮（降级条内，小号；沿用降级条既有 class，不引新设计变量）。 */
   const retryButton = canRetry ? (
     <button
@@ -629,12 +626,21 @@ export function MapView(props: MapViewProps): JSX.Element {
           background: online ? 'var(--surface-2)' : 'transparent',
         }}
       />
-      {!degraded && !online ? (
+      {!degraded && (!online || Boolean(emptyText && !picking)) ? (
         // 在线地图初始化期间只显示中性加载占位，不再先铺示意图瓦片再闪切成在线地图。
-        <div className="ta-map-pending-viz" aria-hidden="true">
-          <div className="ta-map-loading" data-testid="map-loading">
-            正在加载地图…
-          </div>
+        <div className="ta-map-pending-viz" aria-hidden={emptyText && !picking ? undefined : true}
+          style={emptyText && !picking ? { zIndex: 2, pointerEvents: 'auto' } : undefined}>
+          {emptyText && !picking ? (
+            <div className="ta-map-fallback" data-testid="map-fallback" data-empty="true" role="status">
+              <div className="ta-map-fallback__head">{emptyText}</div>
+              {onClearFilter ? <button type="button" className="ta-map-degraded__switch" onClick={onClearFilter}>清除筛选</button> : null}
+            </div>
+          ) : <div className="ta-map-loading" data-testid="map-loading">正在加载地图…</div>}
+        </div>
+      ) : null}
+      {online && !degraded && !emptyText && unlocatedCount > 0 && !picking ? (
+        <div className="ta-map-degraded__bar" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2 }}>
+          <span className="ta-map-degraded__reason">另有 {unlocatedCount} 个地点暂无坐标</span>
         </div>
       ) : null}
       {/* 重试期间：降级条浮在底图上方（`#map` 是 position:relative），只换按钮文案与可点状态 */}
@@ -667,6 +673,8 @@ export function MapView(props: MapViewProps): JSX.Element {
             reset={route.reset}
             onPreviewPlace={route.enabled ? route.previewKey : undefined}
             focusKeys={focusKeys}
+            empty={empty}
+            onClearFilter={onClearFilter}
             activeSegmentId={activeSegmentId}
             {...(filter ? { filter } : {})}
             {...(spotKey ? { spotKey } : {})}
@@ -690,7 +698,7 @@ export function MapView(props: MapViewProps): JSX.Element {
         style={route.enabled ? undefined : { display: 'contents' }}
         ref={stageRef}
       >
-        {empty ? <div className="ta-map-fallback">当前筛选下没有可画的地点</div> : stage}
+        {stage}
       </div>
       {route.controls(infoCard && route.pinned && placeCard && (
         placeCard.badges.length || placeCard.fields.length || safeLinkHref

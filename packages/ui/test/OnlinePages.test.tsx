@@ -337,7 +337,7 @@ describe('在线共享页面通过注入服务完成用例', () => {
     expect(acceptInvitation).toHaveBeenNthCalledWith(2, 'invitation-b');
   });
 
-  it('计划列表通过注入服务加载、删除后可撤销恢复', async () => {
+  it('删除后打开回收站即清除提示，恢复计划并关闭后不再重放', async () => {
     const plan = {
       id: 'p1',
       title: '成都四日',
@@ -352,7 +352,10 @@ describe('在线共享页面通过注入服务完成用例', () => {
       budget_estimate_yuan: 19350,
     };
     const services = makeServices({
-      plans: { listPlans: vi.fn(async () => [plan]) },
+      plans: {
+        listPlans: vi.fn().mockResolvedValueOnce([plan]).mockResolvedValueOnce([]).mockResolvedValue([plan]),
+        listDeletedPlans: vi.fn(async () => [{ id: plan.id, title: plan.title, deleted_at: '2026-05-01T00:00:00.000Z' }]),
+      },
     });
     render(
       <OnlineServicesProvider services={services}>
@@ -372,8 +375,15 @@ describe('在线共享页面通过注入服务完成用例', () => {
     fireEvent.click(await screen.findByTestId('plan-delete'));
     fireEvent.click(screen.getByTestId('plan-delete-confirm'));
     await waitFor(() => expect(services.plans.deletePlan).toHaveBeenCalledWith('p1'));
-    fireEvent.click(await screen.findByText('撤销'));
+    expect(await screen.findByText('已移入回收站')).toBeTruthy();
+    expect(screen.queryByTestId('plan-card-p1')).toBeNull();
+    fireEvent.click(screen.getByTestId('plan-recycle-bin'));
+    expect(screen.queryByText('已移入回收站')).toBeNull();
+    fireEvent.click(await screen.findByTestId('recycle-restore-p1'));
     await waitFor(() => expect(services.plans.restorePlan).toHaveBeenCalledWith('p1'));
+    fireEvent.click(screen.getByTestId('recycle-bin-close'));
+    expect(await screen.findByTestId('plan-card-p1')).toBeTruthy();
+    expect(screen.queryByText('已移入回收站')).toBeNull();
   });
 
   it('计划列表快速加载时不闪骨架，慢加载时延迟展示骨架', async () => {
@@ -481,7 +491,7 @@ describe('在线共享页面通过注入服务完成用例', () => {
     expect(screen.getByTestId('plan-recycle-bin')).toBeTruthy();
   });
 
-  it('删除撤销提示不会超时，恢复失败仍可重试并恢复计划', async () => {
+  it('删除提示两秒后消失，回收站恢复失败仍可重试并恢复计划', async () => {
     vi.useFakeTimers();
     try {
       const plan = {
@@ -500,7 +510,9 @@ describe('在线共享页面通过注入服务完成用例', () => {
       const deletePlan = vi.fn(async () => undefined);
       const restorePlan = vi.fn(async () => undefined).mockRejectedValueOnce(new Error('暂时无法恢复'));
       const services = makeServices({
-        plans: { listPlans: vi.fn(async () => [plan]), deletePlan, restorePlan },
+        plans: { listPlans: vi.fn(async () => [plan]), deletePlan, restorePlan,
+          listDeletedPlans: vi.fn(async () => [{ id: plan.id, title: plan.title, deleted_at: '2026-05-01T00:00:00.000Z' }]),
+        },
       });
       render(
         <OnlineServicesProvider services={services}>
@@ -523,31 +535,29 @@ describe('在线共享页面通过注入服务完成用例', () => {
         await Promise.resolve();
       });
       expect(deletePlan).toHaveBeenCalledWith('p1');
-      const notice = screen.getByText('计划已删除').closest<HTMLElement>('[role="status"]')!;
+      const notice = screen.getByText('已移入回收站').closest<HTMLElement>('[role="status"]')!;
       expect(document.getElementById('ta-floating-layer')?.contains(notice)).toBe(true);
 
-      await act(async () => {
-        vi.advanceTimersByTime(60_000);
-        await Promise.resolve();
-      });
-      expect(screen.getByText('计划已删除')).toBeTruthy();
+      expect(within(notice).queryByRole('button', { name: '撤销' })).toBeNull();
+      act(() => vi.advanceTimersByTime(1999));
+      expect(screen.getByText('已移入回收站')).toBeTruthy();
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.queryByText('已移入回收站')).toBeNull();
       expect(restorePlan).not.toHaveBeenCalled();
-
+      await act(async () => { fireEvent.click(screen.getByTestId('plan-recycle-bin')); });
       await act(async () => {
-        fireEvent.click(within(notice).getByRole('button', { name: '撤销' }));
+        fireEvent.click(screen.getByTestId('recycle-restore-p1'));
       });
       expect(restorePlan).toHaveBeenCalledWith('p1');
       expect(screen.getByRole('alert').textContent).toContain('暂时无法恢复');
       act(() => vi.advanceTimersByTime(60_000));
       expect(screen.getByRole('alert').textContent).toContain('暂时无法恢复');
-      fireEvent.click(screen.getByRole('button', { name: '关闭删除或恢复错误提示' }));
-      expect(screen.queryByText('暂时无法恢复')).toBeNull();
-
       await act(async () => {
-        fireEvent.click(within(notice).getByRole('button', { name: '撤销' }));
+        fireEvent.click(screen.getByTestId('recycle-restore-p1'));
       });
       expect(restorePlan).toHaveBeenCalledTimes(2);
-      expect(screen.queryByText('计划已删除')).toBeNull();
+      expect(screen.queryByText('暂时无法恢复')).toBeNull();
+      expect(screen.getByTestId('recycle-bin-empty')).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }

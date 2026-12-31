@@ -46,6 +46,7 @@ describe('分享页的筛选联动', () => {
 
   it('费用日期 / 类型筛选会重渲染费用明细与汇总', () => {
     mountExportedHtml();
+    document.querySelector<HTMLInputElement>('#tab-cost')!.click();
     const trip = buildReferenceTrip();
     const rowCount = (): number =>
       document.querySelectorAll('#costdetail .costitem').length;

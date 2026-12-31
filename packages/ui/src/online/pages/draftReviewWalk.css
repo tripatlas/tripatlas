@@ -13,7 +13,7 @@
 .ta-review-walk p { white-space: pre-line; }
 .ta-review-walk__note { border-inline-start: 3px solid currentColor; padding-inline-start: .75rem; }
 .ta-review-walk__return { position: sticky; top: 0; z-index: 23; padding: .5rem; background: var(--bg); }
-.ta-workspace .ta-review-tabs:has(~ .ta-review-walk__return) { position: static; }
+.ta-workspace__compare:has(.ta-review-walk__return) :is(.ta-workspace__compare-head, .ta-review-tabs) { position: static; }
 .ta-workspace .ta-review-walk__return ~ #draft-compare-panel .ta-itinerary-nav { top: 50px; }
 .ta-review-walk__return ~ #draft-compare-panel .ta-draft-changed { scroll-margin-top: 120px; }
 @media (max-width: 768px) {

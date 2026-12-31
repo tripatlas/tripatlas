@@ -46,6 +46,7 @@ describe('费用筛选联动（日期 / 类型）', () => {
   it('日期筛选：4 格汇总、明细、分类汇总与事件 days 同源一致', async () => {
     const { container } = render(<TripSurface data={trip} enableMap={false} />);
     const host = container.querySelector<HTMLElement>('.trip-render-host')!;
+    fireEvent.click(host.querySelector<HTMLInputElement>('input[data-tab-key="tab-cost"]')!);
     const events: TripFilterDetail[] = [];
     host.addEventListener('trip:filter', (event) => {
       events.push((event as CustomEvent<TripFilterDetail>).detail);
@@ -73,6 +74,7 @@ describe('费用筛选联动（日期 / 类型）', () => {
   it('类型筛选与日期取交集；切换日期不覆盖已选类型', async () => {
     const { container } = render(<TripSurface data={trip} enableMap={false} />);
     const host = container.querySelector<HTMLElement>('.trip-render-host')!;
+    fireEvent.click(host.querySelector<HTMLInputElement>('input[data-tab-key="tab-cost"]')!);
     const day1 = trip.days[0]!.day_no;
     const category = '餐饮';
     expect(
@@ -127,6 +129,7 @@ describe('费用筛选联动（日期 / 类型）', () => {
 
     const { container } = render(<TripSurface data={trip} enableMap={false} />);
     const host = container.querySelector<HTMLElement>('.trip-render-host')!;
+    fireEvent.click(host.querySelector<HTMLInputElement>('input[data-tab-key="tab-cost"]')!);
     const events: TripFilterDetail[] = [];
     host.addEventListener('trip:filter', (event) => {
       events.push((event as CustomEvent<TripFilterDetail>).detail);
@@ -158,6 +161,7 @@ describe('费用筛选联动（日期 / 类型）', () => {
   it('切走子 Tab 再回来：筛选状态与内容保持一致', () => {
     const { container } = render(<TripSurface data={trip} enableMap={false} />);
     const host = container.querySelector<HTMLElement>('.trip-render-host')!;
+    fireEvent.click(host.querySelector<HTMLInputElement>('input[data-tab-key="tab-cost"]')!);
     const day2 = trip.days[1]!.day_no;
     fireEvent.click(host.querySelector<HTMLButtonElement>(`#costdaybar button[data-cday="${day2}"]`)!);
 

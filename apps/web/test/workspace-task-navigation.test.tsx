@@ -1,5 +1,5 @@
 /**
- * 任务页导航契约：生成行程页 URL 同步、路由外表单恢复与任务返回条。
+ * 任务页导航契约：生成行程页 URL 同步、路由外表单恢复与来源返回。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -101,14 +101,16 @@ describe('TemplatePage 任务页状态与 URL', () => {
     });
   });
 
-  it('从计划任务进入时显示任务返回条，点击返回回到来源行程', async () => {
+  it('从计划任务进入时只有一个标明来源的页头返回按钮，点击回到来源行程', async () => {
     renderTemplate({
       pathname: '/templates',
       search: '?plan=plan_edit',
       state: { returnTo: '/plans/plan_edit/itinerary', returnKey: 'return-key-1' },
     });
-    expect(await screen.findByTestId('task-return-bar')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('task-return-button'));
+    await screen.findByRole('heading', { name: '生成行程' });
+    const back = screen.getByRole('button', { name: /^返回/ });
+    expect(back.getAttribute('aria-label')).toBe('返回行程');
+    fireEvent.click(back);
     await waitFor(() =>
       expect(screen.getByTestId('task-location').textContent).toBe('/plans/plan_edit/itinerary'),
     );

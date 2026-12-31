@@ -15,6 +15,8 @@ import { createPortal } from 'react-dom';
 import { DayFilterChips } from './DayFilterChips.js';
 import {
   mapDirectory,
+  selectMapScope,
+  type MapDataFilter,
   type MapDirectoryEntry,
   type MapPayload,
 } from '@tripatlas/core/renderer';
@@ -35,11 +37,9 @@ import {
 } from './coords/coordinateTargets.js';
 
 /** 浮层筛选条件（与渲染器筛选态 / 地图筛选共用字段）。 */
-export interface TripMapOverlayFilter {
-  day_no?: number;
+export interface TripMapOverlayFilter extends MapDataFilter {
   cost_day_no?: number;
   category?: string;
-  days?: number[];
 }
 
 /** 全屏地图浮层属性。 */
@@ -49,6 +49,7 @@ export interface TripMapOverlayProps extends Pick<MapViewProps, 'itineraryDays' 
   filter: TripMapOverlayFilter;
   focusKeys: string[];
   empty: boolean;
+  onClearFilter?: () => void;
   spotKey: string;
   /** 当前选中的交通段 id（与目录条目 segment_id 对应）。 */
   activeSegmentId?: string;
@@ -130,6 +131,7 @@ export function TripMapOverlay({
   filter,
   focusKeys,
   empty,
+  onClearFilter,
   spotKey,
   activeSegmentId = '',
   placeCard,
@@ -158,10 +160,12 @@ export function TripMapOverlay({
   const [preview, setPreview] = useState<StopRef>();
   const [collapsed, setCollapsed] = useState(false);
   const effectiveCollapsed = collapsible && collapsed;
-  /** 浮层自己的日期视图：初始继承外层当前日期，切换只影响浮层，不回写外层。 */
-  const [dayFilter, setDayFilter] = useState<number>(() =>
-    enableDayFilter ? initialDay ?? filter.day_no ?? 0 : 0,
+  /** 浮层独立日筛仅在行程模式生效。外层日期变化后，未再选过时继承最新外层日期。 */
+  const [localDay, setLocalDay] = useState<{ day: number; source: number } | null>(() =>
+    enableDayFilter && initialDay != null ? { day: initialDay, source: filter.day_no ?? 0 } : null,
   );
+  const sourceDay = filter.day_no ?? 0;
+  const dayFilter = localDay?.source === sourceDay ? localDay.day : sourceDay;
   const itinerary = picking ? undefined : itineraryDays;
   const pinned = itinerary ? locatedStop ?? selected : selected ?? locatedStop;
   const onCloseRef = useRef(onClose);
@@ -170,9 +174,9 @@ export function TripMapOverlay({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const pushedRef = useRef(false);
 
-  /** 浮层内日期筛选不继承费用筛选（费用日期/类型交叉范围与按天视图不同语义）。 */
+  /** 预算范围优先；行程浮层日期不回写行程页日期。 */
   const effectiveFilter: TripMapOverlayFilter = useMemo(() => {
-    if (!enableDayFilter) return filter;
+    if (!enableDayFilter || Array.isArray(filter.days)) return filter;
     return dayFilter > 0 ? { day_no: dayFilter } : {};
   }, [enableDayFilter, filter, dayFilter]);
 
@@ -189,26 +193,17 @@ export function TripMapOverlay({
    * 浮层内切日期后的聚焦范围与空态：只按本地日期重算，不沿用外层筛选 keys，
    * 否则切到别的天后镜头仍框着外层那天的地点。
    */
-  const localView = useMemo<{ focusKeys: string[]; empty: boolean }>(() => {
-    if (!enableDayFilter) return { focusKeys, empty };
-    if (dayFilter <= 0) return { focusKeys: [], empty: false };
-    const keys: string[] = [];
-    const seen = new Set<string>();
-    const push = (key: string): void => {
-      if (key && !seen.has(key)) {
-        seen.add(key);
-        keys.push(key);
-      }
-    };
-    for (const segment of payload.segments) {
-      if (segment.day_no !== dayFilter) continue;
-      push(segment.from_key);
-      push(segment.to_key);
-    }
-    const day = (data.days ?? []).find((item) => item.day_no === dayFilter);
-    for (const key of day?.place_keys ?? []) push(key);
-    return { focusKeys: keys, empty: keys.length === 0 };
-  }, [enableDayFilter, dayFilter, payload.segments, data.days, focusKeys, empty]);
+  const mapScope = useMemo(() => selectMapScope(data, payload, effectiveFilter), [data, payload, effectiveFilter]);
+  const localView = !enableDayFilter || Array.isArray(filter.days) ? { focusKeys, empty } : {
+    focusKeys: mapScope.keys,
+    empty: dayFilter > 0 && mapScope.places.length === 0,
+  };
+  const visibleSpot = !spotKey || mapScope.places.some(place => place.key === spotKey);
+  const visibleSegment = !activeSegmentId || mapScope.segments.some(segment => segment.id === activeSegmentId);
+  useEffect(() => {
+    if (!visibleSpot) onClearSpot();
+    if (!visibleSegment) onSelectSegment('');
+  }, [visibleSpot, visibleSegment, onClearSpot, onSelectSegment]);
 
   /** 列表数据与当前筛选一致，顺序与日卡片一致。 */
   const entries = useMemo(() => mapDirectory(data, effectiveFilter), [data, effectiveFilter]);
@@ -319,7 +314,7 @@ export function TripMapOverlay({
   /** 浮层内切日期：清掉当前选中段与景点，镜头交给新的本地日期范围。 */
   const changeDayFilter = (nextDay: number): void => {
     if (nextDay === dayFilter) return;
-    setDayFilter(nextDay);
+    setLocalDay({ day: nextDay, source: sourceDay });
     setPreview(undefined);
     setSelected(undefined);
     onSelectSegment('');
@@ -553,9 +548,10 @@ export function TripMapOverlay({
           payload={payload}
           focusKeys={localView.focusKeys}
           empty={localView.empty}
+          onClearFilter={enableDayFilter && !Array.isArray(filter.days) ? (dayFilter ? () => changeDayFilter(0) : undefined) : onClearFilter}
           filter={effectiveFilter}
-          spotKey={spotKey}
-          activeSegmentId={activeSegmentId}
+          spotKey={visibleSpot ? spotKey : ''}
+          activeSegmentId={visibleSegment ? activeSegmentId : ''}
           placeCard={placeCard}
           onClearSpot={onClearSpot}
           onSelectPlace={onSelectPlace}

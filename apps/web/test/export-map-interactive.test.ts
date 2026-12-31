@@ -272,6 +272,7 @@ describe('渲染产物的真实加载顺序', () => {
       expect(before).toBeGreaterThan(1);
 
       // 费用类型：导出地图必须自己把 category 映射到相关日期（没有宿主可用）。
+      doc.querySelector<HTMLInputElement>('#tab-cost')!.click();
       const chip = doc.querySelector<HTMLButtonElement>(
         '#costtypebar button[data-ctype]:not([data-ctype=""])',
       );
@@ -291,6 +292,8 @@ describe('渲染产物的真实加载顺序', () => {
       expect(lineCount()).toBeLessThanOrEqual(before);
 
       // 看点 → 看板与聚焦；当日交通 → 路段高亮。
+      doc.querySelector<HTMLInputElement>('#tab-trip')!.click();
+      expect(lineCount()).toBe(before);
       const spot = doc.querySelector<HTMLElement>('.spot[data-key]');
       expect(spot).not.toBeNull();
       spot!.click();

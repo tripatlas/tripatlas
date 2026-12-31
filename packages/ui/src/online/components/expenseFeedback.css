@@ -1,0 +1,24 @@
+.ta-ledger__table tbody tr[data-expense-highlight],
+.ta-ledger__bill[data-expense-highlight],
+.ta-rec__bill[data-expense-highlight] {
+  --expense-highlight: color-mix(in srgb, var(--accent) 14%, var(--card));
+  animation: ta-expense-highlight 2s ease-in-out both;
+}
+
+/* 只淡入淡出底色和侧边标记，不改变账单文字、控件或焦点的可见度。 */
+@keyframes ta-expense-highlight {
+  14%, 60% {
+    background-color: var(--expense-highlight);
+    box-shadow: inset 3px 0 var(--accent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ta-ledger__table tbody tr[data-expense-highlight],
+  .ta-ledger__bill[data-expense-highlight],
+  .ta-rec__bill[data-expense-highlight] {
+    animation: none;
+    background-color: var(--expense-highlight);
+    box-shadow: inset 3px 0 var(--accent);
+  }
+}

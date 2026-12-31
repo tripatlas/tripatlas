@@ -144,7 +144,7 @@ describe('编辑权限（itinerary:write）', () => {
     expect(container.querySelector('[data-testid="ti-edit-row-edit"]')).toBeNull();
   });
 
-  it('owner：坐标入口不依赖编辑态（手机地图目录随时可点，拾取时自动进入编辑）；取消编辑后仍在', async () => {
+  it('owner：浏览只定位，进入编辑后在卡片改坐标，退出编辑收起坐标入口', async () => {
     const trip = buildEditTripV1();
     trip.places.p2 = {
       ...trip.places.p2!,
@@ -160,22 +160,23 @@ describe('编辑权限（itinerary:write）', () => {
       />,
     );
 
-    // 仅查看态也显示坐标入口：手机上地图目录是唯一入口，不能因未进编辑态而整行失效。
-    expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull();
+    expect(container.querySelector('.ta-coord-overlay__btn')).toBeNull();
     const locateButtons = () => screen.getAllByRole('button', { name: '在地图上查看听松客栈' });
     const locate = locateButtons()[0]!;
     const row = locate.closest('.nodebody')!;
     expect(row.querySelector('[data-coord-overlay]')).toBeNull();
-    fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
-    expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull();
-    // 无改动时「取消」直接退出编辑态；渲染器重建 DOM 后叠加层异步补回坐标入口。
-    fireEvent.click(screen.getByTestId('itinerary-edit-cancel'));
-    await waitFor(() => expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull());
-    expect(locateButtons()[0]).toBe(locate);
     fireEvent.click(locate);
     expect(screen.getByLabelText('行程站点').textContent).toContain('听松客栈');
     expect(row.querySelector('[data-coord-overlay]')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '修改坐标' }));
+    expect(screen.queryByRole('button', { name: '修改坐标' })).toBeNull();
+    fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+    await waitFor(() => expect(row.querySelector('[data-coord-overlay]')).not.toBeNull());
+    expect(locate.hasAttribute('role')).toBe(false);
+    fireEvent.click(screen.getByTestId('itinerary-edit-cancel'));
+    await waitFor(() => expect(container.querySelector('.ta-coord-overlay__btn')).toBeNull());
+    expect(locateButtons()[0]).toBe(locate);
+    fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+    fireEvent.click(row.querySelector('[data-coord-overlay]')!);
     await waitFor(() => expect(screen.getByText(/修改坐标.*听松客栈/)).toBeTruthy());
   });
 });

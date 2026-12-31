@@ -8,7 +8,7 @@
  *   点图标 → 地图拾取 → 抽屉内确认条 → 写入 manual 坐标；
  * - 进入编辑态才显示行内编辑与坐标入口；仅查看 / 只读不显示坐标入口。
  */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   compileTrip,
@@ -243,9 +243,12 @@ async function savedMapButton(root: ParentNode, services: OnlineServices, key: s
       [key]: { coords: { precision: 'exact', source: 'manual' } },
     } } });
   });
-  const button = await screen.findByRole('button', { name: `在地图上查看${name}` });
-  expect(overlayButton(root, 'spot', key)).toBeNull();
-  return button;
+  return waitFor(() => {
+    const button = overlayButton(root, 'spot', key);
+    expect(button?.getAttribute('aria-label')).toBe('修改坐标');
+    expect(screen.queryByRole('button', { name: `在地图上查看${name}` })).toBeNull();
+    return button!;
+  });
 }
 
 async function enterEditMode(): Promise<void> {
@@ -451,8 +454,7 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
     );
     fireEvent.click(screen.getByTestId('coord-pick-confirm'));
     await waitFor(() => expect(screen.queryByTestId('coord-pick-bar')).toBeNull());
-    fireEvent.click(await savedMapButton(container, services, 'p2', '听松客栈'));
-    expect(await within(screen.getByLabelText('行程站点')).findByRole('button', { name: '修改坐标' })).toBeTruthy();
+    await savedMapButton(container, services, 'p2', '听松客栈');
     // 地图内改坐标确认即自动保存，不依赖外部「保存」：落库后无未保存改动，保存按钮保持禁用。
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
     expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
@@ -502,10 +504,10 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
     fireEvent.click(screen.getByTestId('coord-pick-confirm'));
 
     await waitFor(() => expect(screen.queryByTestId('coord-pick-bar')).toBeNull());
-    fireEvent.click(await savedMapButton(container, services, 'p1', '长水机场'));
+    const editStart = await savedMapButton(container, services, 'p1', '长水机场');
 
     // 再次打开起点确认坐标已更新，且再次进入时不再显示旧候选
-    fireEvent.click(await within(screen.getByLabelText('行程站点')).findByRole('button', { name: '修改坐标' }));
+    fireEvent.click(editStart);
     await screen.findByTestId('coord-pick-bar');
     expect(screen.getByTestId('coord-pick-old').textContent).toContain('25.620000, 100.120000');
     expect(screen.getByTestId('coord-pick-new').textContent).toBe('点击地图选择位置');

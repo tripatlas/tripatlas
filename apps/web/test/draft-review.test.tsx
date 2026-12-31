@@ -1,7 +1,7 @@
 /**
  * 草稿工作台核心行为：
  * - 头部信息 / 操作、默认仅查看、点「编辑」进入显式编辑会话（保存 / 取消 / 撤销重做，未保存离开确认）；
- * - 未编辑隐藏普通字段入口；地图坐标自动保存不依赖编辑态；
+ * - 未编辑隐藏行程字段和坐标编辑入口；坐标确认后独立自动保存；
  * - 对比默认基准行程、可切当前行程、逐项「去修改」回可编辑模式；
  * - 基准只在对比页顶部选择一次、无基准草稿、过期/已处理/无权限只读；
  * - 草稿地图入口、丢弃确认与读取失败重试；草稿内不出现记一笔/分享/存档与版本号。
@@ -321,11 +321,11 @@ describe('草稿工作台 · 头部与编辑行程', () => {
       expect(container.querySelector('.trip-render-host')?.getAttribute('data-ta-editing')).toBeNull(),
     );
     expect(container.querySelector('[data-testid="ti-edit-row-edit"]')).toBeNull();
-    // 坐标不再依赖外部编辑态：仅查看时地图/坐标入口也可直接改并自动保存。
-    expect(container.querySelector('[data-coord-overlay]')).not.toBeNull();
+    expect(container.querySelector('[data-coord-overlay]')).toBeNull();
 
     fireEvent.click(editToggle);
     await waitEditable(container);
+    expect(container.querySelector('[data-coord-overlay]')).not.toBeNull();
     // 与行程页共用同一套编辑工具栏：无「编辑/完成」切换，改为撤销重做图标 + 取消/保存文字按钮。
     expect(screen.queryByTestId('draft-edit-toggle')).toBeNull();
     expect(screen.queryByTestId('draft-edit-undo')).toBeNull();

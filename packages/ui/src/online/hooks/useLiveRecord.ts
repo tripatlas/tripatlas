@@ -244,7 +244,7 @@ export function liveRecordAmountCents(input: string): number | null {
 
 /** 记账结果（给 UI 显示的一句话）。 */
 export interface LiveRecordResult {
-  /** 有权查看完整明细时返回，用于就地查看，不依赖列表刷新顺序。 */
+  /** 有权查看完整明细时返回，用于按 id 定位刷新后的账单。 */
   saved?: Expense;
   /** 是否成功。 */
   ok: boolean;
@@ -329,6 +329,8 @@ export interface LiveRecord {
   spendOfGroup: (dayNo: number, slot: LiveSlot | undefined) => Spend;
   /** 账单集合（null = 尚未读取成功 / 读取失败，宿主据此决定是否渲染实际列）。 */
   expenses: Expense[] | null;
+  expensesLoading: boolean;
+  expensesError: Error | null;
   /** 重新拉取账单。 */
   reload: () => void;
   /** 给某个节点记一笔（写入 `Expense.node_key`）。 */
@@ -404,7 +406,7 @@ export function useLiveRecord(
     [session],
   );
   const members = memberResponse?.session === session ? memberResponse.items : null;
-  const { data: expenseResponse, reload } = useAsyncData(
+  const { data: expenseResponse, reload, loading: expensesLoading, error: expensesError } = useAsyncData(
     async () => ({ session, items: await services.expenses.listExpensesAll(planId) }),
     [session],
   );
@@ -750,6 +752,8 @@ export function useLiveRecord(
     spendOfDay,
     spendOfGroup,
     expenses,
+    expensesLoading,
+    expensesError,
     reload,
     record,
     recordDay,

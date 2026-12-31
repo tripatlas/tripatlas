@@ -2,7 +2,7 @@
  * 草稿工作台 · 应用流程：
  * - 打开应用弹层前先刷写待保存编辑；预览展示合并摘要；
  * - 冲突逐项选择（未解决禁用应用）、显式覆盖确认、无基准确认、相同内容禁用；
- * - 应用成功提示（工作台内联提示）+ 撤销 + 查看存档；无自动存档时不显示撤销；
+ * - 应用成功后回到行程显示轻提示，从存档面板找回应用前行程；
  * - 预览读取失败重试（只有一次初始预览请求）与应用失败提示。
  */
 import type { ReactNode } from 'react';
@@ -271,32 +271,20 @@ function ItineraryDestination(): JSX.Element {
       data-pathname={location.pathname}
       data-notice-count={notices.length}
       data-has-route-notice={routeNotice === undefined ? 'false' : 'true'}
-      data-undo-auto-archive-id={notice?.undoAutoArchiveId ?? ''}
     >
       <span data-testid="itinerary-destination-notice">{notice?.text ?? ''}</span>
-      {notice?.undoAutoArchiveId ? (
-        <span data-testid="itinerary-destination-undo-id">{notice.undoAutoArchiveId}</span>
-      ) : null}
     </div>
   );
 }
 
-async function expectItineraryNotice(undoAutoArchiveId: string): Promise<void> {
+async function expectItineraryNotice(text: string): Promise<void> {
   const destination = await screen.findByTestId('itinerary-destination');
   expect(destination.getAttribute('data-pathname')).toBe('/plans/plan_1/itinerary');
   expect(destination.getAttribute('data-has-route-notice')).toBe('false');
   await waitFor(() =>
     expect(destination.getAttribute('data-notice-count')).toBe('1'),
   );
-  expect(screen.getByTestId('itinerary-destination-notice').textContent).toBe(
-    undoAutoArchiveId ? '已应用到当前行程 · 已自动存档应用前内容' : '已应用到当前行程',
-  );
-  expect(destination.getAttribute('data-undo-auto-archive-id')).toBe(undoAutoArchiveId);
-  if (undoAutoArchiveId) {
-    expect(screen.getByTestId('itinerary-destination-undo-id').textContent).toBe(undoAutoArchiveId);
-  } else {
-    expect(screen.queryByTestId('itinerary-destination-undo-id')).toBeNull();
-  }
+  expect(screen.getByTestId('itinerary-destination-notice').textContent).toBe(text);
   expect(screen.queryByTestId('draft-workspace')).toBeNull();
 }
 
@@ -478,7 +466,7 @@ describe('应用草稿 · 预览与提交', () => {
         resolutions: { [CONFLICT.path]: 'draft' },
       }),
     );
-    await expectItineraryNotice('arch_auto_1');
+    await expectItineraryNotice('已应用到当前行程 · 已自动存档应用前内容');
   });
 
   it('草稿与当前行程没有差异时提示无需应用并禁用提交', async () => {
@@ -534,7 +522,7 @@ describe('应用草稿 · 预览与提交', () => {
     await waitFor(() =>
       expect(draftsApi.apply).toHaveBeenCalledWith('draft_1', { overwrite: true }),
     );
-    await expectItineraryNotice('arch_auto_1');
+    await expectItineraryNotice('已应用到当前行程 · 已自动存档应用前内容');
   });
 
   it('无基准草稿：需勾选确认整份替换后才能应用，提交带 overwrite', async () => {
@@ -559,7 +547,7 @@ describe('应用草稿 · 预览与提交', () => {
     await waitFor(() =>
       expect(draftsApi.apply).toHaveBeenCalledWith('draft_1', { overwrite: true }),
     );
-    await expectItineraryNotice('arch_auto_1');
+    await expectItineraryNotice('已应用到当前行程 · 已自动存档应用前内容');
   });
 
   it('首次生成且当前行程为空：提示第一份行程，无需勾选即可覆盖应用并提交 overwrite', async () => {
@@ -602,7 +590,7 @@ describe('应用草稿 · 预览与提交', () => {
     await waitFor(() =>
       expect(draftsApi.apply).toHaveBeenCalledWith('draft_1', { overwrite: true }),
     );
-    await expectItineraryNotice('arch_auto_1');
+    await expectItineraryNotice('已应用到当前行程 · 已自动存档应用前内容');
   });
 
   it('应用失败展示错误并保持弹层，可重试成功', async () => {
@@ -622,7 +610,7 @@ describe('应用草稿 · 预览与提交', () => {
     );
 
     fireEvent.click(screen.getByTestId('draft-apply-confirm'));
-    await expectItineraryNotice('arch_auto_1');
+    await expectItineraryNotice('已应用到当前行程 · 已自动存档应用前内容');
     expect(draftsApi.apply).toHaveBeenCalledTimes(2);
   });
 
@@ -644,27 +632,28 @@ describe('应用草稿 · 预览与提交', () => {
   });
 });
 
-describe('应用草稿 · 成功跳转、提示与撤销', () => {
-  it('应用成功跳转到当前行程，并通过路由状态提示已自动存档且可撤销、查看存档', async () => {
+describe('应用草稿 · 成功跳转、提示与自动存档', () => {
+  it('确认框说明自动存档恢复路径，成功后回到当前行程提示已自动存档', async () => {
     renderWorkspace();
     await openApplyDialog();
     await waitPreviewReady();
+    expect(screen.getByTestId('draft-apply-dialog').textContent).toContain('「存档 → 自动存档」');
     fireEvent.click(screen.getByTestId('draft-apply-confirm'));
 
-    await expectItineraryNotice('arch_auto_1');
+    await expectItineraryNotice('已应用到当前行程 · 已自动存档应用前内容');
     expect(draftsApi.apply).toHaveBeenCalledWith('draft_1', {});
     expect(screen.queryByTestId('draft-apply-dialog')).toBeNull();
     expect(screen.queryByTestId('draft-apply-open')).toBeNull();
   });
 
-  it('应用结果没有自动存档时提示仍在但不可撤销', async () => {
+  it('应用结果没有自动存档时不声称已存档', async () => {
     vi.mocked(draftsApi.apply).mockResolvedValue(makeApplyResult({ auto_archive_id: null }));
     renderWorkspace();
     await openApplyDialog();
     await waitPreviewReady();
     fireEvent.click(screen.getByTestId('draft-apply-confirm'));
 
-    await expectItineraryNotice('');
+    await expectItineraryNotice('已应用到当前行程');
     expect(draftsApi.apply).toHaveBeenCalledWith('draft_1', {});
   });
 
@@ -680,54 +669,43 @@ describe('应用草稿 · 成功跳转、提示与撤销', () => {
     expect(screen.queryByTestId('itinerary-apply-undo')).toBeNull();
   });
 
-  it('真实计划工作区中应用草稿回到行程后只显示一个相同提示框', async () => {
+  it('应用后只显示一条 3 秒提示，无业务动作，且可从自动存档恢复应用前内容', async () => {
+    const archive = {
+      ...makeVersion('arch_auto_1', 0, makeTrip()),
+      archive_kind: 'auto' as const,
+      archive_trigger: 'draft_apply' as const,
+    };
+    vi.mocked(draftsApi.apply).mockImplementationOnce(async () => {
+      vi.mocked(archivesApi.list).mockResolvedValue([archive]);
+      vi.mocked(getActiveItinerary).mockResolvedValue(makeVersion('iv_8', 8, draftTrip()));
+      return makeApplyResult();
+    });
+    vi.mocked(restoreArchive).mockImplementationOnce(async () => {
+      const restored = makeVersion('iv_9', 9, makeTrip());
+      vi.mocked(getActiveItinerary).mockResolvedValue(restored);
+      return { version: restored, auto_archive_id: 'before_restore' };
+    });
     renderRealWorkspace();
     await openApplyDialog();
     await waitPreviewReady();
-    fireEvent.click(screen.getByTestId('draft-apply-confirm'));
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(screen.getByTestId('draft-apply-confirm')); });
+    const notice = screen.getByTestId('itinerary-apply-notice');
+    expect(notice.textContent).toBe('已应用到当前行程 · 已自动存档应用前内容');
+    expect(notice.querySelectorAll('a, button')).toHaveLength(1);
+    expect(notice.querySelector('button')?.getAttribute('aria-label')).toBe('关闭提示');
+    act(() => { vi.advanceTimersByTime(2999); });
+    expect(screen.getByTestId('itinerary-apply-notice')).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(screen.queryByTestId('itinerary-apply-notice')).toBeNull();
+    vi.useRealTimers();
 
-    await waitFor(() => expect(draftsApi.apply).toHaveBeenCalledWith('draft_1', {}));
-    await waitFor(() => expect(screen.queryByTestId('draft-workspace')).toBeNull());
-    expect(await screen.findAllByTestId('itinerary-apply-notice')).toHaveLength(1);
-    expect(screen.getAllByTestId('itinerary-apply-undo')).toHaveLength(1);
-    expect(screen.getByTestId('itinerary-apply-notice').textContent).toContain(
-      '已应用到当前行程 · 已自动存档应用前内容',
-    );
-    fireEvent.click(screen.getByTestId('itinerary-apply-undo'));
-    expect(await screen.findByText('已撤销应用，当前行程已恢复到应用前内容')).toBeTruthy();
-    expect(restoreArchive).toHaveBeenCalledWith(PLAN.id, 'arch_auto_1');
-  });
-
-  it.each(['面板', '预览', '同内容预览'])('应用草稿后从%s恢复存档，工作区只撤销最近的有效变更', async (entry) => {
-    const archive = { ...makeVersion('arc_named', 1, makeTrip()), archive_kind: 'named' as const, archive_name: '初稿' };
-    vi.mocked(archivesApi.list).mockResolvedValue([archive]);
-    vi.mocked(getVersionDetail).mockResolvedValue(archive);
-    const identical = entry === '同内容预览';
-    vi.mocked(restoreArchive).mockResolvedValueOnce({ version: archive, auto_archive_id: identical ? null : 'before_restore' });
-    renderRealWorkspace();
-    await openApplyDialog();
-    await waitPreviewReady();
-    fireEvent.click(screen.getByTestId('draft-apply-confirm'));
-    fireEvent.click(await screen.findByTestId('itinerary-apply-view-archives'));
-    if (entry === '面板') {
-      fireEvent.click(await screen.findByTestId('archive-restore-arc_named'));
-      fireEvent.click(await screen.findByTestId('archive-restore-confirm'));
-      await screen.findByTestId('archives-undo-restore');
-      expect(screen.queryByTestId('itinerary-apply-undo')).toBeNull();
-      fireEvent.click(screen.getByTestId('archives-close'));
-    } else {
-      fireEvent.click(await screen.findByTestId('archive-view-arc_named'));
-      fireEvent.click(await screen.findByTestId('archive-preview-restore'));
-      fireEvent.click(await screen.findByTestId('archive-preview-restore-confirm'));
-      await waitFor(() => expect(screen.queryByTestId('archive-preview-page')).toBeNull());
-      await screen.findByTestId('archives-open');
-    }
-    if (identical) expect(await screen.findByText('当前行程与该存档一致，无需恢复')).toBeTruthy();
-    expect((await screen.findByTestId('itinerary-apply-notice')).textContent).toContain(
-      identical ? '已应用到当前行程' : '已恢复为存档「初稿」',
-    );
-    fireEvent.click(screen.getByTestId('itinerary-apply-undo'));
-    expect(await screen.findByText(identical ? '已撤销应用，当前行程已恢复到应用前内容' : '已撤销恢复，回到操作前的当前行程')).toBeTruthy();
-    expect(vi.mocked(restoreArchive).mock.calls).toEqual([[PLAN.id, 'arc_named'], [PLAN.id, identical ? 'arch_auto_1' : 'before_restore']]);
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    fireEvent.click(await screen.findByTestId('archives-auto-toggle'));
+    expect((await screen.findByTestId('archive-item-arch_auto_1')).textContent).toContain('应用草稿前');
+    fireEvent.click(screen.getByTestId('archive-restore-arch_auto_1'));
+    fireEvent.click(await screen.findByTestId('archive-restore-confirm'));
+    expect(await screen.findByText(/已恢复为存档「应用草稿前」/)).toBeTruthy();
+    expect(restoreArchive).toHaveBeenCalledExactlyOnceWith(PLAN.id, 'arch_auto_1');
   });
 });

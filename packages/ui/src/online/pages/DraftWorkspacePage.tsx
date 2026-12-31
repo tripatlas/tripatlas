@@ -123,6 +123,7 @@ export function DraftWorkspacePage({
 
   const [draft, setDraft] = useState<DraftView | null>(initialDraft ?? null);
   const [currentDetail, setCurrentDetail] = useState<ItineraryVersionDetail | null>(initialCurrentDetail ?? null);
+  const [currentVersionId, setCurrentVersionId] = useState<string | null | undefined>(initialCurrentDetail?.id);
   const [baseDetail, setBaseDetail] = useState<ItineraryVersionDetail | null>(null);
   const [baseError, setBaseError] = useState('');
   const [baseRetry, setBaseRetry] = useState(0);
@@ -303,7 +304,7 @@ export function DraftWorkspacePage({
       const [loadedPlan, loadedDraft, active] = await Promise.all([
         services.plans.getPlanRecord(planId),
         services.drafts.getDraft(draftId),
-        services.itinerary.getActiveItinerary(planId).catch(() => null),
+        services.itinerary.getActiveItinerary(planId).catch(() => undefined),
       ]);
       if (cancelled) return;
       if (!loadedPlan) {
@@ -316,6 +317,7 @@ export function DraftWorkspacePage({
       setDraft(loadedDraft);
       draftRef.current = loadedDraft;
       setCurrentDetail(active ?? null);
+      setCurrentVersionId(active ? active.id : active);
       tripRef.current = loadedDraft.trip;
       setTrip(loadedDraft.trip);
       setSaveState('idle');
@@ -563,7 +565,7 @@ export function DraftWorkspacePage({
   );
 
   /**
-   * 坐标自动保存（草稿）：直接持久化「已保存草稿 + 新坐标」，不依赖外部编辑态；
+   * 坐标自动保存（草稿）：直接持久化「已保存草稿 + 新坐标」；
    * 若当前编辑会话还有其它未保存改动，只把坐标叠加到工作副本，其它字段继续待保存。
    */
   const saveDraftCoords = useCallback(
@@ -1151,7 +1153,6 @@ export function DraftWorkspacePage({
                 trip={trip}
                 data={view}
                 canEdit={canEditCanvas}
-                canEditCoords={canWriteDraft && Boolean(trip)}
                 onSaveCoords={saveDraftCoords}
                 onClearCoords={clearDraftCoords}
                 coordsError={mapError}
@@ -1192,8 +1193,27 @@ export function DraftWorkspacePage({
             data-testid="draft-compare-pane"
             ref={comparePaneRef}
           >
+            <div className="ta-card ta-draft-overview">
+              <DraftReview
+                draft={draft}
+                isFirstVersion={!draft.base_version_id}
+                noChanges={Boolean(diff && !diff.has_changes)}
+                onSelectIssueDay={(dayNo) => jumpToChangeDay(dayNo, null)}
+              />
+              <DraftGeometryPanel
+                draft={draft}
+                busy={mapBusy}
+                readOnly={!canWriteDraft}
+                onOpenMap={(placeKey) => {
+                  setMapError(null);
+                  setMapPicker({ placeKey: placeKey ?? null });
+                }}
+              />
+            </div>
+
             <div className="ta-workspace__compare-head">
               <div className="ta-compare-target" role="group" aria-label="对比基准">
+                <span className="ta-small ta-muted">对比基准</span>
                 <button
                   type="button"
                   className={`ta-compare-target__btn${effectiveTarget === 'base' ? ' ta-compare-target__btn--on' : ''}`}
@@ -1220,52 +1240,7 @@ export function DraftWorkspacePage({
                   当前行程
                 </button>
               </div>
-            </div>
-
-            {effectiveTarget === 'base' && baseError ? (
-              <div className="ta-notice ta-notice--danger" role="alert" data-testid="draft-compare-error">
-                读取创建时行程失败：{baseError}{' '}
-                <Button size="small" onClick={() => setBaseRetry((n) => n + 1)} data-testid="draft-compare-retry">
-                  重试
-                </Button>
-              </div>
-            ) : null}
-            {!targetDetail && effectiveTarget === 'base' && !baseError ? (
-              <div className="ta-muted ta-small" data-testid="draft-compare-loading">
-                正在读取创建时行程…
-              </div>
-            ) : null}
-            {!targetDetail && effectiveTarget === 'current' ? (
-              <div className="ta-notice" data-testid="draft-compare-no-current">
-                当前行程为空或暂未读取，暂时无法对比。
-              </div>
-            ) : null}
-
-            <DraftReview
-              draft={draft}
-              isFirstVersion={!draft.base_version_id}
-              noChanges={Boolean(diff && !diff.has_changes)}
-              onSelectIssueDay={(dayNo) => jumpToChangeDay(dayNo, null)}
-            />
-
-            <DraftGeometryPanel
-              draft={draft}
-              busy={mapBusy}
-              readOnly={!canWriteDraft}
-              onOpenMap={(placeKey) => {
-                setMapError(null);
-                setMapPicker({ placeKey: placeKey ?? null });
-              }}
-            />
-
-            {diff && !diff.has_changes ? (
-              <div className="ta-notice" data-testid="draft-compare-unchanged">
-                草稿与「{targetLabel}」没有差异。
-              </div>
-            ) : null}
-
-            {diff && diff.has_changes ? (
-              <div data-testid="draft-compare-result">
+              {diff?.has_changes ? (
                 <div
                   className="ta-review-tabs"
                   role="tablist"
@@ -1309,8 +1284,36 @@ export function DraftWorkspacePage({
                     逐日对比
                   </button>
                 </div>
+              ) : null}
+            </div>
 
-                <div className="ta-notice ta-compare-summary" data-testid="draft-compare-summary">
+            {effectiveTarget === 'base' && baseError ? (
+              <div className="ta-notice ta-notice--danger" role="alert" data-testid="draft-compare-error">
+                读取创建时行程失败：{baseError}{' '}
+                <Button size="small" onClick={() => setBaseRetry((n) => n + 1)} data-testid="draft-compare-retry">
+                  重试
+                </Button>
+              </div>
+            ) : null}
+            {!targetDetail && effectiveTarget === 'base' && !baseError ? (
+              <div className="ta-muted ta-small" data-testid="draft-compare-loading">
+                正在读取创建时行程…
+              </div>
+            ) : null}
+            {!targetDetail && effectiveTarget === 'current' ? (
+              <div className="ta-notice" data-testid="draft-compare-no-current">
+                当前行程为空或暂未读取，暂时无法对比。
+              </div>
+            ) : null}
+            {diff && !diff.has_changes ? (
+              <div className="ta-notice" data-testid="draft-compare-unchanged">
+                草稿与「{targetLabel}」没有差异。
+              </div>
+            ) : null}
+
+            {diff && diff.has_changes ? (
+              <div data-testid="draft-compare-result">
+                <div className="ta-compare-summary" data-testid="draft-compare-summary">
                   <div className="ta-compare-summary__main">
                     {walking && review ? <>
                       <strong>对比{targetLabel} · 共 {review.model.entries.length} 处变化</strong>
@@ -1490,6 +1493,7 @@ export function DraftWorkspacePage({
         open={archivesOpen}
         onClose={() => setArchivesOpen(false)}
         permissions={permissions}
+        currentVersionId={currentVersionId}
         onChanged={() => {
           setReloadKey((key) => key + 1);
         }}

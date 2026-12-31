@@ -96,6 +96,7 @@ describe('分享页同源联动', () => {
     const host = view.container.querySelector<HTMLElement>('.trip-render-host')!;
     const allLines = lineCount();
 
+    fireEvent.click(host.querySelector<HTMLInputElement>('input[data-tab-key="tab-cost"]')!);
     const category = host.querySelector<HTMLButtonElement>(
       '#costtypebar button[data-ctype]:not([data-ctype=""])',
     )!;
@@ -108,6 +109,9 @@ describe('分享页同源联动', () => {
       expect(lineCount()).toBeLessThan(allLines);
     }, { timeout: 5000 });
 
+    fireEvent.click(host.querySelector<HTMLInputElement>('input[data-tab-key="tab-trip"]')!);
+    expect(lineCount()).toBe(allLines);
+    fireEvent.click(host.querySelector<HTMLButtonElement>('#daybar button[data-day="1"]')!);
     const spot = host.querySelector<HTMLElement>('.spot[data-key]')!;
     fireEvent.click(spot);
     expect(await screen.findByTestId('map-info-card')).toBeTruthy();

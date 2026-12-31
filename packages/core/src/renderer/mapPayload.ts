@@ -6,6 +6,7 @@
  */
 
 import type { SegmentMode, TripData } from '../types/index.js';
+import { segmentMatchesFilter } from './content.js';
 
 /** 地图容器消费的序列化数据（不含任何 SDK 逻辑）。 */
 export interface MapPayload {
@@ -25,6 +26,52 @@ export interface MapPayload {
   }>;
   /** 交通方式配色（受保护配色契约）。 */
   mode_colors: Record<SegmentMode, string>;
+}
+
+export interface MapDataFilter {
+  day_no?: number;
+  mode?: string;
+  days?: number[];
+  /** 匹配预算条目但没有关联到实际行程日。 */
+  budgetUnlinked?: boolean;
+}
+
+export function hasMapPoint<T extends { lat?: number; lng?: number }>(point: T): point is T & { lat: number; lng: number } {
+  return Number.isFinite(point.lat) && Number.isFinite(point.lng);
+}
+
+/** 同一份范围用于落点、交通段、地图取景与选中状态。无筛选与空结果不同。 */
+export function selectMapScope(data: Pick<TripData, 'days'>, payload: MapPayload, filter?: MapDataFilter | null) {
+  const day = filter?.day_no ?? 0;
+  const days = filter?.days;
+  const filtered = day > 0 || Boolean(filter?.mode) || Array.isArray(days);
+  const segments = filtered ? payload.segments.filter(segment => segmentMatchesFilter(segment, filter)) : payload.segments;
+  const keys = new Set<string>();
+  if (filtered) {
+    for (const segment of segments) {
+      keys.add(segment.from_key);
+      keys.add(segment.to_key);
+    }
+    if (day > 0 || days) {
+      for (const entry of data.days) {
+        if ((day > 0 && entry.day_no !== day) || (days && !days.includes(entry.day_no))) continue;
+        for (const key of entry.place_keys) keys.add(key);
+        for (const item of entry.timeline ?? []) {
+          if (item.ref.startsWith('place:')) keys.add(item.ref.slice('place:'.length));
+        }
+      }
+    }
+  }
+  const places = filtered ? payload.places.filter(place => keys.has(place.key)) : payload.places;
+  return { keys: [...keys], places, segments };
+}
+
+/** 地图数据空态优先讲清筛选结果，服务加载状态由宿主单独显示。 */
+export function mapEmptyText(places: MapPayload['places'], filter?: MapDataFilter | null): string {
+  if (places.some(hasMapPoint)) return '';
+  if (filter?.days?.length === 0 && !filter.budgetUnlinked) return '当前筛选下没有预算条目';
+  if (places.length === 0) return '当前范围未关联可在地图上显示的地点';
+  return '当前范围内的地点暂无坐标';
 }
 
 /** 行程实际引用到的地点 key 集合（day.place_keys / timeline / 交通段端点）。 */

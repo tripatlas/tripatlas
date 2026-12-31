@@ -231,7 +231,7 @@ export function DraftsTab({ planId, onPendingCountChange, active = true }: Draft
         <div className="ta-draft-card__main">
           <div className="ta-draft-card__title-row">
             <b className="ta-draft-card__title">{title}</b>
-            <span className={chip.className} data-testid={`draft-status-${draft.id}`}>
+            <span className={actionable ? 'ta-sr-only' : chip.className} data-testid={`draft-status-${draft.id}`}>
               {chip.label}
             </span>
           </div>

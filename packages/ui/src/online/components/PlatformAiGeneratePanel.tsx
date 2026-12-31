@@ -396,7 +396,6 @@ export function PlatformAiGeneratePanel({
   if (plans.length === 0) {
     return (
       <Paper variant="outlined" sx={{ p: 2 }} data-testid="platform-ai-no-plans">
-        <div style={{ fontWeight: 700, marginBottom: 6 }}>平台内 AI 生成</div>
         <div className="ta-small ta-muted">还没有可选的计划。请先创建一个计划并补充目的地与日期 / 天数。</div>
         <Button variant="contained" component={Link} to="/plans/new" sx={{ mt: 1.5 }}>
           新建计划
@@ -408,13 +407,6 @@ export function PlatformAiGeneratePanel({
   return (
     <div data-testid="platform-ai-panel">
       <Paper variant="outlined" sx={{ p: 2 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-          <div style={{ fontWeight: 700 }}>平台内 AI 生成</div>
-          <span className="ta-muted ta-small">
-            填好要求后由平台调用模型生成，成功只进入待应用草稿，应用到当前行程后生效
-          </span>
-        </div>
-
         <div className="ta-filterbar" style={{ marginBottom: 12 }}>
           <TextField
             select

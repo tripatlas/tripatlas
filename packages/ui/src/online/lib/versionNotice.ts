@@ -1,51 +1,37 @@
-import { dismissPlanNotice, getPlanUiSnapshot, pushPlanNotice, type WorkspaceNotice } from './planUiStore.js';
+import { dismissPlanNotice, getPlanUiSnapshot, type WorkspaceNotice } from './planUiStore.js';
+import type { ArchiveRestoreResult } from '@tripatlas/core/contracts/drafts';
 
-const VERSION_CHANGE_ID = 'version-change';
+export const VERSION_NOTICE_ID = 'version-change';
 
-export function restoreNotice(label: string, autoArchiveId: string | null): WorkspaceNotice {
-  if (!autoArchiveId) {
-    return { id: 'archive-unchanged', versionChange: 'unchanged', tone: 'info', text: '当前行程与该存档一致，无需恢复', autoHideMs: 3000 };
-  }
-  return {
-    id: VERSION_CHANGE_ID,
-    versionChange: 'restore',
-    tone: 'success',
-    text: `已恢复为存档「${label}」· 恢复前的当前行程已自动存档`,
-    autoHideMs: 0,
-    undoAutoArchiveId: autoArchiveId,
-    testId: 'itinerary-apply-notice',
-    closeTestId: 'itinerary-apply-notice-close',
-  };
+export const AUTO_ARCHIVE_RECOVERY = '当前行程会先自动存档，之后可在「存档 → 自动存档」中找回。';
+
+export function restoreNotice(label: string, result: ArchiveRestoreResult, currentVersionId?: string | null): WorkspaceNotice {
+  const restored = Boolean(result.auto_archive_id) || (currentVersionId !== undefined && currentVersionId !== result.version.id);
+  if (!restored) return versionNotice('当前行程与该存档一致，无需恢复', 'info');
+  const saved = result.auto_archive_id ? ' · 恢复前的当前行程已自动存档' : '';
+  return versionNotice(`已恢复为存档「${label}」${saved}`, 'success');
 }
 
 export function applyNotice(autoArchiveId: string | null, identical: boolean): WorkspaceNotice {
+  return versionNotice(identical ? '草稿与当前行程一致，无需更新' : autoArchiveId
+    ? '已应用到当前行程 · 已自动存档应用前内容' : '已应用到当前行程', identical ? 'info' : 'success');
+}
+
+function versionNotice(text: string, tone: 'success' | 'info'): WorkspaceNotice {
   return {
-    id: identical ? 'draft-unchanged' : VERSION_CHANGE_ID,
-    versionChange: identical ? 'unchanged' : 'apply',
-    tone: 'success',
-    text: identical ? '草稿与当前行程一致，无需更新' : autoArchiveId
-      ? '已应用到当前行程 · 已自动存档应用前内容' : '已应用到当前行程',
-    autoHideMs: autoArchiveId ? 0 : 3000,
-    undoAutoArchiveId: autoArchiveId,
+    id: VERSION_NOTICE_ID,
+    tone,
+    text,
+    autoHideMs: 3000,
     testId: 'itinerary-apply-notice',
     closeTestId: 'itinerary-apply-notice-close',
   };
 }
 
-export const RESTORE_UNDONE = '已撤销恢复，回到操作前的当前行程';
-
-/** 迟到的撤销结果不能替换用户已关闭或已被新操作取代的提示。 */
-export function finishVersionUndo(userId: string, planId: string, notice: WorkspaceNotice, result: 'panel' | 'workspace' | { error: string }): void {
-  if (!getPlanUiSnapshot().notices[`${userId}::${planId}`]?.includes(notice)) return;
-  if (result === 'panel') {
+/** 离开提示时只消费本次结果，不误删随后交接到行程页的结果。 */
+export function dismissVersionNotice(userId: string, planId: string, notice: WorkspaceNotice): void {
+  const snapshot = getPlanUiSnapshot();
+  if (snapshot.identity === userId && snapshot.notices[`${userId}::${planId}`]?.includes(notice)) {
     dismissPlanNotice(userId, planId, notice.id);
-    return;
   }
-  pushPlanNotice(userId, planId, typeof result === 'object' ? {
-    id: notice.id, versionChange: notice.versionChange, undoAutoArchiveId: notice.undoAutoArchiveId,
-    tone: 'danger', text: result.error, autoHideMs: 0,
-  } : {
-    id: notice.id, versionChange: 'undone', tone: 'success', autoHideMs: 3000,
-    text: notice.versionChange === 'restore' ? RESTORE_UNDONE : '已撤销应用，当前行程已恢复到应用前内容',
-  });
 }

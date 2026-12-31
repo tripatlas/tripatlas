@@ -28,12 +28,12 @@ import {
   buildReturnState,
   navigateBackToTargetOrHistory,
   returnIntentFromState,
+  returnSourceLabel,
   returnToSourceEntry,
   sanitizeReturnTo,
 } from '../lib/navigation.js';
 import { useTemplateFormState } from '../lib/planUiStore.js';
 import { useBackRoute } from '../hooks/useBackRoute.js';
-import { TaskReturnBar } from '../components/TaskReturnBar.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { PlatformAiGeneratePanel } from '../components/PlatformAiGeneratePanel.js';
 import { ExternalAiScopeChips, ExternalAiSteps } from '../components/ExternalAiGuide.js';
@@ -212,11 +212,11 @@ export function TemplatePage(): JSX.Element {
 
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto' }}>
-      <TaskReturnBar />
       <PageHeader
         title="生成行程"
-        subtitle="生成草稿，确认后生效"
+        subtitle="生成后先保存为草稿，应用后生效"
         onBack={handleBack}
+        backLabel={taskReturnTo ? `返回${returnSourceLabel(taskReturnTo)}` : '返回'}
         backTestId="template-back"
         fullBleed
       />

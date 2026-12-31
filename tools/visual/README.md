@@ -31,7 +31,7 @@ npm run visual:docker:update
 npm run visual:docker:test -- --target=desktop --page=itinerary,expenses-create
 
 # 只跑布局与交互检查，不截图或读写基线
-npm run visual:docker:test -- --check-only --target=mobile --page=itinerary,expenses-create-with-undo
+npm run visual:docker:test -- --check-only --target=mobile --page=itinerary,expenses-create-after-delete
 
 # 更新单个场景的基线（更新前后都要查看实际图与 diff）
 npm run visual:docker:update -- --target=mobile --page=plans-delete-confirm
@@ -54,12 +54,12 @@ npm run visual:docker:update -- --target=mobile --page=plans-delete-confirm
 - 新增页面、弹层、表单、空态、错误态、加载态或其它影响视觉/布局的交互时，在 `tools/visual/run.mjs` 增加场景，在 `tools/visual/src/fixtureData.ts` 提供确定性数据；等待业务就绪使用稳定 `data-testid` 或明确结构选择器，固定延迟只允许用于字体与动画收尾，不能用来掩盖业务状态未就绪。
 - 场景可声明 `fixture`、多步 `steps`（`waitFor` / `click` / `press` / `scrollTo` / `fill`，可按 `targets` 区分桌面与移动端）与额外的 `checks`（见上文可用检查）。
 - `plans` 与 `expenses` 在截图前核对可见金额；账单详情和手机结算展开在独立页面检查，不改变截图状态。可从仓库根目录用 `npm exec --workspace=@tripatlas/ui -- vitest run ../../tools/visual/expenseScenario.test.mjs --root ../..` 单独核对真实分摊、结算和摘要是否符合共享的手算期望。
-- 每日行程与草稿地图场景用实际键盘事件触发地点定位按钮；草稿编辑另检查手机地点地图按钮的 44px 热区及其与编辑按钮不重叠。
+- 每日行程与草稿地图场景用键盘触发地点定位；草稿编辑另检查手机地点地图按钮的 44px 热区及其与编辑按钮不重叠。桌面行程与预算用鼠标检查筛选栏箭头、滚轮与拖动不误选；手机检查不显示箭头。
 - 手机账单详情、记账和行程快记场景用 Chromium 触控事件验证拖动中的位移、遮罩渐隐与短拖复位，再截图比较。
-- 行程地图滑向编辑、横滑日期和记账底栏两键间双向滑动均不得触发点击。记账撤销提示到期后，备注内容、焦点与分摊选择应保留。
+- 行程地图滑向编辑、横滑日期和记账底栏两键间双向滑动均不得触发点击。删除账单须先确认，删除后再记账时检查备注内容、焦点与分摊选择。
 - `expenses-confirm-discard` 检查手机抽屉的放弃确认框、默认焦点以及选择「继续编辑」后金额保持不变。
-- 预算复盘检查展开项悬停样式、筛选行间距与点击命中；桌面草稿检查决策栏居中。桌面行程和草稿在地点卡片与地图站点间交替选择，检查跨天同名地点的单选、旧卡片边框残留、重复坐标按钮及按钮右边距。
-- 手机行程、草稿编辑与带撤销提示的记账场景在截图后验证交互：真实触点打开地图而不误入编辑；键盘选中的日期、未预先滚动即选中的预算类别均完整进入横向滚动区；撤销提示开启时，最后一位均分成员可完整滚动至底部操作栏上方且保留 44px 热区，均分成员可独立勾选、备注可获得焦点，且操作不会误关撤销提示。`--check-only` 同样运行这些检查，但不截图。
+- 预算复盘检查展开项悬停样式、筛选行间距与点击命中；桌面草稿检查决策栏居中。桌面行程和草稿在地点卡片、交通卡片与地图站点间交替选择，检查跨天同名地点的单选、旧卡片边框残留、重复坐标按钮及再次点击取消选中。
+- 手机行程、草稿编辑与删除后再次记账场景在截图后验证交互：真实触点打开地图而不误入编辑；键盘选中的日期、未预先滚动即选中的预算类别均完整进入横向滚动区；最后一位均分成员可完整滚动至底部操作栏上方且保留 44px 热区，均分成员可独立勾选、备注可获得焦点。`--check-only` 同样运行这些检查，但不截图。
 - `mobile` 为 411 × 923 主视口。`itinerary` 在九日样例外再加载一天和三十天样例，检查首尾、方向键、焦点与今天标记；`import-pasted` 模拟旋转至 923 × 411 的粗指针环境；`draft-compare` 检查修改前文本不过度划线，并额外用 320px 宽和 150% 按钮文字检查操作栏。额外检查不写入主视口图片，文字压力测试不等同于系统大字或浏览器缩放。
 - `conflicts-loading`、`conflicts-denied`、`conflicts-readonly` 分别固定权限未返回、成员已移除、服务端禁止解决冲突，三者均不得展示保留候选操作。`offline-missing` 固定本机缺一份长文件名附件，检查文件名与重新检查入口，不下载实际附件。
 - 本机完成视觉夹具构建后，可从仓库根目录执行 `node tools/visual/draft-review-walk.mjs`，用本机 Playwright Chromium 复核跨天移动的新增与删除标记、删除标签对比度、键盘逐处审阅及焦点返回。该脚本读取 `tools/visual/dist`，不更新基线，不替代 Docker 比对。

@@ -73,6 +73,7 @@ describe('看点 / 费用类型 → 地图', () => {
     const { container } = render(<TripSurface data={trip} />);
     const host = container.querySelector<HTMLElement>('.trip-render-host')!;
 
+    fireEvent.click(host.querySelector<HTMLInputElement>('input[data-tab-key="tab-cost"]')!);
     const chip = host.querySelector<HTMLElement>(
       '#costtypebar button[data-ctype]:not([data-ctype=""])',
     );

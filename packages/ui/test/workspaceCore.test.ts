@@ -197,11 +197,11 @@ describe('共享导航纯决策与条目栈', () => {
     expect(returnSourceLabel('/plans/p1/itinerary')).toBe('行程');
     expect(returnSourceLabel('/plans')).toBe('我的计划');
     expect(returnSourceLabel('/templates')).toBe('生成行程');
-    expect(returnIntentFromState({ reopenAi: 'mcp', reopenArchives: true, archivesShowAuto: true, undoPlanId: 'p1' })).toEqual({
+    expect(returnIntentFromState({ reopenAi: 'mcp', reopenArchives: true, archivesShowAuto: true, deletedPlanId: 'p1' })).toEqual({
       reopenAi: 'mcp',
       reopenArchives: true,
       archivesShowAuto: true,
-      undoPlanId: 'p1',
+      deletedPlanId: 'p1',
     });
   });
 
@@ -276,11 +276,11 @@ describe('共享导航纯决策与条目栈', () => {
     navigateBackSafe(
       navigate as unknown as NavigateFunction,
       { pathname: '/plans/p1/profile', key: 'cur', state: { returnTo: '/plans' } },
-      { fallback: '/plans/p1/itinerary', intent: { undoPlanId: 'p1' } },
+      { fallback: '/plans/p1/itinerary', intent: { deletedPlanId: 'p1' } },
     );
     expect(navigate).toHaveBeenCalledWith('/plans', {
       replace: true,
-      state: { undoPlanId: 'p1' },
+      state: { deletedPlanId: 'p1' },
     });
   });
 
@@ -293,10 +293,10 @@ describe('共享导航纯决策与条目栈', () => {
       navigate as unknown as NavigateFunction,
       { pathname: '/templates', key: 'tpl' },
       '/plans',
-      { intent: { undoPlanId: 'p1' } },
+      { intent: { deletedPlanId: 'p1' } },
     );
     expect(navigate).toHaveBeenCalledWith(-1);
-    expect(peekReturnIntent('list')).toMatchObject({ undoPlanId: 'p1' });
+    expect(peekReturnIntent('list')).toMatchObject({ deletedPlanId: 'p1' });
 
     // 上一条是其他应用内页面：按历史回退，不丢弃来源页面。
     navigate.mockClear();
@@ -334,11 +334,11 @@ describe('共享导航纯决策与条目栈', () => {
       navigate as unknown as NavigateFunction,
       { pathname: '/plans/p1/itinerary', key: 'itinerary' },
       '/plans',
-      { intent: { undoPlanId: 'p1' } },
+      { intent: { deletedPlanId: 'p1' } },
     );
     expect(result).toBe('popped');
     expect(go).toHaveBeenCalledWith(-2);
-    expect(peekReturnIntent('list')).toMatchObject({ undoPlanId: 'p1' });
+    expect(peekReturnIntent('list')).toMatchObject({ deletedPlanId: 'p1' });
     expect(navigate).not.toHaveBeenCalled();
 
     resetPlanUiStoreForTests();

@@ -4,7 +4,7 @@
  * - 卡片网格（桌面 2–3 列 / 移动 1 列）：封面渐变 + 路线 + 关键数字 + 主操作；
  * - **实际支出与预算估算并列展示**（两者永不合并）；
  * - 空态有主行动（新建计划）；
- * - 删除为软删除：可在悬浮提示中撤销，也可从回收站恢复。
+ * - 删除为软删除，保留期内可从回收站恢复。
  */
 
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
@@ -73,7 +73,7 @@ export function PlanListPage(): JSX.Element {
   );
   useSyncPortRefresh(reload);
   const [showLoadingSkeleton, setShowLoadingSkeleton] = useState(false);
-  const [undoId, setUndoId] = useState<string | null>(null);
+  const [deletedId, setDeletedId] = useState<string | null>(null);
   const [recycleOpen, setRecycleOpen] = useState(false);
   const [confirmPlan, setConfirmPlan] = useState<{ id: string; title: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -163,47 +163,36 @@ export function PlanListPage(): JSX.Element {
     setProfileSeed(null);
   };
 
-  /** 从详情页删除后回到列表（replace state 或一次性 intent）时，接续撤销提示。 */
-  const appliedUndoKeyRef = useRef<string | null>(null);
+  /** 详情页删除后返回列表，只消费一次完成反馈。 */
+  const deletionKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (appliedUndoKeyRef.current === location.key) return;
-    const state = location.state as { undoPlanId?: string } | null;
+    if (deletionKeyRef.current === location.key) return;
+    const state = location.state as { deletedPlanId?: string } | null;
     const pending = consumePendingReturnIntent(location);
-    const undoPlanId = pending?.intent.undoPlanId ?? state?.undoPlanId;
-    if (!undoPlanId) return;
-    appliedUndoKeyRef.current = location.key;
-    setUndoId(undoPlanId);
-    if (state?.undoPlanId) {
+    const deletedPlanId = pending?.intent.deletedPlanId ?? state?.deletedPlanId;
+    if (!deletedPlanId) return;
+    deletionKeyRef.current = location.key;
+    setDeletedId(deletedPlanId);
+    if (state?.deletedPlanId) {
       navigate(location.pathname, { replace: true, state: null });
     }
   }, [location.key, location.pathname, location.state, navigate]);
 
-  /** 软删除计划（可撤销或从回收站恢复）。 */
+  useEffect(() => {
+    if (recycleOpen && deletedId) setDeletedId(null);
+  }, [recycleOpen, deletedId]);
+
+  /** 软删除计划，恢复统一由回收站处理。 */
   const handleDelete = async (planId: string): Promise<void> => {
     try {
       await services.plans.deletePlan(planId);
-      setUndoId(planId);
+      setDeletedId(planId);
       const refresh = await reload();
       if (refresh.status === 'error') {
         setDeleteError(`计划已删除，但列表更新失败：${refresh.error.message}`);
       }
     } catch (cause) {
       setDeleteError(cause instanceof Error ? cause.message : '删除计划失败');
-    }
-  };
-
-  /** 撤销删除。 */
-  const handleUndo = async (): Promise<void> => {
-    if (!undoId) return;
-    try {
-      await services.plans.restorePlan(undoId);
-      setUndoId((current) => current === undoId ? null : current);
-      const refresh = await reload();
-      if (refresh.status === 'error') {
-        setDeleteError(`已撤销删除，但列表更新失败：${refresh.error.message}`);
-      }
-    } catch (cause) {
-      setDeleteError(cause instanceof Error ? cause.message : '撤销删除失败');
     }
   };
 
@@ -362,25 +351,20 @@ export function PlanListPage(): JSX.Element {
 
       <FloatingNotices>
         <FloatingNotice
-          open={undoId !== null}
+          key={deletedId}
+          open={deletedId !== null && !recycleOpen}
           tone="success"
-          autoHideMs={0}
-          onClose={() => setUndoId(null)}
-          closeLabel="关闭撤销提示"
-          action={
-            <Button color="inherit" size="small" onClick={() => void handleUndo()}>
-              撤销
-            </Button>
-          }
+          autoHideMs={2000}
+          onClose={() => setDeletedId(null)}
         >
-          计划已删除
+          已移入回收站
         </FloatingNotice>
         <FloatingNotice
           open={deleteError !== null}
           tone="danger"
           autoHideMs={0}
           onClose={() => setDeleteError(null)}
-          closeLabel="关闭删除或恢复错误提示"
+          closeLabel="关闭删除错误提示"
         >
           {deleteError}
         </FloatingNotice>

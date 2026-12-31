@@ -8,7 +8,7 @@
  * 【本文件负责三件事】
  * 1. 把权限（`itinerary:write`）与「是否正在看历史版本」翻译成可切换的编辑模式：
  *    有写权限且在看当前行程时，默认仅查看；点工具栏「编辑」进入编辑态后，
- *    才显示行内文字 / 拖拽 / 添加地点等入口；地图内坐标修改不依赖编辑态，确认即自动保存；
+ *    才显示行内文字 / 拖拽 / 添加地点和坐标修改入口；坐标确认即自动保存；
  *    查看历史版本恢复只读；
  * 2. 把编辑缓冲 hook（本地工作副本 + 显式保存快照）接到 `ItineraryCanvas`；
  *    编辑态工具栏提供撤销 / 重做 / 取消 / 保存，普通字段改动不会自动保存；
@@ -150,7 +150,7 @@ function ItineraryContent({
   const editingRef = useRef(editing);
   editingRef.current = editing;
 
-  /** 地图坐标编辑独立自动保存：不进入编辑态、不顺带提交其它未保存字段。 */
+  /** 坐标修改独立自动保存，不顺带提交其它未保存字段。 */
   const [coordsError, setCoordsError] = useState<string | null>(null);
   const saveCoordsAuto = useCallback(
     async (placeKey: string, point: { lat: number; lng: number }): Promise<boolean> => {
@@ -549,7 +549,6 @@ function ItineraryContent({
         trip={currentTrip}
         data={currentData}
         canEdit={editingActive}
-        canEditCoords={canEdit}
         onSaveCoords={saveCoordsAuto}
         onClearCoords={clearCoordsAuto}
         coordsError={coordsError}
@@ -594,6 +593,7 @@ function ItineraryContent({
           /* 「记一笔」叠加层：叠在渲染器画出的真实 DOM 上（不重画任何行程内容）。 */
           <RecordOverlay
             host={tripHost}
+            active={active}
             trip={tripData ?? emptyTrip}
             nodes={live.nodes}
             canRecord={canRecord}
@@ -614,6 +614,9 @@ function ItineraryContent({
             spendOfGroup={live.spendOfGroup}
             billsOfNode={live.billsOfNode}
             billsOfDay={live.billsOfDay}
+            expensesLoading={live.expensesLoading}
+            expensesError={live.expensesError}
+            reloadExpenses={live.reload}
             onUpdateBill={live.updateBill}
             onDeleteBill={live.deleteBill}
             openKey={openRecordKey}

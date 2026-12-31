@@ -1,9 +1,10 @@
 /**
  * 应用草稿前预览：展示合并结果摘要、逐项冲突选择与显式覆盖入口。
- * 应用是单个事务：失败可重试，成功后由外层回显「已应用到当前行程」与撤销。
+ * 应用是单个事务：失败可重试，成功后由外层显示结果提示。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Button from '@mui/material/Button';
+import { AUTO_ARCHIVE_RECOVERY } from '../lib/versionNotice.js';
 import { BackDialog as Dialog } from './BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -314,6 +315,10 @@ export function DraftApplyDialog({
                 </div>
               )}
 
+              {actionable && !identical && !currentEmpty ? (
+                <div className="ta-muted ta-small">{AUTO_ARCHIVE_RECOVERY}</div>
+              ) : null}
+
               <section
                 className="ta-apply-summary"
                 data-testid="draft-apply-summary"
@@ -522,7 +527,7 @@ export function DraftApplyDialog({
         <DialogTitle>用草稿覆盖当前行程？</DialogTitle>
         <DialogContent>
           <p style={{ marginTop: 0 }}>
-            将忽略自动合并，整份使用草稿内容替换当前行程。当前行程会先自动存档，应用后也可立即撤销。
+            将忽略自动合并，整份使用草稿内容替换当前行程。{AUTO_ARCHIVE_RECOVERY}
           </p>
         </DialogContent>
         <DialogActions className="ta-confirm-dialog__actions">

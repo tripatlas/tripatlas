@@ -238,12 +238,6 @@ export function CoordinateOverlay({
     )) {
       const placeKey = card.getAttribute('data-place-key') ?? '';
       if (placeKey === '') continue;
-      // 已有地图入口的地点在地图上修改坐标；卡片只补未定位入口。
-      if (card.querySelector('[data-ta-overlay="place-map"]')) {
-        card.querySelector('[data-coord-overlay="spot"]')?.remove();
-        card.classList.remove(CARD_CLASS, `${CARD_CLASS}--labeled`);
-        continue;
-      }
       const info = resolveSpotCoordinateTarget(placeKey, placeByKey.get(placeKey));
       if (!info) continue;
       card.classList.add(CARD_CLASS);

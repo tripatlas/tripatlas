@@ -1,10 +1,47 @@
-.trip-render-host[data-trip-place-actions] #daylist .livenode[data-kind="spot"] .nodebody {
+.trip-render-host .ta-row-actions:has(> .ta-place-unlocated:only-child) {
+  pointer-events: none;
+}
+
+.trip-render-host .nodebody.ta-row-card:has(> .ta-row-actions > .ta-place-unlocated) {
+  padding-right: 102px;
+  min-height: 44px;
+}
+
+.trip-render-host .ta-row-actions .ta-place-unlocated {
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: var(--shadow-sm);
+}
+
+.trip-render-host[data-trip-place-actions] #daylist .nodebody:not(:has([data-map-card])),
+.trip-render-host[data-ta-editing] #daylist .mini {
   cursor: auto;
   transition: none;
 }
 
-.trip-render-host[data-trip-place-actions] #daylist .livenode[data-kind="spot"] .nodebody:not(:has(.spot.on)):hover {
+.trip-render-host[data-trip-place-actions] #daylist .nodebody:not(:has([data-map-card], .spot.on)):hover,
+.trip-render-host[data-ta-editing] #daylist .mini:not(.on):hover {
   box-shadow: none;
+}
+
+/* 键盘入口在标题上，焦点与鼠标反馈都落到整张卡片。 */
+.trip-render-host[data-trip-place-actions] #daylist .nodebody:has([data-map-card]:focus-visible),
+.trip-render-host[data-trip-place-actions] #daylist .mini:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.trip-render-host #daylist [data-map-card]:focus-visible {
+  outline: none;
+}
+
+.trip-render-host[data-trip-place-actions] #daylist .nodebody:has([data-map-card]),
+.trip-render-host[data-trip-place-actions] #daylist .mini {
+  transition: none;
+}
+
+.trip-render-host[data-trip-place-actions] #daylist .nodebody:has([data-map-card]):hover:not(:has(.spot.on)),
+.trip-render-host[data-trip-place-actions]:not([data-ta-editing]) #daylist .mini:hover:not(.on) {
+  box-shadow: 0 0 0 2px var(--accent-line);
 }
 
 /* 与编辑、添加交通共用右上操作槽，标题为按钮留足高度。 */

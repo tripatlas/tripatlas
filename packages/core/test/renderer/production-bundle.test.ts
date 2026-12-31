@@ -152,7 +152,7 @@ describe('生产构建（压缩）后的运行时脚本', () => {
     page.window.close();
   });
 
-  it('首末班、风险与交通提醒常显；票务和长备注原地展开，不触发定位', () => {
+  it('首末班、风险与交通提醒常显；展开收起不定位，单击卡片详情文字和标签才定位', () => {
     const data = loadReferenceTrip();
     data.ratings.yl_1!.risk_flag = '集合：北门入口';
     data.days[0]!.note = '补充说明'.repeat(24);
@@ -177,7 +177,15 @@ describe('生产构建（压缩）后的运行时脚本', () => {
       expect(fold.open).toBe(false);
       fold.querySelector('summary')!.click();
       expect(fold.open).toBe(true);
+      expect(events).toEqual([]);
       detail.click();
+      const expected = selector === '.daynote' ? [] : [selector.startsWith('.mini') ? 'trip:focus-segment' : 'trip:focus'];
+      expect(events.splice(0)).toEqual(expected);
+      if (expected.length) {
+        detail.querySelector('b')!.click();
+        expect(events.splice(0)).toEqual(expected);
+        expect(day.querySelector('.spot.on, .mini.on')).toBeNull();
+      }
       fold.querySelector('summary')!.click();
     }
     expect(events).toEqual([]);
@@ -222,6 +230,7 @@ describe('生产构建（压缩）后的运行时脚本', () => {
       events.push((event as unknown as { detail: Record<string, unknown> }).detail);
     });
 
+    doc.querySelector<HTMLInputElement>('#tab-cost')!.click();
     const chip = doc.querySelector<HTMLElement>('#costtypebar button[data-ctype="城际交通"]');
     expect(chip).not.toBeNull();
     chip?.click();
@@ -373,12 +382,28 @@ describe('生产构建（压缩）后的运行时脚本', () => {
     const segBefore = segments.length;
     mini!.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(segments.length).toBe(segBefore + 1);
-    const spotMiniOn = doc.querySelectorAll('#daylist .mini.on').length;
+    expect(segments.at(-1)).toBe('');
+    expect(mini!.getAttribute('aria-pressed')).toBe('false');
+    mini!.click();
+    expect(doc.querySelectorAll('#daylist .mini.on').length).toBe(1);
     spot!.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: ' ', bubbles: true }));
     // 点景点后清除交通选中态。
     expect(spot!.classList.contains('on')).toBe(true);
     expect(doc.querySelectorAll('#daylist .mini.on').length).toBe(0);
-    expect(spotMiniOn).toBeLessThanOrEqual(1);
+    const button = doc.createElement('button');
+    const link = doc.createElement('a');
+    card!.append(button, link);
+    button.click();
+    link.click();
+    expect(spot!.classList.contains('on')).toBe(true);
+    const selection = doc.getSelection()!;
+    selection.selectAllChildren(spot!);
+    card!.click();
+    expect(spot!.classList.contains('on')).toBe(true);
+    selection.removeAllRanges();
+    doc.getElementById('daylist')!.click();
+    expect(focused.at(-1)).toBe('');
+    expect(spot!.classList.contains('on')).toBe(false);
     page.window.close();
   });
 });

@@ -31,7 +31,7 @@ import { collectExpenseConflicts } from '@tripatlas/core/sync';
 import { avgOf, yuanToCents } from '@tripatlas/core/money';
 import { SPLIT_MODE_LABELS } from '@tripatlas/core/constants';
 import { ExpenseForm } from '../components/ExpenseForm.js';
-import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
+import { ExpenseDeleteDialog, useExpenseFeedback } from '../components/ExpenseFeedback.js';
 import { ReceiptDialog } from '../components/ReceiptDialog.js';
 import { SettlementPanel } from '../components/SettlementPanel.js';
 import { EmptyState } from '../components/EmptyState.js';
@@ -56,8 +56,6 @@ import type { Permissions } from '../hooks/usePermissions.js';
 import type { Plan } from '../types/domain.js';
 import type { Expense, Member } from '@tripatlas/core/types';
 
-const DELETE_UNDO_MS = 5_000;
-
 /** 记账 Tab 属性。 */
 export interface ExpenseTabProps {
   /** 计划 id。 */
@@ -77,7 +75,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   // 团队优先：有团队视图权限时默认就落在「团队账单」
   const [view, setView] = useState<'personal' | 'team'>('team');
   const [phaseFilter, setPhaseFilter] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
+  const [selectedCategory, setCategoryFilter] = useState<Expense['category'] | ''>('');
   const [onlyMyPayments, setOnlyMyPayments] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [settlementOpen, setSettlementOpen] = useState(false);
@@ -90,10 +88,6 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<{ id: string; message: string } | null>(null);
-  useEffect(() => {
-    if (!active && saved) setSaved(null);
-  }, [active, saved]);
   const closeExpenseForm = (): void => {
     if (savingRef.current) return;
     setSaveError(null);
@@ -101,26 +95,16 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     setFormOpen(false);
   };
   const [receiptTarget, setReceiptTarget] = useState<{ planId: string; expenseId: string; userId: string } | null>(null);
-  const [deletionUndo, setDeletionUndo] = useState<{ ids: string[]; deadline: number } | null>(null);
-  const undoExpenseId = deletionUndo?.ids.at(-1);
-  const deletedCount = deletionUndo?.ids.length ?? 0;
-  const undoDeadline = deletionUndo?.deadline;
-  useEffect(() => {
-    if (undoDeadline === undefined) return;
-    // 撤销窗口按实际时间到期，不随提示的悬停、聚焦或逐笔撤销暂停或重置。
-    const timer = setTimeout(() => {
-      setDeletionUndo((undo) => undo?.deadline === undoDeadline ? null : undo);
-    }, Math.max(0, undoDeadline - Date.now()));
-    return () => clearTimeout(timer);
-  }, [undoDeadline]);
-  const [changingDeletion, setChangingDeletion] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
   const isMobile = useMediaQuery('(max-width:768px)');
 
   const { data: expenses, reload, error: expensesError, loading: expensesLoading } = useAsyncData<Expense[]>(
     () => services.expenses.listExpensesAll(planId),
     [planId, services],
   );
+  const feedbackScope = useMemo(() => active && permissions.ready && !permissions.forbidden ? {} : null,
+    [active, planId, permissions.ready, permissions.forbidden, permissions.userId, permissions.role]);
+  const feedback = useExpenseFeedback(feedbackScope, expensesLoading, !!expensesError);
   /** 账单并发冲突数：冲突账单已被服务端/本地读模型排除，不计入列表、统计与结算，这里只做提示。 */
   const conflictsEnabled = plan.sync_bound === true;
   const expenseConflicts = useAsyncData(
@@ -280,12 +264,13 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     return [...buckets.entries()].map(([id, bucket]) => ({ id, ...bucket }));
   }, [expensePhaseKeys, rows, phases]);
 
+  // 编辑最后一笔匹配项后仍保留用户的筛选，允许在空结果里直接清除。
   const categories = [...new Set(scopedRows.map((expense) => expense.category))];
+  if (selectedCategory && !categories.includes(selectedCategory)) categories.push(selectedCategory);
   const hasOutside = !versionLoading && !versionError &&
-    scopedRows.some((expense) => expensePhaseKeys.get(expense.id) === OUT_OF_TRIP_PHASE_KEY);
+    (phaseFilter === OUT_OF_TRIP_PHASE_KEY || scopedRows.some((expense) => expensePhaseKeys.get(expense.id) === OUT_OF_TRIP_PHASE_KEY));
   const selectedPhase = (phaseFilter === OUT_OF_TRIP_PHASE_KEY ? hasOutside : phases.some(({ id }) => id === phaseFilter))
     ? phaseFilter : '';
-  const selectedCategory = categories.find((category) => category === categoryFilter) ?? '';
   const canRead = (expense: Expense): boolean => hasOthersDetail || expense.payer_id === myId;
   // 按 id 从当前授权范围重新读取，刷新、删除、权限变更后不回显旧明细。
   const selectedExpense = scopedRows.find((expense) => expense.id === detailId && canRead(expense));
@@ -297,7 +282,9 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   useEffect(() => {
     if (receiptTarget && !receiptExpense) setReceiptTarget(null);
   }, [receiptTarget, receiptExpense]);
-  const savedExpense = saved && scopedRows.find((expense) => expense.id === saved.id && canRead(expense));
+  const deleting = feedbackScope && scopedRows.find((expense) => expense.id === deleteId &&
+    canRead(expense) && permissions.canDeleteExpense(expense));
+  if (deleteId && !deleting) setDeleteId(null);
   const openDetail = (expense: Expense): void => {
     if (canRead(expense)) setDetailId(expense.id);
   };
@@ -321,7 +308,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
 
   /** 打开「记一笔」（新增）。 */
   const handleOpenCreate = (): void => {
-    setSaved(null);
+    feedback.clear();
     setEditing(null);
     setFormDirty(false);
     setFormSession((value) => value + 1);
@@ -330,7 +317,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
 
   /** 打开「编辑账单」。 */
   const handleOpenEdit = (expense: Expense): void => {
-    setSaved(null);
+    feedback.clear();
     setEditing(expense);
     setFormDirty(false);
     setFormSession((value) => value + 1);
@@ -347,7 +334,8 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
       const result = editing
         ? await services.expenses.updateExpense(planId, editing.id, expense)
         : await services.expenses.createExpense(planId, expense);
-      if (!editing) setSaved({ id: result.id, message: recordedMessage(result) });
+      feedback.show(result.id, editing ? '账单已更新' : recordedMessage(result));
+      setDetailId(null);
       setEditing(null);
       setFormOpen(false);
       void refreshExpensesAndConflicts();
@@ -359,46 +347,13 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
     }
   };
 
-  /** 连续删除只显示一条提示，逐笔撤销最近的删除。 */
-  const handleDelete = async (expenseId: string): Promise<void> => {
-    if (changingDeletion || expensesLoading) return;
-    setChangingDeletion(true);
-    setActionError(null);
-    try {
-      await services.expenses.deleteExpense(planId, expenseId);
-      setDetailId(null);
-      setSaved(null);
-      const now = Date.now();
-      setDeletionUndo((undo) => ({
-        ids: undo && now < undo.deadline ? [...undo.ids, expenseId] : [expenseId],
-        deadline: now + DELETE_UNDO_MS,
-      }));
-      void refreshExpensesAndConflicts();
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : '删除账单失败');
-    } finally {
-      setChangingDeletion(false);
-    }
-  };
-
-  /** 撤销删除。 */
-  const handleUndoDelete = async (): Promise<void> => {
-    if (!deletionUndo || !undoExpenseId || changingDeletion || Date.now() >= deletionUndo.deadline) return;
-    setChangingDeletion(true);
-    setActionError(null);
-    try {
-      await services.expenses.restoreExpense(planId, undoExpenseId);
-      setDeletionUndo((undo) => {
-        if (!undo) return null;
-        const ids = undo.ids.filter((id) => id !== undoExpenseId);
-        return ids.length > 0 ? { ...undo, ids } : null;
-      });
-      void refreshExpensesAndConflicts();
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : '撤销删除失败');
-    } finally {
-      setChangingDeletion(false);
-    }
+  const handleDelete = async (): Promise<void> => {
+    if (!deleting || expensesLoading) return;
+    await services.expenses.deleteExpense(planId, deleting.id);
+    setDeleteId(null);
+    setDetailId(null);
+    feedback.clear();
+    void refreshExpensesAndConflicts();
   };
 
   const memberName = (id: string): string =>
@@ -429,8 +384,8 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
         <Button
           size="small"
           color="error"
-          disabled={changingDeletion || expensesLoading}
-          onClick={() => void handleDelete(expense.id)}
+          disabled={expensesLoading || !!expensesError}
+          onClick={() => setDeleteId(expense.id)}
           data-testid={`delete-expense-${expense.id}`}
         >
           删除
@@ -744,7 +699,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
             label="类别"
             value={selectedCategory}
             inputProps={{ 'data-testid': 'expense-category-filter' }}
-            onChange={(event) => setCategoryFilter(event.target.value)}
+            onChange={(event) => setCategoryFilter(event.target.value as Expense['category'] | '')}
             sx={{ width: { xs: '100%', sm: 140 } }}
           >
             <MenuItem value="">全部</MenuItem>
@@ -772,7 +727,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
           </div>
         )}
         <div className={`ta-expense-page__list ${listSlideClass}`}>
-        {visibleExpenses.length === 0 ? confirmed && !versionError && !versionLoading ? scopedRows.length > 0 ? (
+        {visibleExpenses.length === 0 ? confirmed && !versionError && !versionLoading ? scopedRows.length > 0 || filtered ? (
           <EmptyState compact title="当前筛选没有结果" actionLabel="清除筛选" onAction={clearFilters} />
         ) : (
           <EmptyState
@@ -804,7 +759,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
                     <h3 className="ta-ledger__date">{parsed ? `${parsed.getMonth() + 1} 月 ${parsed.getDate()} 日  周${'日一二三四五六'[parsed.getDay()]}` : date}</h3>
                   )}
                   {readable ? (
-                    <button type="button" className="ta-ledger__bill" data-testid={`expense-card-${id}`} onClick={() => openDetail(expense)}>{body}</button>
+                    <button {...feedback.row(id)} type="button" className="ta-ledger__bill" data-testid={`expense-card-${id}`} onClick={() => openDetail(expense)}>{body}</button>
                   ) : <div className="ta-ledger__bill" data-testid={`expense-card-${id}`}>{body}</div>}
                 </div>
               );
@@ -819,7 +774,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
                   const { id, category, occurred_on: date } = expense;
                   const readable = canRead(expense);
                   return (
-                    <tr key={id} data-testid={`expense-row-${id}`} aria-selected={selectedExpense?.id === id}>
+                    <tr key={id} {...(readable && feedback.row(id))} data-testid={`expense-row-${id}`} aria-selected={selectedExpense?.id === id}>
                       <td>{date}</td>
                       <td>
                         {readable && expense.note && <strong>{expense.note}</strong>}
@@ -851,29 +806,9 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
       )}
       {isMobile && detail}
 
-      {saved && (
-        <FloatingNotices>
-          <FloatingNotice key={saved.id} open={active} tone="success" onClose={() => setSaved(null)}
-            action={savedExpense && (
-              <Button size="small" onClick={() => { openDetail(savedExpense); setSaved(null); }}>查看这笔</Button>
-            )}
-          >
-            {saved.message}
-          </FloatingNotice>
-        </FloatingNotices>
-      )}
-
-      <FloatingNotices>
-        <FloatingNotice open={active && !!undoExpenseId} testId="expense-undo" tone="success" autoHideMs={0}
-          closeLabel="关闭撤销提示" onClose={() => setDeletionUndo(null)}
-          action={<Button size="small" disabled={changingDeletion} onClick={() => void handleUndoDelete()}>
-            {deletedCount > 1 ? '撤销上一笔' : '撤销'}
-          </Button>}>
-          {deletedCount > 1 ? `已删除 ${deletedCount} 笔账单` : '账单已删除'}
-        </FloatingNotice>
-        <FloatingNotice open={active && actionError !== null} tone="danger" testId="expense-action-error"
-          onClose={() => setActionError(null)}>{actionError}</FloatingNotice>
-      </FloatingNotices>
+      {feedback.notice}
+      {deleting && <ExpenseDeleteDialog expense={deleting} disabled={expensesLoading || !!expensesError}
+        onCancel={() => setDeleteId(null)} onConfirm={handleDelete} />}
 
       <ReceiptDialog
         open={receiptExpense !== null}

@@ -43,6 +43,7 @@
  */
 
 import { assertIntegerAmount, avgOf, formatCents, perPerson } from '../money/index.js';
+import { bindChipRail, chipRailDesktop, revealChip } from './chipRail.js';
 // summarizeBudgetByCategory 依赖它（类别固定顺序），因此必须继续注入运行时。
 import { BUDGET_CATEGORIES } from '../constants/enums.js';
 import {
@@ -88,12 +89,13 @@ import {
   renderReminderList,
   renderRouteBar,
   renderStayList,
+  segmentMatchesFilter,
   segmentHtml,
   spotHtml,
   transitOf,
 } from './content.js';
 import { worldXY } from './mapSketch.js';
-import { buildMapPayloadWithColors } from './mapPayload.js';
+import { buildMapPayloadWithColors, hasMapPoint, mapEmptyText, selectMapScope } from './mapPayload.js';
 import { positionMapPopup } from './popup.js';
 
 /**
@@ -112,8 +114,14 @@ const INLINE_CONSTANTS: ReadonlyArray<{ name: string; value: unknown }> = [
 
 /** 需要内联到浏览器运行时的渲染函数（顺序固定，保证产物确定性）。 */
 const INLINE_RENDERERS = [
+  bindChipRail,
+  revealChip,
   // 地图数据派生与看板摆位（App 与导出 HTML 共用同一份实现）。
   buildMapPayloadWithColors,
+  segmentMatchesFilter,
+  hasMapPoint,
+  mapEmptyText,
+  selectMapScope,
   positionMapPopup,
   // 地图点击看板文案（App 与导出 HTML 共用同一份内容实现）。
   buildPlaceCard,
@@ -309,6 +317,7 @@ function startInstance(root, options) {
   var opts = options || {};
   var dataEl = nodeOf(root, 'trip-data');
   var state = { day: 0, cday: 0, ctype: '', hideUnspent: false, spot: '' };
+  var activeTab = 'tab-trip';
   var actuals = opts.actuals || null;
   var listeners = [];
 
@@ -333,17 +342,21 @@ function startInstance(root, options) {
     });
   }
 
+  var selectedSegment = '';
   function markSegment(id) {
+    selectedSegment = id || '';
     if (!root || typeof root.querySelectorAll !== 'function') return;
     var segs = root.querySelectorAll('#daylist .mini[data-segment-id]');
     for (var i = 0; i < segs.length; i += 1) {
-      segs[i].classList.toggle('on', !!id && segs[i].getAttribute('data-segment-id') === String(id));
+      var active = !!id && segs[i].getAttribute('data-segment-id') === String(id);
+      segs[i].classList.toggle('on', active);
+      segs[i].setAttribute('aria-pressed', String(active));
     }
   }
 
   // 选中行属于当前实例；.on 只是展示结果，不能作为点击切换的状态源。
   var selectedSpot = null;
-  function markSpot(key, origin, dayNo) {
+  function markSpot(key, origin, dayNo, visit) {
     if (root === document || typeof root.querySelectorAll !== 'function') return;
     var spots = root.querySelectorAll('#daylist .spot[data-key]');
     // 同一地点可能跨天或当天重复出现。卡片操作优先选中原行，地图操作按天取首站。
@@ -352,11 +365,17 @@ function startInstance(root, options) {
     for (var i = 0; i < spots.length; i += 1) {
       var spot = spots[i];
       spot.classList.remove('on');
+      if (spot.hasAttribute('data-map-card')) spot.setAttribute('aria-pressed', 'false');
       if (!key || spot.getAttribute('data-key') !== key) continue;
       if (dayNo && spot.closest('.daycard')?.getAttribute('data-d') !== String(dayNo)) continue;
-      if (!selectedSpot || (row && row.contains(spot))) selectedSpot = spot;
+      if (!selectedSpot || (row && row.contains(spot)) || (visit &&
+          spot.closest('[data-live-node]')?.getAttribute('data-live-node') === visit.node &&
+          spot.closest('.daycard')?.getAttribute('data-d') === visit.day)) selectedSpot = spot;
     }
-    if (selectedSpot) selectedSpot.classList.add('on');
+    if (selectedSpot) {
+      selectedSpot.classList.add('on');
+      if (selectedSpot.hasAttribute('data-map-card')) selectedSpot.setAttribute('aria-pressed', 'true');
+    }
   }
 
   function costFilter() {
@@ -367,22 +386,58 @@ function startInstance(root, options) {
     };
   }
 
-  /* 当前筛选的完整态：行程域（day_no）+ 费用域（cost_day_no / category / days）。
-     费用域的 days 由渲染器自己的 costFilterDays 算出 —— 唯一推导实现；
-     宿主（地图）不自行推导，避免「明细三行、地图画五天」。 */
-  function filterState() {
-    var cf = costFilter();
-    var costActive = !!(cf.day_no || cf.category);
+  function budgetMapFilter(cf) {
+    var days = costFilterDays(data, cf);
     return {
-      day_no: state.day || undefined,
       cost_day_no: cf.day_no,
       category: cf.category,
-      days: costActive ? costFilterDays(data, cf) : undefined
+      days: days,
+      budgetUnlinked: days.length === 0 && filterBudgetItems(data.budget_items, cf).length > 0 || undefined
     };
   }
 
+  /* 地图只看当前页签，独立保留的 chip 值仍由 trip:state 回传。 */
+  function filterState() {
+    if (activeTab === 'tab-trip' && state.day) return { day_no: state.day };
+    if (activeTab === 'tab-cost') {
+      var cf = costFilter();
+      if (cf.day_no || cf.category) return budgetMapFilter(cf);
+    }
+    return {};
+  }
+
+  function addMapFilterReset(hint) {
+    var clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'chip';
+    clear.textContent = '清除筛选';
+    listen(clear, 'click', function () {
+      if (activeTab === 'tab-cost') setState({ cday: 0, ctype: '' });
+      else if (activeTab === 'tab-trip') setState({ day: 0, spot: '' });
+    });
+    hint.appendChild(clear);
+    return clear;
+  }
+
+  function reconcileFilterSelection(detail) {
+    if ((!state.spot && !selectedSegment) || (!detail.day_no && !detail.days)) return false;
+    var scope = selectMapScope(data, buildMapPayloadWithColors(data, CTX.segmentModeColors), detail);
+    var clearedSpot = !!state.spot && !scope.places.some(function (place) { return place.key === state.spot; });
+    if (clearedSpot) {
+      state.spot = '';
+      markSpot('');
+    }
+    if (selectedSegment && !scope.segments.some(function (segment) { return segment.id === selectedSegment; })) {
+      markSegment('');
+    }
+    return clearedSpot;
+  }
+
   function emitFilter() {
-    emit(root, 'trip:filter', filterState());
+    var detail = filterState();
+    var clearedSpot = reconcileFilterSelection(detail);
+    emit(root, 'trip:filter', detail);
+    return clearedSpot;
   }
 
   function notifyHost() {
@@ -394,15 +449,6 @@ function startInstance(root, options) {
 
   function getState() {
     return { day: state.day, cday: state.cday, ctype: state.ctype, spot: state.spot, hideUnspent: state.hideUnspent };
-  }
-
-  /* 只横移筛选条，不让回放状态时外层列表跟着滚动。 */
-  function revealChip(box, button) {
-    if (!button || !box.clientWidth || box.scrollWidth <= box.clientWidth) return;
-    var bar = box.getBoundingClientRect();
-    var chip = button.getBoundingClientRect();
-    if (chip.left < bar.left) box.scrollLeft += Math.floor(chip.left - bar.left);
-    else if (chip.right > bar.right) box.scrollLeft += Math.ceil(chip.right - bar.right);
   }
 
   function markChip(container, attr, value) {
@@ -451,8 +497,14 @@ function startInstance(root, options) {
   }
 
   function paint() {
+    // 同一地点可能一天内多次到访，重画后按日期和时间轴节点恢复，不退回首行。
+    var visit = selectedSpot && {
+      day: selectedSpot.closest('.daycard')?.getAttribute('data-d'),
+      node: selectedSpot.closest('[data-live-node]')?.getAttribute('data-live-node')
+    };
     setHtml(root, 'daylist', renderDayCards(CTX, data, { day_no: state.day || undefined }));
-    markSpot(state.spot);
+    markSegment(selectedSegment);
+    markSpot(state.spot, null, null, visit);
     paintCosts();
     setHtml(root, 'costscope', renderCostScope(CTX, data));
     setHtml(root, 'kpis', renderKpis(CTX, data));
@@ -465,12 +517,12 @@ function startInstance(root, options) {
 
   function applyTripFilter() {
     paint();
-    emitFilter();
+    if (activeTab === 'tab-trip') emitFilter();
   }
 
   function applyCostFilter() {
     paint();
-    emitFilter();
+    if (activeTab === 'tab-cost') emitFilter();
   }
 
   function setState(next, silent) {
@@ -504,7 +556,7 @@ function startInstance(root, options) {
       try { dataEl.textContent = JSON.stringify({ trip: data }, null, 2); } catch (e) {}
     }
     paint();
-    emitFilter();
+    if (emitFilter()) notifyHost();
     try {
       var nextMap = buildMapPayloadWithColors(data, CTX.segmentModeColors);
       if (nextMap) {
@@ -536,7 +588,7 @@ function startInstance(root, options) {
     state.spot = key;
     markSegment('');
     markSpot(key, origin, dayNo);
-    emit(root, 'trip:focus', { place_key: key });
+    emit(root, 'trip:focus', { place_key: key, origin: key && hostPlaceActions() ? selectedSpot : null });
     notifyHost();
   }
   // 宿主的独立地图按钮与「查看这一站」可选中地点而不重画正文。
@@ -555,16 +607,37 @@ function startInstance(root, options) {
   });
   function reservedInteraction(el) {
     if (!el.closest) return false;
-    if (el.closest('[data-ti-edit], [data-ta-overlay], summary, a, details')) return true;
-    var editing = typeof root.getAttribute === 'function' && root.getAttribute('data-ta-editing') === '1';
-    return editing && el.closest('#daylist');
+    if (el.closest('[data-ti-edit], [data-ta-overlay], summary, a')) return true;
+    // 地点、交通的详情文字与整行留白属于卡片，仅 summary 控制展开。
+    if (el.closest('details:not([data-place-details]):not([data-segment-details])')) return true;
+    if (!el.closest('#daylist')) return false;
+    if (el.closest('button, input, select, textarea, label, [contenteditable], [role="button"]:not(.spot):not(.mini)')) return true;
+    return typeof root.getAttribute === 'function' && root.getAttribute('data-ta-editing') === '1';
   }
+  var priorRange = null;
+  function rememberSelection() {
+    var selection = document.getSelection && document.getSelection();
+    priorRange = selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+  }
+  listen(clickTarget, 'pointerdown', rememberSelection);
   listen(clickTarget, 'click', function (ev) {
+    var before = priorRange;
+    priorRange = null;
     var el = ev.target;
     if (!el || !el.getAttribute) return;
     /* 宿主注入的 UI（记一笔按钮 / 面板、宿主的输入框）与 <details> 展开箭头
        不参与节点定位 / 地图聚焦分派。 */
-    if (reservedInteraction(el)) return;
+    if (ev.defaultPrevented || reservedInteraction(el)) return;
+    if (el.closest && el.closest('#daylist')) {
+      var selection = document.getSelection && document.getSelection();
+      if (selection && !selection.isCollapsed && selection.rangeCount) {
+        var range = selection.getRangeAt(0);
+        // 只拦截本次拖选产生的 click；已有选区不应锁住后续点按或键盘操作。
+        if (range.intersectsNode(el) && (!before || before.startContainer !== range.startContainer ||
+            before.startOffset !== range.startOffset || before.endContainer !== range.endContainer ||
+            before.endOffset !== range.endOffset)) return;
+      }
+    }
     /* 「隐藏未记账」开关：只影响费用明细列表，不改变筛选口径。 */
     var spentBtn = el.closest ? el.closest('[data-cspent]') : null;
     if (spentBtn) {
@@ -573,13 +646,13 @@ function startInstance(root, options) {
       notifyHost();
       return;
     }
-    /* 独立 HTML 保留卡片与内置地图联动；宿主的地点操作由专用按钮处理。 */
-    var spotCard = el.closest ? el.closest('.livenode[data-kind="spot"]') : null;
+    /* 桌面整卡选择站点，无坐标时只联动站序；窄屏由独立按钮打开地图。 */
+    var spotCard = el.closest ? el.closest('.nodebody[data-place-key]') : null;
     var spotEl = spotCard && spotCard.querySelector
       ? spotCard.querySelector('.spot[data-key]')
       : (el.closest ? el.closest('.spot[data-key]') : null);
     if (spotEl) {
-      if (!hostPlaceActions()) {
+      if (!hostPlaceActions() || spotEl.hasAttribute('data-map-card')) {
         var spotKey = spotEl.getAttribute('data-key');
         var sameSpot = state.spot === spotKey && (!selectedSpot || selectedSpot === spotEl);
         focusPlace(sameSpot ? '' : spotKey, spotEl);
@@ -590,6 +663,7 @@ function startInstance(root, options) {
     var segEl = el.closest ? el.closest('.mini[data-from][data-to]') : null;
     if (segEl) {
       var cardSegId = segEl.getAttribute('data-segment-id') || '';
+      if (selectedSegment === cardSegId) cardSegId = '';
       state.spot = '';
       markSpot('');
       markSegment(cardSegId);
@@ -601,6 +675,8 @@ function startInstance(root, options) {
       notifyHost();
       return;
     }
+    if ((state.spot || selectedSegment) && el.closest && el.closest('.panel[data-panel="trip"]') &&
+        !el.closest('button, input, select, textarea, label, [contenteditable], [role="button"]')) focusPlace('');
     /* 节点行：点它就是「下一步在这里记一笔」（定位区间交给宿主，界面由宿主叠加层画） */
     var nodeEl = el.closest ? el.closest('[data-live-node]') : null;
     if (nodeEl) {
@@ -610,29 +686,26 @@ function startInstance(root, options) {
     var v;
     if ((v = el.getAttribute('data-day')) !== null) {
       state.day = parseInt(v, 10) || 0;
-      state.spot = '';
+      // 用户点「全部」是明确退出单点定位并查看全程；回放状态不经过此入口。
+      if (activeTab === 'tab-trip' && !state.day) {
+        state.spot = '';
+        markSegment('');
+        emit(root, 'trip:focus-segment', { segment_id: '' });
+        emit(root, 'trip:focus', { place_key: '' });
+      }
       applyTripFilter();
-      emit(root, 'trip:focus', { place_key: '' });
       notifyHost();
       return;
     }
     if ((v = el.getAttribute('data-cday')) !== null) {
       state.cday = parseInt(v, 10) || 0;
-      state.spot = '';
-      markSpot('');
-      markSegment('');
       applyCostFilter();
-      emit(root, 'trip:focus', { place_key: '' });
       notifyHost();
       return;
     }
     if ((v = el.getAttribute('data-ctype')) !== null) {
       state.ctype = v;
-      state.spot = '';
-      markSpot('');
-      markSegment('');
       applyCostFilter();
-      emit(root, 'trip:focus', { place_key: '' });
       notifyHost();
     }
   });
@@ -641,29 +714,20 @@ function startInstance(root, options) {
       var target = ev.target;
       if (!target || !target.closest) return;
       if (reservedInteraction(target)) return;
-      if (target.matches('button[data-day], button[data-cday]') && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
-        var next;
-        if (ev.key === 'ArrowLeft') next = target.previousElementSibling;
-        else if (ev.key === 'ArrowRight') next = target.nextElementSibling;
-        else if (ev.key === 'Home') next = target.parentElement.firstElementChild;
-        else if (ev.key === 'End') next = target.parentElement.lastElementChild;
-        else return;
-        ev.preventDefault();
-        if (next && next !== target) {
-          next.focus({ preventScroll: true });
-          next.click();
-        }
-        return;
-      }
       if (ev.key !== 'Enter' && ev.key !== ' ') return;
-      var hit = (!hostPlaceActions() && target.closest('.spot[data-key]')) || target.closest('.mini[data-from][data-to]');
-      if (!hit) return;
+      var hit = target;
+      if (!hit.matches('.mini[data-from][data-to]') &&
+          !(hit.matches('.spot[data-key]') && (!hostPlaceActions() || hit.hasAttribute('data-map-card')))) return;
       ev.preventDefault();
-      if (typeof hit.click === 'function') hit.click();
+      if (!ev.repeat && typeof hit.click === 'function') {
+        rememberSelection();
+        hit.click();
+      }
     });
   }
 
   function syncTabFilters(id) {
+    activeTab = id;
     var isTrip = id === 'tab-trip';
     var isCost = id === 'tab-cost';
     var df = nodeOf(root, 'dayfrow');
@@ -678,6 +742,7 @@ function startInstance(root, options) {
   ['tab-trip', 'tab-cost', 'tab-stay'].forEach(function (id) {
     var el = nodeOf(root, id);
     listen(el, 'change', function () {
+      if (!el.checked) return;
       syncTabFilters(id);
       var labels = (root === document || typeof root.querySelectorAll !== 'function') ? [] : root.querySelectorAll('.tab');
       var forId = scopedId(root, id);
@@ -688,18 +753,15 @@ function startInstance(root, options) {
         );
       }
       emit(root, 'trip:tab', { tab: id.replace('tab-', '') });
+      if (emitFilter()) notifyHost();
     });
   });
   var costRadio = nodeOf(root, 'tab-cost');
   /* 宿主可能在 boot 后才标今天、显示保活面板或调整侧栏宽度。 */
-  var dateObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(paintChips) : null;
+  var disposeRails = [];
   ['daybar', 'costdaybar', 'costtypebar'].forEach(function (id) {
-      var bar = nodeOf(root, id);
-      if (!bar) return;
-      listen(bar, 'focusin', function (event) { revealChip(bar, event.target); });
-      if (!dateObserver) return;
-      dateObserver.observe(bar);
-      bar.querySelectorAll('button').forEach(function (button) { dateObserver.observe(button); });
+    var bar = nodeOf(root, id);
+    if (bar) disposeRails.push(bindChipRail(bar, ${JSON.stringify(chipRailDesktop)}));
   });
   var stayRadio = nodeOf(root, 'tab-stay');
   syncTabFilters(costRadio && costRadio.checked ? 'tab-cost' : (stayRadio && stayRadio.checked ? 'tab-stay' : 'tab-trip'));
@@ -738,16 +800,24 @@ function startInstance(root, options) {
     if (app && app.getAttribute('data-layout') === 'embedded') return;
     var stages = mapEl.querySelectorAll ? mapEl.querySelectorAll('.mpsvg__stage') : [];
     var stage = stages && stages[0];
-    if (!stage || typeof stage.querySelector !== 'function') return;
-
-    if (!mapData.places || mapData.places.length === 0) return;
-    var places = [];
-    var i;
-    for (i = 0; i < mapData.places.length; i += 1) {
-      var place = mapData.places[i];
-      if (typeof place.lat === 'number' && typeof place.lng === 'number') places.push(place);
+    if (!stage || typeof stage.querySelector !== 'function') {
+      var hint = mapEl.querySelector('.maphint');
+      if (!hint) return;
+      hint.classList.add('mpsvg__empty');
+      hint.setAttribute('role', 'status');
+      hint.textContent = '';
+      var hintLabel = document.createTextNode('');
+      hint.appendChild(hintLabel);
+      var hintClear = addMapFilterReset(hint);
+      var updateHint = function (detail) {
+        var scope = selectMapScope(data, mapData, detail);
+        hintLabel.nodeValue = mapEmptyText(scope.places, detail);
+        hintClear.hidden = !(detail && (detail.day_no || Array.isArray(detail.days)));
+      };
+      listen(root, 'trip:filter', function (ev) { updateHint(ev.detail); });
+      updateHint(filterState());
+      return;
     }
-    if (places.length === 0) return;
     var mapAllPlaces = mapData.places || [];
 
     var view = document.createElement('div');
@@ -788,7 +858,8 @@ function startInstance(root, options) {
     var view3 = { z: 4, cx: 0, cy: 0 };
     var w = stage.clientWidth || 800;
     var h = stage.clientHeight || 600;
-    var visiblePlaces = places;
+    var visiblePlaces = mapAllPlaces.filter(hasMapPoint);
+    var scopedPlaces = mapAllPlaces;
     var visibleSegments = mapData.segments || [];
     var activeSegmentId = '';
     var activeSpot = '';
@@ -864,11 +935,16 @@ function startInstance(root, options) {
     var emptyHint = document.createElement('div');
     emptyHint.className = 'mpsvg__empty';
     emptyHint.hidden = true;
-    emptyHint.textContent = '当前筛选下没有可画的地点';
+    emptyHint.setAttribute('role', 'status');
+    var emptyLabel = document.createTextNode('');
+    emptyHint.appendChild(emptyLabel);
+    var clearFilterButton = addMapFilterReset(emptyHint);
     emptyHint.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);' +
       'font:12px/1.8 sans-serif;color:#64748b;background:rgba(255,255,255,.9);' +
       'border:1px solid #cbd5e1;border-radius:8px;padding:6px 12px;z-index:2';
     view.appendChild(emptyHint);
+    var scopeLabel = mapEl.querySelector('.mpsvg__head > span');
+    var scopeLabelText = scopeLabel ? scopeLabel.textContent : '';
 
     function hideInfo() {
       popup.hidden = true;
@@ -1091,7 +1167,15 @@ function startInstance(root, options) {
         }
       }
       tileBox.innerHTML = html;
-      emptyHint.hidden = !(filterActive && visiblePlaces.length === 0 && !activeSpot && !activeSegmentId);
+      var emptyText = mapEmptyText(scopedPlaces, lastFilter);
+      emptyHint.hidden = !emptyText;
+      emptyLabel.nodeValue = emptyText;
+      clearFilterButton.hidden = !filterActive;
+      if (scopeLabel) {
+        var missing = scopedPlaces.length - visiblePlaces.length;
+        scopeLabel.textContent = !filterActive && !missing ? scopeLabelText :
+          '地图 · ' + visiblePlaces.length + ' 个地点' + (visiblePlaces.length && missing ? ' · 另有 ' + missing + ' 个地点暂无坐标' : '');
+      }
 
       while (svg.firstChild) svg.removeChild(svg.firstChild);
       svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
@@ -1352,95 +1436,34 @@ function startInstance(root, options) {
       }, 120);
     });
 
-    /* 费用页「类型」也参与地图收敛：类型本身没有坐标，能落到地图的是
-       「哪些天的预算里有这个类型」——用这些天的地点与交通段，而不是整张地图。 */
-    function daysOfCategory(category) {
-      var days = {};
-      if (!category || !data || !data.budget_items) return days;
-      for (var i = 0; i < data.budget_items.length; i += 1) {
-        var item = data.budget_items[i];
-        if (item.category === category) days[item.day_no] = true;
-      }
-      return days;
-    }
-
-    function placeKeysOfDays(days) {
-      var keys = {};
-      if (!data || !data.days) return keys;
-      for (var i = 0; i < data.days.length; i += 1) {
-        if (!days[data.days[i].day_no]) continue;
-        var dayKeys = data.days[i].place_keys || [];
-        for (var k = 0; k < dayKeys.length; k += 1) keys[dayKeys[k]] = true;
-      }
-      return keys;
-    }
-
-    // 行程筛选（日期）与费用筛选（日期 ∩ 类型）同时生效，取交集；days 字段由渲染器算出。
-    function applyMapFilter(detail) {
+    function applyMapFilter(detail, animate) {
       lastFilter = detail || {};
-      activeSegmentId = '';
-      markSegment('');
-      hideInfo();
-      var dayNo = typeof lastFilter.day_no === 'number' ? lastFilter.day_no : 0;
-      var mode = typeof lastFilter.mode === 'string' ? lastFilter.mode : '';
-      var category = typeof lastFilter.category === 'string' ? lastFilter.category : '';
-      var costDay = typeof lastFilter.cost_day_no === 'number' ? lastFilter.cost_day_no : 0;
-      var hasDays = Object.prototype.toString.call(lastFilter.days) === '[object Array]';
-      filterActive = !!(dayNo || mode || category || costDay || hasDays);
-      if (!filterActive) {
-        visiblePlaces = places;
-        visibleSegments = mapData.segments || [];
-        fit(true);
-        return;
+      if (!Array.isArray(lastFilter.days) && (lastFilter.category || lastFilter.cost_day_no)) {
+        // 直接调用也走预算日期 × 类型的同一推导。
+        lastFilter = Object.assign({}, lastFilter, budgetMapFilter({
+          day_no: lastFilter.cost_day_no || undefined,
+          category: lastFilter.category || undefined
+        }));
       }
-      var costDays = hasDays ? lastFilter.days : null;
-      if (!hasDays && category) {
-        // 外部直接派发 category（未带 days）时，导出页自己把类型映射到相关日期。
-        var byCategory = daysOfCategory(category);
-        costDays = [];
-        for (var cdKey in byCategory) {
-          if (Object.prototype.hasOwnProperty.call(byCategory, cdKey)) costDays.push(parseInt(cdKey, 10));
+      filterActive = !!(lastFilter.day_no || lastFilter.mode || Array.isArray(lastFilter.days));
+      var scope = selectMapScope(data, mapData, lastFilter);
+      scopedPlaces = scope.places;
+      visiblePlaces = scopedPlaces.filter(hasMapPoint);
+      visibleSegments = scope.segments;
+      if (activeSpot && !scopedPlaces.some(function (place) { return place.key === activeSpot; })) {
+        activeSpot = '';
+        hideInfo();
+        if (state.spot) {
+          state.spot = '';
+          markSpot('');
+          notifyHost();
         }
       }
-      if (costDay) {
-        // 费用日期与费用类型取交集：类型里没有这一天 → 交集为空。
-        costDays = costDays && costDays.indexOf(costDay) < 0 ? [] : [costDay];
+      if (activeSegmentId && !visibleSegments.some(function (segment) { return segment.id === activeSegmentId; })) {
+        activeSegmentId = '';
+        markSegment('');
       }
-      var segs = mapData.segments || [];
-      visibleSegments = [];
-      var keys = {};
-      for (var s = 0; s < segs.length; s += 1) {
-        var seg = segs[s];
-        if (dayNo && seg.day_no !== dayNo) continue;
-        if (mode && seg.mode !== mode) continue;
-        if (costDays && costDays.indexOf(seg.day_no) < 0) continue;
-        visibleSegments.push(seg);
-        keys[seg.from_key] = true;
-        keys[seg.to_key] = true;
-      }
-      if (dayNo) {
-        var day = null;
-        for (var d = 0; d < (data.days || []).length; d += 1) {
-          if (data.days[d].day_no === dayNo) day = data.days[d];
-        }
-        if (day) {
-          var dayKeys = day.place_keys || [];
-          for (var dk = 0; dk < dayKeys.length; dk += 1) keys[dayKeys[dk]] = true;
-        }
-      }
-      if (costDays) {
-        var wanted = {};
-        for (var cd = 0; cd < costDays.length; cd += 1) wanted[costDays[cd]] = true;
-        var catKeys = placeKeysOfDays(wanted);
-        for (var ck in catKeys) {
-          if (Object.prototype.hasOwnProperty.call(catKeys, ck)) keys[ck] = true;
-        }
-      }
-      visiblePlaces = [];
-      for (var p = 0; p < places.length; p += 1) {
-        if (keys[places[p].key]) visiblePlaces.push(places[p]);
-      }
-      fit(true);
+      fit(animate !== false);
     }
 
     function clearSpot() {
@@ -1462,6 +1485,7 @@ function startInstance(root, options) {
 
     /* 点「看点」→ 聚焦镜头并弹看板；可见集只由日期 / 费用筛选控制。 */
     function applySpotFocus(key) {
+      if (key && !scopedPlaces.some(function (place) { return place.key === key; })) return;
       activeSpot = key || '';
       activeSegmentId = '';
       if (!activeSpot) {
@@ -1475,7 +1499,7 @@ function startInstance(root, options) {
       }
       if (!focusPlace) { hideInfo(); return; }
       showInfo(activeSpot);
-      if (typeof focusPlace.lat === 'number' && typeof focusPlace.lng === 'number') {
+      if (hasMapPoint(focusPlace)) {
         var point = worldXY(focusPlace.lng, focusPlace.lat, 13);
         animateView({ z: 13, cx: point.x, cy: point.y }, 220);
       } else {
@@ -1499,6 +1523,9 @@ function startInstance(root, options) {
         applyMapFilter(lastFilter);
         return;
       }
+      if (!visibleSegments.some(function (segment) {
+        return segId ? segment.id === segId : segment.from_key === from && segment.to_key === to;
+      })) return;
       activeSpot = '';
       hideInfo();
       activeSegmentId = segId || '';
@@ -1523,7 +1550,6 @@ function startInstance(root, options) {
       ? document
       : root;
     listen(mapTarget, 'trip:filter', function (ev) {
-      if (activeSpot) activeSpot = '';
       applyMapFilter((ev && ev.detail) || {});
     });
     listen(mapTarget, 'trip:focus', function (ev) {
@@ -1536,7 +1562,8 @@ function startInstance(root, options) {
       if (ev.key === 'Escape' && (activeSpot || !popup.hidden || activeSegmentId)) clearSpot();
     });
 
-    fit();
+    applyMapFilter(filterState(), false);
+    if (state.spot) applySpotFocus(state.spot);
   }
 
   var mapData = null;
@@ -1557,7 +1584,7 @@ function startInstance(root, options) {
     setData: setData,
     isStale: function () { return nodeOf(root, 'trip-data') !== dataEl; },
     destroy: function () {
-      if (dateObserver) dateObserver.disconnect();
+      disposeRails.forEach(function (dispose) { dispose(); });
       for (var i = 0; i < listeners.length; i += 1) {
         try { listeners[i].target.removeEventListener(listeners[i].type, listeners[i].handler); } catch (e) {}
       }

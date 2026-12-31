@@ -2,7 +2,7 @@
  * 删除计划确认对话框。
  * ---------------------------------------------------------------
  * 计划列表页与计划详情页共用同一确认文案与操作按钮，
- * 删除为软删除：可在提示中撤销，也可从回收站恢复。
+ * 删除为软删除，保留期内可从回收站恢复。
  */
 
 import Button from '@mui/material/Button';
@@ -30,7 +30,7 @@ export function DeletePlanDialog({
       <DialogTitle sx={{ fontSize: 17, fontWeight: 700 }}>删除「{planTitle}」？</DialogTitle>
       <DialogContent>
         <p style={{ fontSize: 13.5, color: 'var(--sub)', lineHeight: 1.7 }}>
-          删除后可以在提示中撤销，也可以从计划列表的「回收站」恢复。超过保留期的计划会被自动清理。
+          移入回收站后，保留期内可恢复，过期自动清理。
         </p>
       </DialogContent>
       <DialogActions>
@@ -41,7 +41,7 @@ export function DeletePlanDialog({
           data-testid="plan-delete-confirm"
           onClick={onConfirm}
         >
-          确认删除
+          移入回收站
         </Button>
       </DialogActions>
     </Dialog>

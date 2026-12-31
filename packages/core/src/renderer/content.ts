@@ -273,7 +273,7 @@ export function segmentHtml(ctx: RenderContext, data: TripData, segment: Segment
   const transit = transitOf(data, segment);
   const more = how + transit.more + cost;
   return (
-    `<div class="mini t-${segment.mode}" role="button" tabindex="0" data-mode="${segment.mode}"` +
+    `<div class="mini t-${segment.mode}" role="button" aria-pressed="false" tabindex="0" data-mode="${segment.mode}"` +
     ` data-segment-id="${escapeHtml(segment.id)}"` +
     ` data-from="${escapeHtml(segment.from_key)}" data-to="${escapeHtml(segment.to_key)}">` +
     `<div class="top"><span class="mini-mode">${escapeHtml(
