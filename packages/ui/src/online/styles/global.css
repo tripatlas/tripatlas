@@ -1694,24 +1694,7 @@ article.daycard > .ta-rec__panel{
   color: var(--accent);
 }
 
-.ta-change-lines{
-  list-style: none;
-  margin: 6px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .ta-change-line{
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-  font-size: 12.5px;
-  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
@@ -1719,24 +1702,6 @@ article.daycard > .ta-rec__panel{
   background: var(--soft);
   outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
   outline-offset: 1px;
-}
-
-.ta-change-line__label{
-  color: var(--muted, var(--ink));
-  font-size: 11.5px;
-}
-
-.ta-change-line__value{
-  white-space: pre-wrap;
-}
-
-.ta-change-line__arrow{
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.ta-change-line__after{
-  font-weight: 600;
 }
 
 .ta-change-line--added{
@@ -1886,7 +1851,6 @@ article.daycard > .ta-rec__panel{
 }
 
 .ta-sharelinkrow__status{
-  min-width: 0;
   line-height: 1.5;
 }
 
@@ -2295,59 +2259,13 @@ article.daycard > .ta-rec__panel{
   color: var(--card);
 }
 
-.ta-review-changes{
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.ta-review-changes__head{
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ta-change-group__bar{
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ta-change-group__bar .ta-change-group__head{
-  flex: 1;
-  min-width: 0;
-}
-
-.ta-change-group__go{
-  margin-left: auto;
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 500;
-}
-
 .ta-change-group__toggle{
-  flex: none;
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--ink);
   font: inherit;
   font-size: 12px;
-  cursor: pointer;
 }
 
 .ta-change-line__mark{
-  display: inline-block;
   margin-right: 6px;
-  padding: 0 6px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 700;
   background: var(--accent);
   color: var(--card);
 }
@@ -2359,18 +2277,12 @@ article.daycard > .ta-rec__panel{
 }
 
 .ta-itinerary-toolbar{
-  display: flex;
-  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 
 .ta-itinerary-doc__head{
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
   flex-wrap: wrap;
-  padding: 2px 2px 0;
 }
 
 .ta-itinerary-doc__title{
@@ -2495,10 +2407,8 @@ article.daycard > .ta-rec__panel{
 }
 
 .ta-drafts-tab__sections{
-  margin-top: 16px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
 }
 
 .ta-drafts-tab__section-title{
@@ -2519,12 +2429,8 @@ article.daycard > .ta-rec__panel{
 
 .ta-draft-card{
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
   background: var(--card);
 }
 
@@ -2536,40 +2442,23 @@ article.daycard > .ta-rec__panel{
 .ta-draft-card__title-row{
   display: flex;
   align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
 }
 
 .ta-draft-card__title{
-  font-size: 14px;
   overflow-wrap: anywhere;
-}
-
-.ta-draft-card__meta{
-  margin-top: 4px;
 }
 
 .ta-draft-card__actions{
   display: flex;
-  gap: 8px;
   flex: none;
 }
 
 .ta-drafts-empty{
-  margin-top: 20px;
-  padding: 24px 16px;
-  border: 1px dashed var(--line);
-  border-radius: var(--radius);
   text-align: center;
 }
 
-.ta-drafts-empty p{
-  margin: 0 0 6px;
-}
-
 .ta-drafts-handled > summary{
-  cursor: pointer;
-  list-style: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2577,7 +2466,6 @@ article.daycard > .ta-rec__panel{
 }
 
 .ta-drafts-handled > summary::before{
-  content: '▸';
   color: var(--muted);
 }
 
@@ -2669,20 +2557,10 @@ article.daycard > .ta-rec__panel{
 
 .ta-back-button.MuiIconButton-root{
   flex: none;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  margin-left: -6px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--ink);
 }
 
 .ta-back-button.MuiIconButton-root:hover{
   border-color: var(--accent-line);
-  background: var(--soft);
-  color: var(--accent);
 }
 
 .ta-segmented{
@@ -2724,7 +2602,6 @@ article.daycard > .ta-rec__panel{
 }
 
 .ta-day-filter{
-  display: flex;
   align-items: flex-start;
   gap: 8px;
   margin-bottom: 10px;
@@ -2733,15 +2610,11 @@ article.daycard > .ta-rec__panel{
 
 
 .ta-day-filter__chips{
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
   flex: 1;
   min-width: 0;
 }
 
 .ta-day-chip{
-  flex: none;
   padding: 4px 10px;
   font-family: inherit;
   font-size: 12px;
@@ -2981,18 +2854,7 @@ article.daycard > .ta-rec__panel{
 
 .ta-drafts-handled__summary{
   cursor: pointer;
-  list-style: none;
   padding: 6px 0;
-}
-
-.ta-drafts-handled__summary::before{
-  content: '';
-  width: 0;
-  height: 0;
-  border-left: 5px solid var(--muted);
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  transition: transform 0.16s;
 }
 
 .ta-drafts-empty{
@@ -3081,34 +2943,6 @@ article.daycard > .ta-rec__panel{
 }
 
 /* 改动清单样式收紧：行距更稳，手机端字段纵向排布 */
-.ta-review-changes{
-  padding: 2px 0;
-}
-
-.ta-change-group{
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--card);
-  overflow: hidden;
-}
-
-.ta-change-group__bar{
-  padding: 8px 12px;
-  background: var(--surface-2);
-}
-
-.ta-change-lines{
-  padding: 4px 12px 8px;
-}
-
-.ta-change-line{
-  padding: 8px 0;
-}
-
-.ta-change-line__label{
-  font-size: 12px;
-  color: var(--muted);
-}
 
 @media (max-width: 768px){
   .ta-change-line{
@@ -4486,9 +4320,6 @@ article.daycard > .ta-rec__panel{
 .ta-warn-zone .MuiFormControlLabel-label{
   color: var(--ink);
 }
-.ta-scroll-target{
-  scroll-margin-top: 12px;
-}
 .ta-ai-prompt-details{
   margin-top: 10px;
 }
@@ -4694,19 +4525,9 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
 /* 卡片右上角共享操作槽：编辑图标在左、定位图标在右，统一 flex 排布不重叠 */
 .trip-render-host .ta-row-actions{
   position: absolute;
-  top: 6px;
-  right: 6px;
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 4px;
-}
-
-.trip-render-host .ta-row-actions > [data-coord-overlay]{
-  order: 2;
-  position: static;
-  top: auto;
-  right: auto;
 }
 
 .trip-render-host .ta-coord-overlay__btn{
@@ -5157,7 +4978,6 @@ body.ti-edit-drag-active{
 .ta-coord-dialog{
   display: flex;
   flex-direction: column;
-  width: min(480px, 100%);
   max-height: min(88vh, 760px);
   max-height: min(88dvh, 760px);
   overflow: hidden;
@@ -5172,7 +4992,6 @@ body.ti-edit-drag-active{
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 14px;
   border-bottom: 1px solid var(--line);
   background: var(--card);
 }
@@ -5214,10 +5033,8 @@ body.ti-edit-drag-active{
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
 .ta-coord-dialog__head + .ta-coord-dialog__body{
@@ -5243,17 +5060,8 @@ body.ti-edit-drag-active{
 
 .ta-coord-dialog__foot{
   flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 10px 14px;
   border-top: 1px solid var(--line);
   background: var(--card);
-}
-
-.ta-coord-dialog__clear{
-  margin-right: auto;
 }
 
 .ta-coord-tabs{
@@ -5354,10 +5162,7 @@ body.ti-edit-drag-active{
 }
 
 .ta-coord-confirm{
-  margin: 0;
-  display: flex;
   flex-direction: column;
-  gap: 8px;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -5365,9 +5170,6 @@ body.ti-edit-drag-active{
 }
 
 .ta-coord-confirm__row{
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
   font-size: 12.5px;
   line-height: 1.6;
 }
@@ -5375,16 +5177,12 @@ body.ti-edit-drag-active{
 .ta-coord-confirm__row dt{
   flex: none;
   width: 64px;
-  color: var(--sub);
 }
 
 .ta-coord-confirm__row dd{
   flex: 1;
   min-width: 0;
-  margin: 0;
-  color: var(--ink);
   font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
 .ta-coord-confirm__row + .ta-coord-confirm__row{
@@ -5404,16 +5202,12 @@ body.ti-edit-drag-active{
 .ta-geo-panel__actions{
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
 }
 
 .ta-geo-panel__head{
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
 }
 
 .ta-geo-panel__summary{
@@ -5479,10 +5273,6 @@ body.ti-edit-drag-active{
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-}
-
-.ta-geo-result__summary{
-  color: var(--sub);
 }
 
 .ta-geo-result__close{
@@ -6055,11 +5845,6 @@ body.ti-edit-drag-active{
   .trip-render-host #app .sidehead #trip-actions:not(:has(.ta-editbar > :not(.ta-trip-map-toggle))){
     display: none;
   }
-}
-
-.ta-editbar .ta-trip-edit-toggle .MuiButton-startIcon{
-  margin-right: 4px;
-  margin-left: 0;
 }
 
 @media (max-width: 768px){
@@ -6869,9 +6654,6 @@ body.ti-edit-drag-active{
 
 .ta-archive-head .ta-back-button.MuiIconButton-root{
   flex: none;
-  width: 32px;
-  height: 32px;
-  margin-left: -4px;
   color: var(--ink);
 }
 
@@ -8588,38 +8370,31 @@ body[data-plan-shell="focus"]{
 }
 
 /* 卡片按操作槽子项数量（1/2/3 个）预留右侧留白；带「未定位 / 近似」标签再 +54px */
-.trip-render-host .nodebody.ta-row-card,
-.trip-render-host .mini.ta-row-card{
+.trip-render-host :is(.nodebody,.mini).ta-row-card{
   position: relative;
 }
 
-.trip-render-host .nodebody.ta-row-card:has(> .ta-row-actions > :nth-child(1)),
-.trip-render-host .mini.ta-row-card:has(> .ta-row-actions > :nth-child(1)){
+.trip-render-host :is(.nodebody,.mini).ta-row-card:has(> .ta-row-actions > :nth-child(1)){
   padding-right: 48px;
 }
 
-.trip-render-host .nodebody.ta-row-card:has(> .ta-row-actions > :nth-child(2)),
-.trip-render-host .mini.ta-row-card:has(> .ta-row-actions > :nth-child(2)){
+.trip-render-host :is(.nodebody,.mini).ta-row-card:has(> .ta-row-actions > :nth-child(2)){
   padding-right: 86px;
 }
 
-.trip-render-host .nodebody.ta-row-card:has(> .ta-row-actions > :nth-child(3)),
-.trip-render-host .mini.ta-row-card:has(> .ta-row-actions > :nth-child(3)){
+.trip-render-host :is(.nodebody,.mini).ta-row-card:has(> .ta-row-actions > :nth-child(3)){
   padding-right: 124px;
 }
 
-.trip-render-host .nodebody.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(1)),
-.trip-render-host .mini.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(1)){
+.trip-render-host :is(.nodebody,.mini).ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(1)){
   padding-right: 102px;
 }
 
-.trip-render-host .nodebody.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(2)),
-.trip-render-host .mini.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(2)){
+.trip-render-host :is(.nodebody,.mini).ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(2)){
   padding-right: 140px;
 }
 
-.trip-render-host .nodebody.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(3)),
-.trip-render-host .mini.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(3)){
+.trip-render-host :is(.nodebody,.mini).ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(3)){
   padding-right: 178px;
 }
 
