@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/tripatlas/tripatlas/compare/v1.3.2...v1.4.0) (2026-12-31)
+
+
+### 新功能
+
+* **ai:** 展示站点声明的默认思考强度，区分原厂参考值与实际请求 ([ff9c6a8](https://github.com/tripatlas/tripatlas/commit/ff9c6a853d4490dc422e679368c37e418a460ee7))
+
 ## [1.3.2](https://github.com/tripatlas/tripatlas/compare/v1.3.1...v1.3.2) (2026-12-30)
 
 
