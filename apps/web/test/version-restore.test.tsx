@@ -222,6 +222,13 @@ function PlanRoutes(): JSX.Element | null {
   return useRoutes(routes);
 }
 
+// 存档操作会跨路由重建行程。先提交模拟服务返回后触发的 React 更新，
+// 避免把整页渲染耗时算进下一次 DOM 查询的等待窗口。
+async function clickArchiveNavigation(testId: string) {
+  const button = await screen.findByTestId(testId);
+  await act(async () => { fireEvent.click(button); });
+}
+
 function renderPage(
   services: OnlineServices,
   initialEntry: string = `/plans/${PLAN.id}/itinerary`,
@@ -298,7 +305,7 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
 
     fireEvent.click(await screen.findByTestId('archives-open'));
     await screen.findByTestId('archive-item-arc_named');
-    fireEvent.click(screen.getByTestId('archive-view-arc_named'));
+    await clickArchiveNavigation('archive-view-arc_named');
 
     const preview = await screen.findByTestId('archive-preview-page');
     await waitFor(() => expect(getVersionDetail).toHaveBeenCalledWith(PLAN.id, 'arc_named'));
@@ -329,7 +336,7 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     await screen.findByTestId('archive-item-arc_named');
     fireEvent.click(screen.getByTestId('archives-auto-toggle'));
     await screen.findByTestId('archive-item-arc_auto');
-    fireEvent.click(screen.getByTestId('archive-view-arc_auto'));
+    await clickArchiveNavigation('archive-view-arc_auto');
 
     await screen.findByTestId('archive-preview-page');
     const back = await screen.findByTestId('archive-preview-back');
@@ -439,7 +446,7 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     const { services } = makeServices();
     renderPage(services, `/plans/${PLAN.id}/archives/arc_auto`);
     fireEvent.click(await screen.findByTestId('archive-preview-restore'));
-    fireEvent.click(await screen.findByTestId('archive-preview-restore-confirm'));
+    await clickArchiveNavigation('archive-preview-restore-confirm');
     await waitFor(() => expect(screen.queryByTestId('archive-preview-page')).toBeNull());
     await screen.findByTestId('archives-open');
     expect(await screen.findByText('当前行程与该存档一致，无需恢复')).toBeTruthy();
@@ -476,7 +483,7 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
 
     await screen.findByTestId('archive-preview-page');
     fireEvent.click(await screen.findByTestId('archive-preview-restore'));
-    fireEvent.click(await screen.findByTestId('archive-preview-restore-confirm'));
+    await clickArchiveNavigation('archive-preview-restore-confirm');
     await waitFor(() => expect(restoreArchive).toHaveBeenCalledWith(PLAN.id, 'arc_named'));
 
     const restoredNotice = await screen.findByTestId('itinerary-apply-notice');
@@ -505,7 +512,7 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
 
     await screen.findByTestId('archive-preview-page');
     fireEvent.click(await screen.findByTestId('archive-preview-restore'));
-    fireEvent.click(await screen.findByTestId('archive-preview-restore-confirm'));
+    await clickArchiveNavigation('archive-preview-restore-confirm');
     await screen.findByTestId('itinerary-apply-notice');
 
     act(() => pushPlanNotice('local-owner', PLAN.id, { id: 'share-copy', tone: 'warn', text: '分享链接复制失败', autoHideMs: 0 }));
