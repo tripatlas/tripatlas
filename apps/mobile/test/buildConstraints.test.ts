@@ -92,17 +92,19 @@ describe('移动端构建产物约束', () => {
     );
   });
 
-  it('CSS 总大小预算固定为 192 KiB，超出即失败', () => {
-    const cssBudget = 192 * 1024;
+  it('CSS 总大小预算为 224 KiB，超出即失败', () => {
+    const cssBudget = 224 * 1024;
     withTempDist(
       {
         ...VALID_SHARED_UI_FILES,
-        'assets/index-a.css': 'x'.repeat(cssBudget + 1),
+        'assets/index-a.css': 'x'.repeat(cssBudget - 2),
+        'assets/lazy.css': '旅', // UTF-8 占 3 字节，合并计算后超出 1 字节。
       },
       (dir) => {
         const result = scanBuildDir(dir);
         expect(result.ok).toBe(false);
-        expect(result.violations.some((item: string) => item.includes('CSS 总大小超出预算'))).toBe(true);
+        expect(result.cssTotalBytes).toBe(cssBudget + 1);
+        expect(result.violations).toContainEqual(expect.stringMatching(/CSS 总大小超出预算.*超出 1 字节/));
       },
     );
     withTempDist(

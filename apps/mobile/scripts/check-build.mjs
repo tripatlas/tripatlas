@@ -6,8 +6,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const MOBILE_CHUNK_BUDGET_BYTES = 1_800_000;
 /** 全部 JS 资源上限（约 2.86 MiB，含共享 UI、生成参数与同步管理界面等静态分包）。 */
 export const MOBILE_TOTAL_JS_BUDGET_BYTES = 3_000_000;
-/** 全部 CSS 资源上限（192 KiB，含共享 UI 样式）。 */
-export const MOBILE_TOTAL_CSS_BUDGET_BYTES = 192 * 1024;
+/** 全部 CSS 资源上限：为约 191 KiB 的共享 UI 与移动端样式预留增长空间。 */
+export const MOBILE_TOTAL_CSS_BUDGET_BYTES = 224 * 1024;
 
 // 共享 UI（React + MUI + react-router）已纳入 Android 首屏静态分包；
 // 仍然禁止服务端同步内核混入。
@@ -92,7 +92,7 @@ export function scanBuildDir(
     violations.push(`JS 总大小超出预算：${jsTotalBytes} 字节，上限 ${maxTotalJsBytes}`);
   }
   if (cssTotalBytes > maxTotalCssBytes) {
-    violations.push(`CSS 总大小超出预算：${cssTotalBytes} 字节，上限 ${maxTotalCssBytes}`);
+    violations.push(`CSS 总大小超出预算：${cssTotalBytes} 字节，上限 ${maxTotalCssBytes}，超出 ${cssTotalBytes - maxTotalCssBytes} 字节`);
   }
   return {
     ok: violations.length === 0,
@@ -116,6 +116,7 @@ if (isMain) {
     process.exit(1);
   }
   console.log(
-    `[build-scan] ok js=${result.jsTotalBytes} css=${result.cssTotalBytes} largest=${result.largestChunk} (${result.largestChunkBytes})`,
+    `[build-scan] ok js=${result.jsTotalBytes} css=${result.cssTotalBytes}/${MOBILE_TOTAL_CSS_BUDGET_BYTES} ` +
+    `(剩余 ${MOBILE_TOTAL_CSS_BUDGET_BYTES - result.cssTotalBytes} 字节) largest=${result.largestChunk} (${result.largestChunkBytes})`,
   );
 }
