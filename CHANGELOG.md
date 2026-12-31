@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.1](https://github.com/tripatlas/tripatlas/compare/v1.5.0...v1.5.1) (2026-12-31)
+
+
+### 问题修复
+
+* **mobile:** 清理被覆盖的共享样式，让移动端构建符合体积预算 ([c1e2a1c](https://github.com/tripatlas/tripatlas/commit/c1e2a1cc8d1c12082e83c1a2171c40e4a0127ef8))
+* **web:** 隔离行程与预算地图筛选，统一卡片交互并优化草稿与记账反馈 ([9dbbd44](https://github.com/tripatlas/tripatlas/commit/9dbbd44007e2eb7ea8c6001e7351f88ed68ca64a))
+
 ## [1.5.0](https://github.com/tripatlas/tripatlas/compare/v1.4.0...v1.5.0) (2026-12-31)
 
 
