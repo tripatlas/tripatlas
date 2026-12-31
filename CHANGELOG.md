@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.0](https://github.com/tripatlas/tripatlas/compare/v1.4.0...v1.5.0) (2026-12-31)
+
+
+### 新功能
+
+* **ai:** 独立维护原厂默认思考强度，支持服务端热更新并补齐主流型号依据 ([ab5e168](https://github.com/tripatlas/tripatlas/commit/ab5e1687255322bfa9b5845b905440d613ee6be4))
+
+
+### 问题修复
+
+* **ai:** 统一生效目录的模型识别，按原厂证据和家族共识展示默认思考强度 ([cc8365d](https://github.com/tripatlas/tripatlas/commit/cc8365dbb59066f3001b06b261d788f8ee3bafd1))
+
 ## [1.4.0](https://github.com/tripatlas/tripatlas/compare/v1.3.2...v1.4.0) (2026-12-31)
 
 
