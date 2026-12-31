@@ -150,8 +150,8 @@ function protocolCapability(protocol: AiProtocol, spec: AiReasoningModelSpec): A
   });
 }
 
-function customGatewayCapability(protocol: AiProtocol, model: string, catalog?: AiCatalog): AiReasoningCapability {
-  const reference = lookupAiCatalogReference(model, catalog);
+function customGatewayCapability(protocol: AiProtocol, model: string, gateway: URL, catalog?: AiCatalog): AiReasoningCapability {
+  const reference = lookupAiCatalogReference(model, catalog, gateway);
   if (reference) {
     const capability = protocolCapability(protocol, reference.spec);
     const source = reference.providerId === 'openai' ? 'OpenAI' : reference.providerId ?? '模型目录同名条目';
@@ -205,7 +205,7 @@ export function resolveAiReasoningCapability(
   }
 
   const found = lookupAiCatalogModel({ baseUrl, model }, catalog);
-  if (found.status === 'unknown_provider') return customGatewayCapability(protocol, model, catalog);
+  if (found.status === 'unknown_provider') return customGatewayCapability(protocol, model, parsed, catalog);
   if (found.status === 'unknown_model') return capabilityOf('unknown_model');
   return protocolCapability(protocol, found.spec);
 }

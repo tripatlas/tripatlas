@@ -13,7 +13,7 @@ import {
 } from '../src/index.js';
 
 describe('省略思考参数时的展示', () => {
-  const openai = { protocol: 'openai_chat', baseUrl: 'https://api.openai.com/v1/', model: 'gpt-5.2' };
+  const openai = { protocol: 'openai_chat', baseUrl: 'https://api.openai.com/v1/', model: 'gpt-5.2' } as const;
   it('按确切型号展示官方默认值，不推测未知变体或相似域名', () => {
     expect(aiReasoningDefaultLabel(openai)).toBe('默认（关闭）');
     expect(aiReasoningDefaultLabel({ ...openai, model: 'gpt-5.5' })).toBe('默认（中）');
@@ -23,10 +23,55 @@ describe('省略思考参数时的展示', () => {
     expect(aiReasoningDefaultLabel({ ...openai, baseUrl: 'https://api.openai.com.example/v1' })).toBe('默认（原厂参考：关闭）');
   });
 
-  it.each(['', 'openai/', 'auto/', 'default/', 'a6api/'])('站点声明优先于原厂参考：%s', (prefix) => {
-    const input = { ...openai, baseUrl: 'https://relay.example/v1', model: `${prefix}gpt-5.2` };
+  it.each(['gpt-6.2-sol', 'a6api/openai/gpt-6.2-astra'])('兼容站点 %s 区分推测与声明，默认不发强度', (model) => {
+    const input = { ...openai, baseUrl: 'https://api-a6api.asia/v1', model };
+    expect(optionValues(input)).toEqual(['provider_default', 'low', 'medium', 'high', 'xhigh', 'max']);
+    expect(aiReasoningDefaultLabel(input)).toBe('默认（推测：中）');
+    expect(aiReasoningDefaultLabel(input, 'high')).toBe('默认（高）');
+    const request = buildAiGenerateRequest({ ...input, apiKey: 'test' }, 'x', { maxTokens: 4096, reasoningEffort: 'provider_default' });
+    const body = JSON.parse(request.body);
+    expect(body.model).toBe(model);
+    expect(body).not.toHaveProperty('reasoning_effort');
+  });
+
+  it.each(['', 'openai/', 'auto/', 'default/', 'a6api/', 'relay/'])('站点声明优先于原厂参考：%s', (prefix) => {
+    const input = { ...openai, baseUrl: 'https://relay.a6api.example/v1', model: `${prefix}gpt-5.2` };
     expect(aiReasoningDefaultLabel(input, 'high')).toBe('默认（高）');
     expect(aiReasoningDefaultLabel(input, 'default')).toBe('默认（原厂参考：关闭）');
+  });
+
+  it('生效目录决定身份与推测范围，不按名称、手动选项或冲突别名猜测', () => {
+    const baseUrl = 'https://relay.example/v1';
+    const catalog = createAiCatalog({
+      v: 1, source: 'https://catalog.test', fetchedAt: '2026-12-29T00:00:00.000Z',
+      signatures: ['effort:low,medium,high', 'effort:high', 'effort:none,low,high'],
+      providers: [
+        { id: 'relay', api: baseUrl, models: {
+          private: [0, 2048, 'openai/gpt-8.1-sol'], limited: [1, 2048, 'openai/gpt-8.2-sol'],
+          'openai/gpt-5.2': [0, 2048], renamed: [2, 1024, 'openai/gpt-5.2'],
+          left: [0, 1024, 'openai/gpt-8-20260101'], right: [0, 1024, 'openai/gpt-8-20260202'],
+          shared: [0, 1024, 'openai/gpt-8'], other: [0, 2048, 'vendor/bot'],
+          mixed: [0, 2048, 'openai/gpt-8.5'], variant: [0, 2048, 'openai/gpt-8.1-private'],
+        } },
+        { id: 'second', api: baseUrl, models: { shared: [0, 2048, 'google/gemini-3.8-flash'] } },
+      ],
+    });
+    const label = (model: string, declared?: string) => aiReasoningDefaultLabel({ ...openai, baseUrl, model }, declared, catalog);
+    expect(label('private')).toBe('默认（推测：中）');
+    expect(label('renamed')).toBe('默认（原厂参考：关闭）');
+    expect(label('shared', 'low')).toBe('默认（低）');
+    for (const model of ['limited', 'openai/gpt-5.2', 'other', 'shared', 'gpt-8', 'gpt-9-sol', 'mixed', 'variant']) {
+      expect(label(model), model).toBe('默认（由服务商决定）');
+    }
+  });
+
+  it.each([
+    ['auto/deepseek-v4-pro', '原厂参考：高'], ['glm-5.4', '原厂参考：投入最高'],
+    ['claude-fable-5-2', '原厂参考：投入高'], ['gemini-3.7-flash', '推测：中'],
+    ['qwen3.8-max', '由服务商决定'], ['private/gpt-6.2-sol', '由服务商决定'],
+    ['a6api/gpt-5.2', '由服务商决定'], ['auto/default/gpt-5.2', '由服务商决定'],
+  ])('兼容地址根据原厂证据区分投入、推测和未知：%s', (model, expected) => {
+    expect(aiReasoningDefaultLabel({ ...openai, baseUrl: 'https://relay.example/v1', model })).toBe(`默认（${expected}）`);
   });
 
   it.each([

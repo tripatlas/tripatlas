@@ -29,6 +29,13 @@ export type AiCatalogLookupResult =
   | { status: 'unknown_provider' }
   | { status: 'unknown_model'; providerId: string };
 
+const runtimes = new WeakMap<AiCatalog, CatalogRuntime>();
+
+function providersAt(runtime: CatalogRuntime, address: string) {
+  const url = normalizeBaseUrl(address);
+  return url ? runtime.exact.get(url) ?? runtime.fallback.get(versionlessKey(url)) ?? [] : [];
+}
+
 /** 已建立索引、可直接用于能力解析的模型目录。 */
 export interface AiCatalog {
   readonly payload: AiCatalogPayload;
@@ -255,15 +262,12 @@ export function createAiCatalog(payload: unknown): AiCatalog {
   for (const bucket of [runtime.exact, runtime.fallback]) {
     for (const list of bucket.values()) list.sort(compareProviders);
   }
-  return {
+  const catalog: AiCatalog = {
     payload: valid,
     providerCount: valid.providers.length,
     modelCount,
     lookup(input) {
-      const baseUrl = normalizeBaseUrl(input.baseUrl ?? '');
-      if (!baseUrl) return { status: 'unknown_provider' };
-      const providers =
-        runtime.exact.get(baseUrl) ?? runtime.fallback.get(versionlessKey(baseUrl)) ?? [];
+      const providers = providersAt(runtime, input.baseUrl ?? '');
       if (providers.length === 0) return { status: 'unknown_provider' };
       const model = (input.model ?? '').trim().toLowerCase();
       if (!model) return { status: 'unknown_model', providerId: providers[0]!.id };
@@ -278,6 +282,8 @@ export function createAiCatalog(payload: unknown): AiCatalog {
       return { status: 'unknown_model', providerId: providers[0]!.id };
     },
   };
+  runtimes.set(catalog, runtime);
+  return catalog;
 }
 
 let bundledCatalog: AiCatalog | null = null;
@@ -390,31 +396,40 @@ function referenceProviderMatches(
   return matches;
 }
 
+type Reference = { providerId: string | null; spec: AiReasoningModelSpec; identity: string | null };
+
+function entryIdentity(entry: ReferenceEntry): string {
+  return entry.canonical || `${entry.providerKey}/${entry.modelId}`;
+}
+
 function referenceConsensus(
   catalog: AiCatalog,
   index: ReferenceIndex,
   matches: ReferenceEntry[],
-): { providerId: string | null; spec: AiReasoningModelSpec } | null {
+): Reference | null {
   const first = matches[0];
   if (!first) return null;
   const capability = index.capabilities[first.signatureIndex];
   let providerId: string | null = first.providerId;
+  let identity: string | null = entryIdentity(first);
   for (const entry of matches) {
     if (index.capabilities[entry.signatureIndex] !== capability) return null;
     if (entry.providerId !== providerId) providerId = null;
+    if (entryIdentity(entry) !== identity) identity = null;
   }
   const signature = catalog.payload.signatures[first.signatureIndex] ?? 'off';
-  return { providerId, spec: specFromSignature(signature, null) };
+  return { providerId, spec: specFromSignature(signature, null), identity };
 }
 
 /**
  * 无服务地址时参考目录模型的推理能力，不把参考条目的输出上限用于当前服务。
  * 明确供应商前缀优先，其次用 canonical 命名空间验证原厂；否则只接受能力一致的候选。
  */
-export function lookupAiCatalogReference(
+function resolveReference(
   model: string,
   catalog: AiCatalog = getBundledAiCatalog(),
-): { providerId: string | null; spec: AiReasoningModelSpec } | null {
+  gateway?: URL,
+): Reference | null {
   const key = model.trim().toLowerCase();
   if (!key) return null;
   const index = getReferenceIndex(catalog);
@@ -425,9 +440,16 @@ export function lookupAiCatalogReference(
     if (explicit.length) return referenceConsensus(catalog, index, explicit);
   }
 
-  // 未知前缀不做去前缀重试，只匹配目录中已有的完整 ID 或 canonical 别名。
+  // 优先匹配已有的完整 ID 或 canonical 别名。
   // 已知前缀在指定供应商找不到时，仅可参考同名 canonical，不能借用网关的私有 ID。
   const candidates = index.models.get(key) ?? [];
+  // 路由分组仅剥离一层。非通用分组必须与当前网关主机的独立名称段匹配。
+  if (gateway && prefix && !explicitProvider && !candidates.length) {
+    const names = gateway.hostname.split('.').slice(0, -1).flatMap((part) => part.split('-'));
+    if (prefix === 'auto' || prefix === 'default' || (prefix.length >= 3 && names.includes(prefix))) {
+      return resolveReference(key.slice(prefix.length + 1), catalog);
+    }
+  }
   const matches = explicitProvider
     ? candidates.filter((entry) => modelNamespace(entry.canonical) === prefix && entry.canonicalAliases.includes(key))
     : candidates;
@@ -455,6 +477,29 @@ export function lookupAiCatalogReference(
     if (canonicalMatches.length) return referenceConsensus(catalog, index, canonicalMatches);
   }
   return referenceConsensus(catalog, index, matches);
+}
+
+export function lookupAiCatalogReference(model: string, catalog?: AiCatalog, gateway?: URL) {
+  const match = resolveReference(model, catalog, gateway);
+  return match && { providerId: match.providerId, spec: match.spec };
+}
+
+/** 默认提示要求唯一模型身份；同档位的多个型号只能复用能力，不能代选默认值。 */
+export function reasoningModelIdentity(url: URL, model: string, catalog = getBundledAiCatalog()): Reference | null {
+  const baseUrl = url.href;
+  const found = catalog.lookup({ baseUrl, model });
+  if (found.status === 'unknown_provider') return resolveReference(model, catalog, url);
+  if (found.status === 'unknown_model') return null;
+  const index = getReferenceIndex(catalog);
+  const entries = index.models.get(model) ?? [];
+  const runtime = runtimes.get(catalog);
+  const providers = runtime ? providersAt(runtime, baseUrl) : [];
+  const matches = entries.filter((entry) =>
+    (entry.providerId === found.providerId || providers.some((p) => p.id === entry.providerId)) &&
+    (found.modelId === model ? entry.modelId === model : entry.canonicalAliases.includes(model)));
+  const result = referenceConsensus(catalog, index, matches);
+  // 有条目但身份或能力冲突时，不允许再按历史裸名回退。
+  return result ?? { providerId: found.providerId, spec: found.spec, identity: null };
 }
 
 /** 解析模型元组（导出给需要直接读取目录条目的调用方，例如展示模型输出上限）。 */

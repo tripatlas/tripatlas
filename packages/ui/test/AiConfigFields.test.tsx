@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createAiCatalog } from '@tripatlas/core';
 import {
   AiConfigFields,
   DEFAULT_AI_FORM_GENERATION,
@@ -15,10 +16,12 @@ function Harness({
   initial,
   onValue,
   onListModels,
+  catalog,
 }: {
   initial: AiFormValue;
   onValue?: (value: AiFormValue) => void;
   onListModels?: AiConfigFieldsProps['onListModels'];
+  catalog?: AiConfigFieldsProps['catalog'];
 }): JSX.Element {
   const [value, setValue] = useState(initial);
   onValue?.(value);
@@ -28,6 +31,7 @@ function Harness({
       onChange={(patch) => setValue((prev) => ({ ...prev, ...patch }))}
       hasSavedKey={Boolean(onListModels)}
       onListModels={onListModels}
+      catalog={catalog}
       keyHint={null}
       testIdPrefix="t"
     />
@@ -81,6 +85,22 @@ function expectDefault(label: string): void {
 }
 
 describe('AI 配置字段 · 思考强度默认值', () => {
+  it('目录加载后摘要和下拉使用同一别名，站点声明优先于推测', async () => {
+    const initial = baseForm({ base_url: CUSTOM_URL, model: 'route-1' });
+    const catalog = createAiCatalog({
+      v: 1, source: 'https://catalog.test', fetchedAt: '2026-12-29T00:00:00.000Z',
+      signatures: ['effort:medium,high'],
+      providers: [{ id: 'relay', api: CUSTOM_URL, models: { 'route-1': [0, 4096, 'openai/gpt-8.1-sol'] } }],
+    });
+    const props = { initial, onListModels: async () => [{ id: 'route-1', default_reasoning_effort: 'high' }] };
+    const view = render(<Harness {...props} />);
+    expectDefault('默认（由服务商决定）');
+    view.rerender(<Harness {...props} catalog={catalog} />);
+    expectDefault('默认（推测：中）');
+    fireEvent.click(screen.getByTestId('t-fetch-models'));
+    await screen.findByTestId('t-models-status');
+    expectDefault('默认（高）');
+  });
   it('摘要和选项随模型与地址更新，手动选档仍可查看默认值', () => {
     render(<Harness initial={baseForm({ base_url: 'https://api.openai.com/v1' })} />);
     expectDefault('默认');

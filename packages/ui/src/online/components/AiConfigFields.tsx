@@ -340,7 +340,7 @@ export function AiConfigFields({
 
   const currentModel = models.find((item) => item.id === value.model.trim() &&
     item.protocol === value.protocol && item.base_url === value.base_url.trim());
-  const defaultLabel = aiReasoningDefaultLabel(reasoningInput, currentModel?.default_reasoning_effort);
+  const defaultLabel = aiReasoningDefaultLabel(reasoningInput, currentModel?.default_reasoning_effort, catalog);
   const responseEffort = value.protocol === 'anthropic_messages' && reasoningEffort !== 'provider_default' && reasoningEffort !== 'none';
   const reasoningLabel = reasoningEffort === 'provider_default' ? defaultLabel :
     reasoningCapability.options.find((option) => option.value === reasoningEffort)?.label ?? aiReasoningEffortLabel(reasoningEffort);
